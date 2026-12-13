@@ -656,22 +656,169 @@ func IsNodeUnschedulable(rawJSON string) bool {
 	return n.Spec.Unschedulable
 }
 
+type ownerRefMeta struct {
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	Controller *bool  `json:"controller"`
+}
+
+func primaryOwner(refs []ownerRefMeta) (kind, name string) {
+	for _, r := range refs {
+		if r.Controller != nil && *r.Controller && r.Kind != "" && r.Name != "" {
+			return r.Kind, r.Name
+		}
+	}
+	for _, r := range refs {
+		if r.Kind != "" && r.Name != "" {
+			return r.Kind, r.Name
+		}
+	}
+	return "", ""
+}
+
+// EncodeLabelMap encodes a label or selector map into a comparable sorted
+// newline-delimited "k=v" string for fast exact matching without allocations.
+func EncodeLabelMap(m map[string]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	pairs := make([]string, 0, len(m))
+	for k, v := range m {
+		pairs = append(pairs, k+"="+v)
+	}
+	sort.Strings(pairs)
+	return strings.Join(pairs, "\n")
+}
+
+// LabelsMatchSelector reports whether every "k=v" entry in selectorKV is present
+// in labelsKV (both encoded via EncodeLabelMap).
+func LabelsMatchSelector(labelsKV, selectorKV string) bool {
+	if selectorKV == "" || labelsKV == "" {
+		return false
+	}
+	labelLines := strings.Split(labelsKV, "\n")
+	for _, want := range strings.Split(selectorKV, "\n") {
+		if want == "" {
+			continue
+		}
+		found := false
+		for _, got := range labelLines {
+			if got == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// CSVContains reports whether a comma-separated list contains target as an exact element.
+func CSVContains(csv, target string) bool {
+	if csv == "" || target == "" {
+		return false
+	}
+	for _, part := range strings.Split(csv, ",") {
+		if part == target {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedUniqueCSV(set map[string]struct{}) string {
+	if len(set) == 0 {
+		return ""
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		if k != "" {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return strings.Join(out, ",")
+}
+
+func extractHelmRelease(labels, annotations map[string]string) string {
+	if annotations != nil {
+		if rel := strings.TrimSpace(annotations["meta.helm.sh/release-name"]); rel != "" {
+			return rel
+		}
+	}
+	if labels != nil {
+		if rel := strings.TrimSpace(labels["app.kubernetes.io/instance"]); rel != "" {
+			return rel
+		}
+		if rel := strings.TrimSpace(labels["release"]); rel != "" {
+			return rel
+		}
+	}
+	return ""
+}
+
 func parsePodItem(raw json.RawMessage) (PodItem, bool) {
+	type containerRef struct {
+		Name    string `json:"name"`
+		EnvFrom []struct {
+			ConfigMapRef *struct {
+				Name string `json:"name"`
+			} `json:"configMapRef"`
+			SecretRef *struct {
+				Name string `json:"name"`
+			} `json:"secretRef"`
+		} `json:"envFrom"`
+		Env []struct {
+			ValueFrom *struct {
+				ConfigMapKeyRef *struct {
+					Name string `json:"name"`
+				} `json:"configMapKeyRef"`
+				SecretKeyRef *struct {
+					Name string `json:"name"`
+				} `json:"secretKeyRef"`
+			} `json:"valueFrom"`
+		} `json:"env"`
+	}
 	var p struct {
 		Metadata struct {
-			Name              string     `json:"name"`
-			Namespace         string     `json:"namespace"`
-			CreationTimestamp time.Time  `json:"creationTimestamp"`
-			DeletionTimestamp *time.Time `json:"deletionTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			OwnerReferences   []ownerRefMeta    `json:"ownerReferences"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
+			DeletionTimestamp *time.Time        `json:"deletionTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
-			NodeName       string `json:"nodeName"`
-			InitContainers []struct {
+			NodeName         string         `json:"nodeName"`
+			InitContainers   []containerRef `json:"initContainers"`
+			Containers       []containerRef `json:"containers"`
+			ImagePullSecrets []struct {
 				Name string `json:"name"`
-			} `json:"initContainers"`
-			Containers []struct {
-				Name string `json:"name"`
-			} `json:"containers"`
+			} `json:"imagePullSecrets"`
+			Volumes []struct {
+				PersistentVolumeClaim *struct {
+					ClaimName string `json:"claimName"`
+				} `json:"persistentVolumeClaim"`
+				ConfigMap *struct {
+					Name string `json:"name"`
+				} `json:"configMap"`
+				Secret *struct {
+					SecretName string `json:"secretName"`
+				} `json:"secret"`
+				Projected *struct {
+					Sources []struct {
+						ConfigMap *struct {
+							Name string `json:"name"`
+						} `json:"configMap"`
+						Secret *struct {
+							Name string `json:"name"`
+						} `json:"secret"`
+					} `json:"sources"`
+				} `json:"projected"`
+			} `json:"volumes"`
 		} `json:"spec"`
 		Status struct {
 			Phase             string `json:"phase"`
@@ -715,6 +862,62 @@ func parsePodItem(raw json.RawMessage) (PodItem, bool) {
 	if p.Metadata.DeletionTimestamp != nil {
 		status = "Terminating"
 	}
+
+	cmSet := map[string]struct{}{}
+	secSet := map[string]struct{}{}
+	pvcSet := map[string]struct{}{}
+	collectContainerRefs := func(ctrs []containerRef) {
+		for _, ctr := range ctrs {
+			for _, ef := range ctr.EnvFrom {
+				if ef.ConfigMapRef != nil && ef.ConfigMapRef.Name != "" {
+					cmSet[ef.ConfigMapRef.Name] = struct{}{}
+				}
+				if ef.SecretRef != nil && ef.SecretRef.Name != "" {
+					secSet[ef.SecretRef.Name] = struct{}{}
+				}
+			}
+			for _, env := range ctr.Env {
+				if env.ValueFrom == nil {
+					continue
+				}
+				if env.ValueFrom.ConfigMapKeyRef != nil && env.ValueFrom.ConfigMapKeyRef.Name != "" {
+					cmSet[env.ValueFrom.ConfigMapKeyRef.Name] = struct{}{}
+				}
+				if env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name != "" {
+					secSet[env.ValueFrom.SecretKeyRef.Name] = struct{}{}
+				}
+			}
+		}
+	}
+	collectContainerRefs(p.Spec.Containers)
+	collectContainerRefs(p.Spec.InitContainers)
+	for _, ips := range p.Spec.ImagePullSecrets {
+		if ips.Name != "" {
+			secSet[ips.Name] = struct{}{}
+		}
+	}
+	for _, v := range p.Spec.Volumes {
+		if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName != "" {
+			pvcSet[v.PersistentVolumeClaim.ClaimName] = struct{}{}
+		}
+		if v.ConfigMap != nil && v.ConfigMap.Name != "" {
+			cmSet[v.ConfigMap.Name] = struct{}{}
+		}
+		if v.Secret != nil && v.Secret.SecretName != "" {
+			secSet[v.Secret.SecretName] = struct{}{}
+		}
+		if v.Projected != nil {
+			for _, src := range v.Projected.Sources {
+				if src.ConfigMap != nil && src.ConfigMap.Name != "" {
+					cmSet[src.ConfigMap.Name] = struct{}{}
+				}
+				if src.Secret != nil && src.Secret.Name != "" {
+					secSet[src.Secret.Name] = struct{}{}
+				}
+			}
+		}
+	}
+
 	containers := make([]string, 0, len(p.Spec.Containers)+len(p.Spec.InitContainers))
 	for _, ctr := range p.Spec.Containers {
 		containers = append(containers, ctr.Name)
@@ -722,6 +925,7 @@ func parsePodItem(raw json.RawMessage) (PodItem, bool) {
 	for _, ic := range p.Spec.InitContainers {
 		containers = append(containers, ic.Name)
 	}
+	ownerKind, ownerName := primaryOwner(p.Metadata.OwnerReferences)
 	totalCount := len(p.Spec.Containers)
 	return PodItem{
 		Name:          p.Metadata.Name,
@@ -736,6 +940,13 @@ func parsePodItem(raw json.RawMessage) (PodItem, bool) {
 		CreatedAt:     p.Metadata.CreationTimestamp,
 		Age:           FormatAge(p.Metadata.CreationTimestamp),
 		ContainersCSV: strings.Join(containers, ","),
+		OwnerKind:     ownerKind,
+		OwnerName:     ownerName,
+		LabelsKV:      EncodeLabelMap(p.Metadata.Labels),
+		HelmRelease:   extractHelmRelease(p.Metadata.Labels, p.Metadata.Annotations),
+		ConfigMapsCSV: sortedUniqueCSV(cmSet),
+		SecretsCSV:    sortedUniqueCSV(secSet),
+		PVCsCSV:       sortedUniqueCSV(pvcSet),
 		RawJSON:       prettyJSON(raw),
 	}, true
 }
@@ -743,12 +954,17 @@ func parsePodItem(raw json.RawMessage) (PodItem, bool) {
 func parseDeploymentItem(raw json.RawMessage) (DeploymentItem, bool) {
 	var d struct {
 		Metadata struct {
-			Name              string    `json:"name"`
-			Namespace         string    `json:"namespace"`
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
 			Replicas *int `json:"replicas"`
+			Selector struct {
+				MatchLabels map[string]string `json:"matchLabels"`
+			} `json:"selector"`
 		} `json:"spec"`
 		Status struct {
 			ReadyReplicas     int `json:"readyReplicas"`
@@ -771,6 +987,8 @@ func parseDeploymentItem(raw json.RawMessage) (DeploymentItem, bool) {
 		DesiredReplicas: desired,
 		UpToDate:        d.Status.UpdatedReplicas,
 		Available:       d.Status.AvailableReplicas,
+		SelectorKV:      EncodeLabelMap(d.Spec.Selector.MatchLabels),
+		HelmRelease:     extractHelmRelease(d.Metadata.Labels, d.Metadata.Annotations),
 		CreatedAt:       d.Metadata.CreationTimestamp,
 		Age:             FormatAge(d.Metadata.CreationTimestamp),
 		RawJSON:         prettyJSON(raw),
@@ -780,12 +998,17 @@ func parseDeploymentItem(raw json.RawMessage) (DeploymentItem, bool) {
 func parseStatefulSetItem(raw json.RawMessage) (StatefulSetItem, bool) {
 	var st struct {
 		Metadata struct {
-			Name              string    `json:"name"`
-			Namespace         string    `json:"namespace"`
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
 			Replicas *int `json:"replicas"`
+			Selector struct {
+				MatchLabels map[string]string `json:"matchLabels"`
+			} `json:"selector"`
 		} `json:"spec"`
 		Status struct {
 			ReadyReplicas int `json:"readyReplicas"`
@@ -804,6 +1027,8 @@ func parseStatefulSetItem(raw json.RawMessage) (StatefulSetItem, bool) {
 		Ready:           fmt.Sprintf("%d/%d", st.Status.ReadyReplicas, desired),
 		ReadyReplicas:   st.Status.ReadyReplicas,
 		DesiredReplicas: desired,
+		SelectorKV:      EncodeLabelMap(st.Spec.Selector.MatchLabels),
+		HelmRelease:     extractHelmRelease(st.Metadata.Labels, st.Metadata.Annotations),
 		CreatedAt:       st.Metadata.CreationTimestamp,
 		Age:             FormatAge(st.Metadata.CreationTimestamp),
 		RawJSON:         prettyJSON(raw),
@@ -813,11 +1038,16 @@ func parseStatefulSetItem(raw json.RawMessage) (StatefulSetItem, bool) {
 func parseDaemonSetItem(raw json.RawMessage) (DaemonSetItem, bool) {
 	var ds struct {
 		Metadata struct {
-			Name              string    `json:"name"`
-			Namespace         string    `json:"namespace"`
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
+			Selector struct {
+				MatchLabels map[string]string `json:"matchLabels"`
+			} `json:"selector"`
 			Template struct {
 				Spec struct {
 					NodeSelector map[string]string `json:"nodeSelector"`
@@ -853,6 +1083,8 @@ func parseDaemonSetItem(raw json.RawMessage) (DaemonSetItem, bool) {
 		UpToDate:     ds.Status.UpdatedNumberScheduled,
 		Available:    ds.Status.NumberAvailable,
 		NodeSelector: nodeSel,
+		SelectorKV:   EncodeLabelMap(ds.Spec.Selector.MatchLabels),
+		HelmRelease:  extractHelmRelease(ds.Metadata.Labels, ds.Metadata.Annotations),
 		CreatedAt:    ds.Metadata.CreationTimestamp,
 		Age:          FormatAge(ds.Metadata.CreationTimestamp),
 		RawJSON:      prettyJSON(raw),
@@ -862,13 +1094,19 @@ func parseDaemonSetItem(raw json.RawMessage) (DaemonSetItem, bool) {
 func parseJobItem(raw json.RawMessage) (JobItem, bool) {
 	var j struct {
 		Metadata struct {
-			Name              string    `json:"name"`
-			Namespace         string    `json:"namespace"`
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			OwnerReferences   []ownerRefMeta    `json:"ownerReferences"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
 			Completions *int  `json:"completions"`
 			Suspend     *bool `json:"suspend"`
+			Selector    struct {
+				MatchLabels map[string]string `json:"matchLabels"`
+			} `json:"selector"`
 		} `json:"spec"`
 		Status struct {
 			Active         int       `json:"active"`
@@ -919,6 +1157,7 @@ func parseJobItem(raw json.RawMessage) (JobItem, bool) {
 			dur = formatDurationShort(d)
 		}
 	}
+	ownerKind, ownerName := primaryOwner(j.Metadata.OwnerReferences)
 	return JobItem{
 		Name:              j.Metadata.Name,
 		Namespace:         j.Metadata.Namespace,
@@ -927,6 +1166,10 @@ func parseJobItem(raw json.RawMessage) (JobItem, bool) {
 		Succeeded:         j.Status.Succeeded,
 		TargetCompletions: target,
 		Duration:          dur,
+		OwnerKind:         ownerKind,
+		OwnerName:         ownerName,
+		SelectorKV:        EncodeLabelMap(j.Spec.Selector.MatchLabels),
+		HelmRelease:       extractHelmRelease(j.Metadata.Labels, j.Metadata.Annotations),
 		CreatedAt:         j.Metadata.CreationTimestamp,
 		Age:               FormatAge(j.Metadata.CreationTimestamp),
 		RawJSON:           prettyJSON(raw),
@@ -936,9 +1179,11 @@ func parseJobItem(raw json.RawMessage) (JobItem, bool) {
 func parseCronJobItem(raw json.RawMessage) (CronJobItem, bool) {
 	var cj struct {
 		Metadata struct {
-			Name              string    `json:"name"`
-			Namespace         string    `json:"namespace"`
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
 			Schedule string `json:"schedule"`
@@ -963,6 +1208,7 @@ func parseCronJobItem(raw json.RawMessage) (CronJobItem, bool) {
 		Suspend:      cj.Spec.Suspend,
 		Active:       len(cj.Status.Active),
 		LastSchedule: lastSched,
+		HelmRelease:  extractHelmRelease(cj.Metadata.Labels, cj.Metadata.Annotations),
 		CreatedAt:    cj.Metadata.CreationTimestamp,
 		Age:          FormatAge(cj.Metadata.CreationTimestamp),
 		RawJSON:      prettyJSON(raw),
@@ -972,14 +1218,17 @@ func parseCronJobItem(raw json.RawMessage) (CronJobItem, bool) {
 func parseServiceItem(raw json.RawMessage) (ServiceItem, bool) {
 	var svc struct {
 		Metadata struct {
-			Name              string    `json:"name"`
-			Namespace         string    `json:"namespace"`
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
-			Type        string   `json:"type"`
-			ClusterIP   string   `json:"clusterIP"`
-			ExternalIPs []string `json:"externalIPs"`
+			Type        string            `json:"type"`
+			ClusterIP   string            `json:"clusterIP"`
+			ExternalIPs []string          `json:"externalIPs"`
+			Selector    map[string]string `json:"selector"`
 			Ports       []struct {
 				Port     int    `json:"port"`
 				Protocol string `json:"protocol"`
@@ -1025,15 +1274,17 @@ func parseServiceItem(raw json.RawMessage) (ServiceItem, bool) {
 		extIP = "<pending>"
 	}
 	return ServiceItem{
-		Name:       svc.Metadata.Name,
-		Namespace:  svc.Metadata.Namespace,
-		Type:       svc.Spec.Type,
-		ClusterIP:  svc.Spec.ClusterIP,
-		ExternalIP: extIP,
-		Ports:      strings.Join(ports, ", "),
-		CreatedAt:  svc.Metadata.CreationTimestamp,
-		Age:        FormatAge(svc.Metadata.CreationTimestamp),
-		RawJSON:    prettyJSON(raw),
+		Name:        svc.Metadata.Name,
+		Namespace:   svc.Metadata.Namespace,
+		Type:        svc.Spec.Type,
+		ClusterIP:   svc.Spec.ClusterIP,
+		ExternalIP:  extIP,
+		Ports:       strings.Join(ports, ", "),
+		SelectorKV:  EncodeLabelMap(svc.Spec.Selector),
+		HelmRelease: extractHelmRelease(svc.Metadata.Labels, svc.Metadata.Annotations),
+		CreatedAt:   svc.Metadata.CreationTimestamp,
+		Age:         FormatAge(svc.Metadata.CreationTimestamp),
+		RawJSON:     prettyJSON(raw),
 	}, true
 }
 
@@ -1042,14 +1293,29 @@ func parseIngressItem(raw json.RawMessage) (IngressItem, bool) {
 		Metadata struct {
 			Name              string            `json:"name"`
 			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
 			Annotations       map[string]string `json:"annotations"`
 			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
 			IngressClassName string            `json:"ingressClassName"`
 			TLS              []json.RawMessage `json:"tls"`
-			Rules            []struct {
+			DefaultBackend   *struct {
+				Service *struct {
+					Name string `json:"name"`
+				} `json:"service"`
+			} `json:"defaultBackend"`
+			Rules []struct {
 				Host string `json:"host"`
+				HTTP *struct {
+					Paths []struct {
+						Backend struct {
+							Service *struct {
+								Name string `json:"name"`
+							} `json:"service"`
+						} `json:"backend"`
+					} `json:"paths"`
+				} `json:"http"`
 			} `json:"rules"`
 		} `json:"spec"`
 		Status struct {
@@ -1072,9 +1338,20 @@ func parseIngressItem(raw json.RawMessage) (IngressItem, bool) {
 		cls = "<none>"
 	}
 	var hosts []string
+	backends := map[string]struct{}{}
+	if ing.Spec.DefaultBackend != nil && ing.Spec.DefaultBackend.Service != nil && ing.Spec.DefaultBackend.Service.Name != "" {
+		backends[ing.Spec.DefaultBackend.Service.Name] = struct{}{}
+	}
 	for _, r := range ing.Spec.Rules {
 		if r.Host != "" {
 			hosts = append(hosts, r.Host)
+		}
+		if r.HTTP != nil {
+			for _, p := range r.HTTP.Paths {
+				if p.Backend.Service != nil && p.Backend.Service.Name != "" {
+					backends[p.Backend.Service.Name] = struct{}{}
+				}
+			}
 		}
 	}
 	hostStr := "*"
@@ -1094,15 +1371,17 @@ func parseIngressItem(raw json.RawMessage) (IngressItem, bool) {
 		ports = "80, 443"
 	}
 	return IngressItem{
-		Name:      ing.Metadata.Name,
-		Namespace: ing.Metadata.Namespace,
-		Class:     cls,
-		Hosts:     hostStr,
-		Address:   strings.Join(addrs, ", "),
-		Ports:     ports,
-		CreatedAt: ing.Metadata.CreationTimestamp,
-		Age:       FormatAge(ing.Metadata.CreationTimestamp),
-		RawJSON:   prettyJSON(raw),
+		Name:        ing.Metadata.Name,
+		Namespace:   ing.Metadata.Namespace,
+		Class:       cls,
+		Hosts:       hostStr,
+		Address:     strings.Join(addrs, ", "),
+		Ports:       ports,
+		BackendsCSV: sortedUniqueCSV(backends),
+		HelmRelease: extractHelmRelease(ing.Metadata.Labels, ing.Metadata.Annotations),
+		CreatedAt:   ing.Metadata.CreationTimestamp,
+		Age:         FormatAge(ing.Metadata.CreationTimestamp),
+		RawJSON:     prettyJSON(raw),
 	}, true
 }
 
@@ -1111,6 +1390,7 @@ func parsePVCItem(raw json.RawMessage) (PVCItem, bool) {
 		Metadata struct {
 			Name              string            `json:"name"`
 			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
 			Annotations       map[string]string `json:"annotations"`
 			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
@@ -1166,6 +1446,7 @@ func parsePVCItem(raw json.RawMessage) (PVCItem, bool) {
 		Capacity:     capStr,
 		AccessModes:  strings.Join(shortModes, ","),
 		StorageClass: sc,
+		HelmRelease:  extractHelmRelease(pvc.Metadata.Labels, pvc.Metadata.Annotations),
 		CreatedAt:    pvc.Metadata.CreationTimestamp,
 		Age:          FormatAge(pvc.Metadata.CreationTimestamp),
 		RawJSON:      prettyJSON(raw),
@@ -1175,9 +1456,11 @@ func parsePVCItem(raw json.RawMessage) (PVCItem, bool) {
 func parseConfigMapItem(raw json.RawMessage) (ConfigMapItem, bool) {
 	var cm struct {
 		Metadata struct {
-			Name              string    `json:"name"`
-			Namespace         string    `json:"namespace"`
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Data       map[string]string `json:"data"`
 		BinaryData map[string]string `json:"binaryData"`
@@ -1197,6 +1480,7 @@ func parseConfigMapItem(raw json.RawMessage) (ConfigMapItem, bool) {
 		Namespace:   cm.Metadata.Namespace,
 		KeysCount:   len(keys),
 		KeysPreview: summarizeKeyMap(keys),
+		HelmRelease: extractHelmRelease(cm.Metadata.Labels, cm.Metadata.Annotations),
 		CreatedAt:   cm.Metadata.CreationTimestamp,
 		Age:         FormatAge(cm.Metadata.CreationTimestamp),
 		RawJSON:     prettyJSON(raw),
@@ -1206,9 +1490,11 @@ func parseConfigMapItem(raw json.RawMessage) (ConfigMapItem, bool) {
 func parseSecretItem(raw json.RawMessage) (SecretItem, bool) {
 	var sec struct {
 		Metadata struct {
-			Name              string    `json:"name"`
-			Namespace         string    `json:"namespace"`
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Type string            `json:"type"`
 		Data map[string]string `json:"data"`
@@ -1230,6 +1516,7 @@ func parseSecretItem(raw json.RawMessage) (SecretItem, bool) {
 		Type:        secType,
 		KeysCount:   len(keys),
 		KeysPreview: summarizeKeyMap(keys),
+		HelmRelease: extractHelmRelease(sec.Metadata.Labels, sec.Metadata.Annotations),
 		CreatedAt:   sec.Metadata.CreationTimestamp,
 		Age:         FormatAge(sec.Metadata.CreationTimestamp),
 		RawJSON:     prettyJSON(raw),

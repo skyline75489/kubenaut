@@ -767,3 +767,62 @@ func TestResourceEventsMatchingAndFetch(t *testing.T) {
 		t.Fatalf("unexpected merged events: %+v", merged)
 	}
 }
+
+func TestRelationshipMetadataParsing(t *testing.T) {
+	podRaw := json.RawMessage(`{
+		"metadata": {
+			"name": "api-7f8d9-abc",
+			"namespace": "prod",
+			"labels": {"app": "api", "tier": "backend", "app.kubernetes.io/instance": "api-rel"},
+			"ownerReferences": [{"kind": "ReplicaSet", "name": "api-7f8d9", "controller": true}]
+		},
+		"spec": {
+			"nodeName": "worker-1",
+			"imagePullSecrets": [{"name": "ghcr-pull"}],
+			"containers": [{
+				"name": "app",
+				"envFrom": [{"configMapRef": {"name": "env-cm"}}, {"secretRef": {"name": "env-sec"}}],
+				"env": [{"valueFrom": {"configMapKeyRef": {"name": "key-cm"}}}, {"valueFrom": {"secretKeyRef": {"name": "key-sec"}}}]
+			}],
+			"volumes": [
+				{"persistentVolumeClaim": {"claimName": "data-pvc"}},
+				{"configMap": {"name": "vol-cm"}},
+				{"secret": {"secretName": "vol-sec"}}
+			]
+		},
+		"status": {"phase": "Running"}
+	}`)
+	pod, ok := parsePodItem(podRaw)
+	if !ok {
+		t.Fatalf("parsePodItem failed")
+	}
+	if pod.OwnerKind != "ReplicaSet" || pod.OwnerName != "api-7f8d9" || pod.HelmRelease != "api-rel" {
+		t.Fatalf("unexpected pod owner/helm: %+v", pod)
+	}
+	for _, wantCM := range []string{"env-cm", "key-cm", "vol-cm"} {
+		if !CSVContains(pod.ConfigMapsCSV, wantCM) {
+			t.Fatalf("expected ConfigMap %q in %q", wantCM, pod.ConfigMapsCSV)
+		}
+	}
+	for _, wantSec := range []string{"env-sec", "key-sec", "vol-sec", "ghcr-pull"} {
+		if !CSVContains(pod.SecretsCSV, wantSec) {
+			t.Fatalf("expected Secret %q in %q", wantSec, pod.SecretsCSV)
+		}
+	}
+	if !CSVContains(pod.PVCsCSV, "data-pvc") {
+		t.Fatalf("expected PVC data-pvc in %q", pod.PVCsCSV)
+	}
+
+	dep, ok := parseDeploymentItem(json.RawMessage(`{"metadata":{"name":"api","namespace":"prod","annotations":{"meta.helm.sh/release-name":"api-rel"}},"spec":{"selector":{"matchLabels":{"app":"api","tier":"backend"}}}}`))
+	if !ok || !LabelsMatchSelector(pod.LabelsKV, dep.SelectorKV) || dep.HelmRelease != "api-rel" {
+		t.Fatalf("expected Deployment selector to match Pod labels: dep=%+v podLabels=%q", dep, pod.LabelsKV)
+	}
+	if LabelsMatchSelector(pod.LabelsKV, EncodeLabelMap(map[string]string{"app": "api", "tier": "canary"})) {
+		t.Fatalf("expected mismatched selector not to match pod labels")
+	}
+
+	ing, ok := parseIngressItem(json.RawMessage(`{"metadata":{"name":"web-ing","namespace":"prod"},"spec":{"rules":[{"host":"example.com","http":{"paths":[{"backend":{"service":{"name":"api-svc"}}}]}}]}}`))
+	if !ok || !CSVContains(ing.BackendsCSV, "api-svc") {
+		t.Fatalf("expected Ingress BackendsCSV to contain api-svc, got %q", ing.BackendsCSV)
+	}
+}

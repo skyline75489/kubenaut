@@ -435,9 +435,11 @@ func parseGatewayItem(raw json.RawMessage, defaultAPIVersion string) (GatewayIte
 	var gw struct {
 		APIVersion string `json:"apiVersion"`
 		Metadata   struct {
-			Name              string    `json:"name"`
-			Namespace         string    `json:"namespace"`
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
 			GatewayClassName string `json:"gatewayClassName"`
@@ -553,6 +555,7 @@ func parseGatewayItem(raw json.RawMessage, defaultAPIVersion string) (GatewayIte
 		AttachedRoutes: attached,
 		Status:         status,
 		APIVersion:     apiVer,
+		HelmRelease:    extractHelmRelease(gw.Metadata.Labels, gw.Metadata.Annotations),
 		CreatedAt:      gw.Metadata.CreationTimestamp,
 		Age:            FormatAge(gw.Metadata.CreationTimestamp),
 		RawJSON:        ensureGVKJSON(raw, apiVer, "Gateway"),
@@ -564,9 +567,11 @@ func parseGatewayRouteItem(raw json.RawMessage, defaultKind, defaultAPIVersion s
 		APIVersion string `json:"apiVersion"`
 		Kind       string `json:"kind"`
 		Metadata   struct {
-			Name              string    `json:"name"`
-			Namespace         string    `json:"namespace"`
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			Name              string            `json:"name"`
+			Namespace         string            `json:"namespace"`
+			Labels            map[string]string `json:"labels"`
+			Annotations       map[string]string `json:"annotations"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
 			ParentRefs []struct {
@@ -712,9 +717,10 @@ func parseGatewayRouteItem(raw json.RawMessage, defaultKind, defaultAPIVersion s
 		ParentRefs: parentStr,
 		Hostnames:  hostStr,
 		Backends:   backendStr,
-		Status:     status,
-		APIVersion: apiVer,
-		CreatedAt:  rt.Metadata.CreationTimestamp,
+		Status:      status,
+		APIVersion:  apiVer,
+		HelmRelease: extractHelmRelease(rt.Metadata.Labels, rt.Metadata.Annotations),
+		CreatedAt:   rt.Metadata.CreationTimestamp,
 		Age:        FormatAge(rt.Metadata.CreationTimestamp),
 		RawJSON:    ensureGVKJSON(raw, apiVer, kind),
 	}, true

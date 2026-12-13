@@ -43,6 +43,13 @@ type PodItem struct {
 	CreatedAt     time.Time
 	Age           string
 	ContainersCSV string
+	OwnerKind     string
+	OwnerName     string
+	LabelsKV      string
+	HelmRelease   string
+	ConfigMapsCSV string
+	SecretsCSV    string
+	PVCsCSV       string
 	RawJSON       string
 }
 
@@ -61,6 +68,8 @@ type DeploymentItem struct {
 	DesiredReplicas int
 	UpToDate        int
 	Available       int
+	SelectorKV      string
+	HelmRelease     string
 	CreatedAt       time.Time
 	Age             string
 	RawJSON         string
@@ -72,6 +81,8 @@ type StatefulSetItem struct {
 	Ready           string
 	ReadyReplicas   int
 	DesiredReplicas int
+	SelectorKV      string
+	HelmRelease     string
 	CreatedAt       time.Time
 	Age             string
 	RawJSON         string
@@ -86,6 +97,8 @@ type DaemonSetItem struct {
 	UpToDate     int
 	Available    int
 	NodeSelector string
+	SelectorKV   string
+	HelmRelease  string
 	CreatedAt    time.Time
 	Age          string
 	RawJSON      string
@@ -99,6 +112,10 @@ type JobItem struct {
 	Succeeded         int
 	TargetCompletions int
 	Duration          string
+	OwnerKind         string
+	OwnerName         string
+	SelectorKV        string
+	HelmRelease       string
 	CreatedAt         time.Time
 	Age               string
 	RawJSON           string
@@ -111,33 +128,38 @@ type CronJobItem struct {
 	Suspend      bool
 	Active       int
 	LastSchedule string
+	HelmRelease  string
 	CreatedAt    time.Time
 	Age          string
 	RawJSON      string
 }
 
 type ServiceItem struct {
-	Name       string
-	Namespace  string
-	Type       string
-	ClusterIP  string
-	ExternalIP string
-	Ports      string
-	CreatedAt  time.Time
-	Age        string
-	RawJSON    string
+	Name        string
+	Namespace   string
+	Type        string
+	ClusterIP   string
+	ExternalIP  string
+	Ports       string
+	SelectorKV  string
+	HelmRelease string
+	CreatedAt   time.Time
+	Age         string
+	RawJSON     string
 }
 
 type IngressItem struct {
-	Name      string
-	Namespace string
-	Class     string
-	Hosts     string
-	Address   string
-	Ports     string
-	CreatedAt time.Time
-	Age       string
-	RawJSON   string
+	Name        string
+	Namespace   string
+	Class       string
+	Hosts       string
+	Address     string
+	Ports       string
+	BackendsCSV string
+	HelmRelease string
+	CreatedAt   time.Time
+	Age         string
+	RawJSON     string
 }
 
 type GatewayClassItem struct {
@@ -160,24 +182,26 @@ type GatewayItem struct {
 	AttachedRoutes int
 	Status         string
 	APIVersion     string
+	HelmRelease    string
 	CreatedAt      time.Time
 	Age            string
 	RawJSON        string
 }
 
 type GatewayRouteItem struct {
-	Key        string
-	Kind       string
-	Name       string
-	Namespace  string
-	ParentRefs string
-	Hostnames  string
-	Backends   string
-	Status     string
-	APIVersion string
-	CreatedAt  time.Time
-	Age        string
-	RawJSON    string
+	Key         string
+	Kind        string
+	Name        string
+	Namespace   string
+	ParentRefs  string
+	Hostnames   string
+	Backends    string
+	Status      string
+	APIVersion  string
+	HelmRelease string
+	CreatedAt   time.Time
+	Age         string
+	RawJSON     string
 }
 
 type PVCItem struct {
@@ -188,6 +212,7 @@ type PVCItem struct {
 	Capacity     string
 	AccessModes  string
 	StorageClass string
+	HelmRelease  string
 	CreatedAt    time.Time
 	Age          string
 	RawJSON      string
@@ -198,6 +223,7 @@ type ConfigMapItem struct {
 	Namespace   string
 	KeysCount   int
 	KeysPreview string
+	HelmRelease string
 	CreatedAt   time.Time
 	Age         string
 	RawJSON     string
@@ -209,6 +235,7 @@ type SecretItem struct {
 	Type        string
 	KeysCount   int
 	KeysPreview string
+	HelmRelease string
 	CreatedAt   time.Time
 	Age         string
 	RawJSON     string
