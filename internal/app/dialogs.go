@@ -531,7 +531,7 @@ func (a *App) scaleDialogView() {
 
 func (a *App) yamlEditDialogView() {
 	ui.Dialog(a.yamlEditOpen, func(panel ui.Element) {
-		panel.Style(stModal, s.Width(800), s.MaxWidth(920))
+		panel.Style(stModal, s.Width(800))
 		titleEl := ui.Text(a.t("dlg.yaml.title")).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
 		ui.Text(a.t("dlg.yaml.sub")).Style(stMuted)
@@ -583,7 +583,7 @@ func (a *App) yamlEditDialogView() {
 			})
 		})
 
-		editor.View(a.yamlEditor).Style(stEditorBox, s.Height(330), s.Grow(1)).AutoFocus()
+		editor.View(a.yamlEditor).Style(stEditorBox, s.Basis(330), s.MinHeight(120), s.Grow(1), s.Shrink(1)).AutoFocus()
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(func() string { return formatEditorStatus(a.yamlEditor, "YAML") }).Style(stSmallMute, stMono)
@@ -623,7 +623,7 @@ func (a *App) yamlEditDialogView() {
 
 func (a *App) helmModalView() {
 	ui.Dialog(a.helmModalOpen, func(panel ui.Element) {
-		panel.Style(stModal, s.Width(760), s.MaxWidth(880))
+		panel.Style(stModal, s.Width(760))
 
 		titleEl := ui.Text(func() string {
 			if a.helmModalIsUpgrade.Get() {
@@ -757,7 +757,7 @@ func (a *App) helmModalView() {
 			}).Tooltip(a.t("insp.findTip"))
 		})
 
-		editor.View(a.helmValuesEditor).Style(stEditorBox, s.Height(250))
+		editor.View(a.helmValuesEditor).Style(stEditorBox, s.Basis(240), s.MinHeight(100), s.Grow(1), s.Shrink(1))
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(func() string { return formatEditorStatus(a.helmValuesEditor, "YAML") }).Style(stSmallMute, stMono)

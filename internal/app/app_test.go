@@ -324,6 +324,7 @@ func TestPreferencesPersistenceAndThemes(t *testing.T) {
 		ThemePreset:      "nonexistent",
 		AccentColor:      "unknown",
 		UIDensity:        -5,
+		UIScale:          300,
 		SidebarWidth:     50,
 		InspectorHeight:  20,
 		EditorFontSize:   99,
@@ -335,7 +336,7 @@ func TestPreferencesPersistenceAndThemes(t *testing.T) {
 	}.Normalize()
 	def := DefaultPreferences()
 	if bad.ThemeMode != def.ThemeMode || bad.ThemePreset != "default" || bad.AccentColor != "" ||
-		bad.UIDensity != def.UIDensity || bad.SidebarWidth != def.SidebarWidth ||
+		bad.UIDensity != def.UIDensity || bad.UIScale != def.UIScale || bad.SidebarWidth != def.SidebarWidth ||
 		bad.EditorFontSize != def.EditorFontSize || bad.TerminalFontSize != def.TerminalFontSize ||
 		bad.PodLogTail != def.PodLogTail || bad.DefaultShell != def.DefaultShell ||
 		bad.LastNamespace != "All Namespaces" {
@@ -362,6 +363,7 @@ func TestPreferencesPersistenceAndThemes(t *testing.T) {
 		ThemePreset:        "catppuccin",
 		AccentColor:        "emerald",
 		UIDensity:          0, // Compact
+		UIScale:            115,
 		SidebarWidth:       250,
 		InspectorHeight:    360,
 		EditorFontSize:     15,
@@ -398,6 +400,9 @@ func TestPreferencesPersistenceAndThemes(t *testing.T) {
 	if !curTheme.Dark || curTheme.Background != s.Hex("#1e1e2e") || curTheme.Accent != s.Hex("#10b981") || curTheme.Spacing != 3 {
 		t.Fatalf("expected Catppuccin Mocha + Emerald + Compact theme, got Dark=%v Bg=%v Accent=%v Spacing=%v",
 			curTheme.Dark, curTheme.Background, curTheme.Accent, curTheme.Spacing)
+	}
+	if z := ui.Untrack(a.uiCtx.Zoom); z < 1.149 || z > 1.151 {
+		t.Fatalf("expected restored UIScale=115 to apply 1.15x zoom, got %.4f", z)
 	}
 
 	// 4. Open Preferences dialog and exercise all 3 tabs + live theme switching
@@ -436,9 +441,12 @@ func TestPreferencesPersistenceAndThemes(t *testing.T) {
 	// Reset to defaults and verify
 	a.ResetPreferences()
 	tester.Frame()
-	if a.themePreset.Peek() != "default" || a.themeMode.Peek() != 0 || a.editorFontSize.Peek() != 12.5 {
-		t.Fatalf("ResetPreferences did not restore defaults: preset=%q mode=%d font=%.1f",
-			a.themePreset.Peek(), a.themeMode.Peek(), a.editorFontSize.Peek())
+	if a.themePreset.Peek() != "default" || a.themeMode.Peek() != 0 || a.editorFontSize.Peek() != 12.5 || a.uiScale.Peek() != 100 {
+		t.Fatalf("ResetPreferences did not restore defaults: preset=%q mode=%d font=%.1f scale=%.0f",
+			a.themePreset.Peek(), a.themeMode.Peek(), a.editorFontSize.Peek(), a.uiScale.Peek())
+	}
+	if z := ui.Untrack(a.uiCtx.Zoom); z != 1 {
+		t.Fatalf("expected ResetPreferences to restore 1.0x zoom, got %.4f", z)
 	}
 
 	a.prefsOpen.Set(false)
@@ -2022,5 +2030,141 @@ func TestDoubleClickSmartFilterDrillDown(t *testing.T) {
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {
 		t.Fatalf("untracked signal reads in smart double-click filter test: %v", untracked)
+	}
+}
+
+func TestUIScaleZoomShortcutsAndResponsiveBounds(t *testing.T) {
+	store := NewMemoryPrefStore(nil)
+	a := New(nil, nil)
+	a.BindPreferences(store)
+	a.hasClient.Set(true)
+	a.kubeContext.Set("prod-us-east-cluster")
+	a.activeServer.Set("https://k8s.example.com:6443")
+
+	snap := &kube.ClusterSnapshot{
+		Namespaces: []string{"prod"},
+		Pods: []kube.PodItem{
+			{Namespace: "prod", Name: "api-7f8d-aaa", Status: "Running", Ready: "1/1", NodeName: "worker-1", Age: "2h", RawJSON: `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"api-7f8d-aaa","namespace":"prod"}}`},
+		},
+	}
+	a.snapshot.Set(snap)
+	a.section.Set(sectionPods)
+
+	tester := ui.NewTester(a.View, DefaultWindowWidth, DefaultWindowHeight)
+	defer tester.Close()
+	tester.UseScreenReader()
+	tester.Frame()
+
+	if z := ui.Untrack(a.uiCtx.Zoom); z != 1 {
+		t.Fatalf("expected default zoom 1.0, got %.4f", z)
+	}
+
+	// 1. Keyboard shortcuts step through the zoom ladder and clamp cleanly
+	wantIn := []float64{110, 125, 140, 150, 150}
+	for _, want := range wantIn {
+		tester.Key(ui.Cmd, ui.KeyEqual)
+		tester.Frame()
+		if a.uiScale.Peek() != want {
+			t.Fatalf("after Cmd+= expected uiScale=%.0f, got %.0f", want, a.uiScale.Peek())
+		}
+		gotZ := ui.Untrack(a.uiCtx.Zoom)
+		wantZ := float32(want / 100.0)
+		if gotZ < wantZ-0.001 || gotZ > wantZ+0.001 {
+			t.Fatalf("expected Zoom()=%.2f for uiScale=%.0f, got %.4f", wantZ, want, gotZ)
+		}
+	}
+
+	// 2. At 150% zoom on default 1040x650 window, top bar buttons and Preferences modal stay inside window bounds
+	prefsBtn, ok := tester.AccessByRole(ui.RoleButton, "Settings")
+	if !ok {
+		t.Fatalf("expected Settings button in top bar at 150%% zoom")
+	}
+	if prefsBtn.Bounds.X+prefsBtn.Bounds.W > float32(DefaultWindowWidth)+1 {
+		t.Fatalf("Settings button overflows right window edge at 150%% zoom: %+v (windowW=%d)", prefsBtn.Bounds, DefaultWindowWidth)
+	}
+
+	// Open Preferences dialog at 150% zoom: modal + Done button must stay completely on-screen
+	a.prefsOpen.Set(true)
+	a.prefsTab.Set(0)
+	tester.Frame()
+	if !tester.HasText("Interface & Font Scale") || !tester.HasText("150%") {
+		t.Fatalf("expected Interface & Font Scale card and 150%% readout in Preferences")
+	}
+	doneBtn, ok := tester.AccessByRole(ui.RoleButton, "Done")
+	if !ok {
+		t.Fatalf("expected Done button in Preferences dialog at 150%% zoom")
+	}
+	if doneBtn.Bounds.X+doneBtn.Bounds.W > float32(DefaultWindowWidth)+1 ||
+		doneBtn.Bounds.Y+doneBtn.Bounds.H > float32(DefaultWindowHeight)+1 ||
+		doneBtn.Bounds.Y < 0 {
+		t.Fatalf("Preferences Done button clipped outside 1040x650 window at 150%% zoom: %+v", doneBtn.Bounds)
+	}
+
+	// Click Reset button inside Preferences to jump back to 100%
+	resetBtn, ok := tester.AccessByRole(ui.RoleButton, "Reset interface scale to 100%")
+	if !ok {
+		t.Fatalf("expected accessible Reset interface scale button")
+	}
+	tester.ClickAt(resetBtn.Bounds.Center())
+	tester.Frame()
+	if a.uiScale.Peek() != 100 || ui.Untrack(a.uiCtx.Zoom) != 1 {
+		t.Fatalf("expected Reset button to restore 100%% scale, got scale=%.0f zoom=%.3f", a.uiScale.Peek(), ui.Untrack(a.uiCtx.Zoom))
+	}
+
+	a.prefsOpen.Set(false)
+	tester.Frame()
+
+	// 3. Cmd+- steps down to 90% -> 80% (clamped), Cmd+Shift+= steps back up, Cmd+0 resets to 100%
+	for _, want := range []float64{90, 80, 80} {
+		tester.Key(ui.Cmd, ui.KeyMinus)
+		tester.Frame()
+		if a.uiScale.Peek() != want {
+			t.Fatalf("after Cmd+- expected uiScale=%.0f, got %.0f", want, a.uiScale.Peek())
+		}
+	}
+	tester.Key(ui.Cmd|ui.Shift, ui.KeyEqual)
+	tester.Frame()
+	if a.uiScale.Peek() != 90 {
+		t.Fatalf("after Cmd+Shift+= expected uiScale=90, got %.0f", a.uiScale.Peek())
+	}
+	tester.Key(ui.Cmd, ui.Key0)
+	tester.Frame()
+	if a.uiScale.Peek() != 100 || ui.Untrack(a.uiCtx.Zoom) != 1 {
+		t.Fatalf("after Cmd+0 expected uiScale=100, got %.0f (zoom=%.3f)", a.uiScale.Peek(), ui.Untrack(a.uiCtx.Zoom))
+	}
+
+	// 4. Short minimum-size window (880x540) at 125% zoom with Inspector open keeps both table & Inspector visible
+	tester.Resize(MinWindowWidth, MinWindowHeight)
+	a.uiScale.Set(125)
+	a.openInspector("Pod", "prod", "api-7f8d-aaa", snap.Pods[0].RawJSON, nil, 0)
+	tester.Frame()
+	if !tester.HasText("api-7f8d-aaa") {
+		t.Fatalf("expected Pod row to remain visible above Inspector at 880x540 @ 125%% zoom")
+	}
+	a.prefsOpen.Set(true)
+	tester.Frame()
+	doneBtnMin, ok := tester.AccessByRole(ui.RoleButton, "Done")
+	if !ok {
+		t.Fatalf("expected Done button in Preferences at 880x540 @ 125%% zoom")
+	}
+	if doneBtnMin.Bounds.X+doneBtnMin.Bounds.W > float32(MinWindowWidth)+1 ||
+		doneBtnMin.Bounds.Y+doneBtnMin.Bounds.H > float32(MinWindowHeight)+1 {
+		t.Fatalf("Preferences Done button clipped at 880x540 @ 125%% zoom: %+v", doneBtnMin.Bounds)
+	}
+	a.prefsOpen.Set(false)
+	a.closeInspector()
+	a.uiScale.Set(100)
+	tester.Frame()
+
+	// 5. Persistence round-trip
+	a.uiScale.Set(125)
+	a.FlushPreferences()
+	saved, ok := store.Load()
+	if !ok || saved.UIScale != 125 {
+		t.Fatalf("expected FlushPreferences to save UIScale=125, got ok=%v scale=%.0f", ok, saved.UIScale)
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in UI scale test: %v", untracked)
 	}
 }

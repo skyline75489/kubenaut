@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,9 +70,10 @@ type App struct {
 	autoRefresh     *ui.Signal[bool]
 	themeMode           *ui.Signal[int]    // 0 = System, 1 = Light, 2 = Dark
 	themePreset         *ui.Signal[string] // preset ID from themePresets
-	accentColor         *ui.Signal[string] // "" (theme default) or accent preset ID
-	uiDensity           *ui.Signal[int]    // 0 = Compact, 1 = Comfortable, 2 = Spacious
-	language            *ui.Signal[string] // "auto", "en", "zh-CN"
+	accentColor         *ui.Signal[string]  // "" (theme default) or accent preset ID
+	uiDensity           *ui.Signal[int]     // 0 = Compact, 1 = Comfortable, 2 = Spacious
+	uiScale             *ui.Signal[float64] // Interface scale percentage: 80..150 (100 = 1.0x)
+	language            *ui.Signal[string]  // "auto", "en", "zh-CN"
 	languageLabel       *ui.Signal[string]
 	editorFontSize      *ui.Signal[float64]
 	termFontSize        *ui.Signal[float64]
@@ -341,6 +343,7 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		themePreset:         ui.NewSignal("default"),
 		accentColor:         ui.NewSignal(""),
 		uiDensity:           ui.NewSignal(1),
+		uiScale:             ui.NewSignal[float64](defaultUIScale),
 		language:            ui.NewSignal(langAuto),
 		languageLabel:       ui.NewSignal(languageLabelForID(langAuto)),
 		editorFontSize:      ui.NewSignal[float64](12.5),
@@ -553,6 +556,60 @@ func (a *App) SetInitialKubeconfigError(e error) {
 }
 func (a *App) AutoRefreshEnabled() bool        { return a.autoRefresh.Peek() }
 func (a *App) ActiveWatchesCount() int         { return a.snapshot.Peek().ActiveWatches }
+
+func (a *App) applyUIScale() {
+	if a.uiCtx == nil {
+		return
+	}
+	pct := normalizeUIScale(a.uiScale.Peek())
+	a.uiCtx.SetZoom(float32(pct / 100.0))
+}
+
+func (a *App) setUIScale(pct float64, showToast bool) {
+	if pct < minUIScale {
+		pct = minUIScale
+	}
+	if pct > maxUIScale {
+		pct = maxUIScale
+	}
+	pct = normalizeUIScale(pct)
+	if a.uiScale.Peek() == pct {
+		return
+	}
+	a.uiScale.Set(pct)
+	a.applyUIScale()
+	msg := a.tf("toast.uiScale", int(math.Round(pct)))
+	a.announce(msg)
+	if showToast && !a.prefsOpen.Peek() {
+		a.toast(msg)
+	}
+}
+
+func (a *App) zoomIn() {
+	cur := normalizeUIScale(a.uiScale.Peek())
+	for _, step := range uiScaleShortcutSteps {
+		if step > cur+0.1 {
+			a.setUIScale(step, true)
+			return
+		}
+	}
+	a.setUIScale(maxUIScale, true)
+}
+
+func (a *App) zoomOut() {
+	cur := normalizeUIScale(a.uiScale.Peek())
+	for i := len(uiScaleShortcutSteps) - 1; i >= 0; i-- {
+		if uiScaleShortcutSteps[i] < cur-0.1 {
+			a.setUIScale(uiScaleShortcutSteps[i], true)
+			return
+		}
+	}
+	a.setUIScale(minUIScale, true)
+}
+
+func (a *App) resetZoom() {
+	a.setUIScale(defaultUIScale, true)
+}
 
 func (a *App) applyEditorFontSize(size float32) {
 	if size < 10 {

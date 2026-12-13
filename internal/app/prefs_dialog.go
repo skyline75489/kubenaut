@@ -11,7 +11,7 @@ import (
 
 func (a *App) prefsDialogView() {
 	ui.Dialog(a.prefsOpen, func(panel ui.Element) {
-		panel.Style(stModal, s.Width(700), s.MaxWidth(780))
+		panel.Style(stModal, s.Width(700))
 
 		// Header
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
@@ -26,7 +26,7 @@ func (a *App) prefsDialogView() {
 		ui.Divider()
 
 		// Tab Body
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(360), s.Grow(1)).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Basis(360), s.MinHeight(120), s.Grow(1), s.Shrink(1)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(14), s.Padding(2, 4, 6, 2)).Children(func() {
 				ui.Show(func() bool { return a.prefsTab.Get() == 0 }, a.prefsAppearanceTab)
 				ui.Show(func() bool { return a.prefsTab.Get() == 1 }, a.prefsEditorTab)
@@ -70,6 +70,34 @@ func (a *App) prefsAppearanceTab() {
 				OnChange(func() {
 					a.language.Set(languageIDForLabel(a.languageLabel.Peek()))
 				})
+		})
+	})
+
+	// Interface & Font Scale (native GPU-sharp UI zoom)
+	ui.Column().Style(stPanelCard).Children(func() {
+		ui.Text(a.t("prefs.scaleHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+			var scaleLbl, scaleSub ui.Element
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				scaleLbl = ui.Text(a.t("prefs.scaleLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+				scaleSub = ui.Text(a.tf(
+					"prefs.scaleSub",
+					ui.ShortcutText(ui.Cmd, ui.KeyEqual),
+					ui.ShortcutText(ui.Cmd, ui.KeyMinus),
+					ui.ShortcutText(ui.Cmd, ui.Key0),
+				)).Style(stSmallMute)
+			})
+			ui.Text(func() string {
+				return fmt.Sprintf("%.0f%%", normalizeUIScale(a.uiScale.Get()))
+			}).Style(stMono, stSmallMute, s.Width(44), s.TextAlign(s.End), s.NoShrink(true))
+			ui.Stepper(a.uiScale, minUIScale, maxUIScale, uiScaleStep).
+				LabelledBy(scaleLbl).
+				DescribedBy(scaleSub)
+			ui.Button(a.t("prefs.scaleReset")).
+				Label(a.t("a11y.uiScaleReset")).
+				Disabled(func() bool { return normalizeUIScale(a.uiScale.Get()) == defaultUIScale }).
+				Style(s.NoShrink(true)).
+				OnClick(func() { a.uiScale.Set(defaultUIScale) })
 		})
 	})
 

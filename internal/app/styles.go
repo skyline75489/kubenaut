@@ -106,7 +106,7 @@ var (
 	stInspSubBar = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(4, 8), s.Radius(6), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	stIconBtn    = s.Of(s.Size(28, 28), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
 	stCodeBox    = s.Of(s.Width(s.Fill), s.Grow(1), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(10))
-	stModal     = s.Of(s.Width(640), s.MaxWidth(760), s.MaxHeight(s.Percent(92)), s.Padding(18, 20), s.Gap(12), s.Radius(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	stModal     = s.Of(s.Width(640), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)), s.Padding(18, 20), s.Gap(12), s.Radius(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 )
 
 // searchField renders a native-styled search box whose leading search icon and

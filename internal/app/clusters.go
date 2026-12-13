@@ -432,6 +432,7 @@ func (a *App) contextSwitcherView() {
 		HasPopup(ui.PopupDialog).
 		Expanded(a.ctxPickerOpen).
 		Ref(&a.ctxSwitcherEl).
+		Style(s.MinWidth(60), s.Shrink(1)).
 		Tooltip(a.t("topbar.switchCtxTip")).
 		OnClick(func() {
 			next := !a.ctxPickerOpen.Peek()
@@ -441,7 +442,7 @@ func (a *App) contextSwitcherView() {
 			a.ctxPickerOpen.Set(next)
 		}).
 		Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
 				ui.Box().AccessHidden(true).Style(s.Dynamic(func() s.Attr {
 					return s.Of(s.Size(7, 7), s.Radius(4), s.Background(statusColorFn()), s.NoShrink(true))
 				}))
@@ -453,7 +454,7 @@ func (a *App) contextSwitcherView() {
 						return c
 					}
 					return "default"
-				}).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.SingleLine(true), s.MaxWidth(175)).TooltipTruncated()
+				}).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(175)).TooltipTruncated()
 				ui.Show(func() bool { return len(*a.contextsList.Get()) > 1 }, func() {
 					ui.Badge(func() string { return fmt.Sprintf("%d", len(*a.contextsList.Get())) })
 				})
@@ -464,6 +465,7 @@ func (a *App) contextSwitcherView() {
 	ui.Popover(anchor, a.ctxPickerOpen, func(panel ui.Element) {
 		panel.Label(a.t("ctx.switcherTitle")).Style(
 			s.Width(380),
+			s.MaxWidth(s.Percent(94)),
 			s.Padding(10),
 			s.Gap(8),
 			s.Radius(10),
@@ -701,8 +703,8 @@ func (a *App) clusterConnectingView() {
 // pasteKubeconfigDialogView renders a modal allowing users to paste a kubeconfig YAML directly into the application.
 func (a *App) pasteKubeconfigDialogView() {
 	ui.Dialog(a.kcPasteOpen, func(panel ui.Element) {
-		panel.Style(stModal, s.Width(680), s.MaxWidth(820))
-		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		panel.Style(stModal, s.Width(680))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Grow(1), s.MinHeight(0)).Children(func() {
 			titleEl := ui.Text(a.t("dlg.kc.title")).Role(ui.RoleHeading).Level(1).Style(s.FontSize(16), s.FontWeight(s.Bold))
 			panel.LabelledBy(titleEl)
 			ui.Text(a.t("dlg.kc.sub")).Style(stMuted)
@@ -712,7 +714,7 @@ func (a *App) pasteKubeconfigDialogView() {
 				ui.TextInput(a.kcPasteName).Placeholder(a.t("dlg.kc.fileNamePh")).LabelledBy(nameLbl).Style(s.Grow(1))
 			})
 
-			editor.View(a.kubeconfigPasteEditor).Style(stEditorBox, s.Height(300))
+			editor.View(a.kubeconfigPasteEditor).Style(stEditorBox, s.Basis(300), s.MinHeight(110), s.Grow(1), s.Shrink(1))
 
 			ui.Show(func() bool { return a.kcPasteErr.Get() != "" }, func() {
 				ui.Text(a.kcPasteErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,16 +15,33 @@ import (
 	"github.com/egoist/mygo/plugins/preferences"
 )
 
-const prefStorageKey = brand.PrefStorageKey
+const (
+	prefStorageKey = brand.PrefStorageKey
+
+	minUIScale     = 80.0
+	maxUIScale     = 150.0
+	defaultUIScale = 100.0
+	uiScaleStep    = 5.0
+)
+
+var uiScaleShortcutSteps = []float64{80, 90, 100, 110, 125, 140, 150}
+
+func normalizeUIScale(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < minUIScale || v > maxUIScale {
+		return defaultUIScale
+	}
+	return math.Round(v)
+}
 
 // UserPreferences holds all persisted application settings.
 type UserPreferences struct {
 	// Appearance & Language
-	ThemeMode   int    `json:"themeMode"`   // 0 = Auto, 1 = Light, 2 = Dark
-	ThemePreset string `json:"themePreset"` // preset ID from themePresets
-	AccentColor string `json:"accentColor"` // "" (theme default) or accent preset ID
-	UIDensity   int    `json:"uiDensity"`   // 0 = Compact, 1 = Comfortable, 2 = Spacious
-	Language    string `json:"language"`    // "auto", "en", "zh-CN"
+	ThemeMode   int     `json:"themeMode"`   // 0 = Auto, 1 = Light, 2 = Dark
+	ThemePreset string  `json:"themePreset"` // preset ID from themePresets
+	AccentColor string  `json:"accentColor"` // "" (theme default) or accent preset ID
+	UIDensity   int     `json:"uiDensity"`   // 0 = Compact, 1 = Comfortable, 2 = Spacious
+	UIScale     float64 `json:"uiScale"`     // Interface zoom percentage: 80..150 (100 = 1.0x)
+	Language    string  `json:"language"`    // "auto", "en", "zh-CN"
 
 	// Layout
 	SidebarWidth    float32 `json:"sidebarWidth"`
@@ -64,6 +82,7 @@ func DefaultPreferences() UserPreferences {
 		ThemePreset:        "default",
 		AccentColor:        "",
 		UIDensity:          1,
+		UIScale:            defaultUIScale,
 		Language:           langAuto,
 		SidebarWidth:       215,
 		InspectorHeight:    270,
@@ -98,6 +117,7 @@ func (p UserPreferences) Normalize() UserPreferences {
 	if p.UIDensity < 0 || p.UIDensity > 2 {
 		p.UIDensity = def.UIDensity
 	}
+	p.UIScale = normalizeUIScale(p.UIScale)
 	p.Language = normalizeLanguagePref(p.Language)
 	if p.SidebarWidth < 180 || p.SidebarWidth > 330 {
 		p.SidebarWidth = def.SidebarWidth
@@ -253,6 +273,7 @@ func (a *App) applyPreferencesToSignals(p UserPreferences, restoreCluster bool) 
 	a.themePreset.Set(p.ThemePreset)
 	a.accentColor.Set(p.AccentColor)
 	a.uiDensity.Set(p.UIDensity)
+	a.uiScale.Set(p.UIScale)
 	a.language.Set(p.Language)
 	a.languageLabel.Set(languageLabelForID(p.Language))
 	a.applyActiveLocale()
@@ -331,6 +352,7 @@ func (a *App) SnapshotPreferences() UserPreferences {
 		ThemePreset:        a.themePreset.Peek(),
 		AccentColor:        a.accentColor.Peek(),
 		UIDensity:          a.uiDensity.Peek(),
+		UIScale:            normalizeUIScale(a.uiScale.Peek()),
 		Language:           normalizeLanguagePref(a.language.Peek()),
 		SidebarWidth:       a.sidebarWidth.Peek(),
 		InspectorHeight:    a.inspectorHeight.Peek(),
@@ -412,6 +434,7 @@ func (a *App) ResetPreferences() {
 		_ = store.Save(a.SnapshotPreferences())
 	}
 	a.applyActiveTheme()
+	a.applyUIScale()
 	a.refreshTray()
 	a.toast(a.t("toast.prefsReset"))
 }

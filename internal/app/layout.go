@@ -39,6 +39,12 @@ func (a *App) View() {
 		a.applyActiveTheme()
 	})
 
+	// Interface scale / zoom reactivity (native GPU-sharp scaling via ui.Context.SetZoom).
+	ui.Effect(func() {
+		_ = a.uiScale.Get()
+		a.applyUIScale()
+	})
+
 	// Sync MyGo built-in widget locale & localized dropdown sentinels when language changes.
 	ui.Watch(a.language.Get, func(lang, _ string) {
 		a.languageLabel.Set(languageLabelForID(lang))
@@ -72,6 +78,7 @@ func (a *App) View() {
 		_ = a.themePreset.Get()
 		_ = a.accentColor.Get()
 		_ = a.uiDensity.Get()
+		_ = a.uiScale.Get()
 		_ = a.language.Get()
 		_ = a.sidebarWidth.Get()
 		_ = a.inspectorHeight.Get()
@@ -145,6 +152,10 @@ func (a *App) View() {
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() { a.searchEl.Focus() })
 	ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.searchEl.Focus() })
 	ui.Shortcut(ui.Cmd, ui.KeyComma, func() { a.prefsOpen.Set(true) })
+	ui.Shortcut(ui.Cmd, ui.KeyEqual, a.zoomIn)
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEqual, a.zoomIn)
+	ui.Shortcut(ui.Cmd, ui.KeyMinus, a.zoomOut)
+	ui.Shortcut(ui.Cmd, ui.Key0, a.resetZoom)
 	ui.Shortcut(0, ui.KeyF6, func() { a.cycleLandmark(1) })
 	ui.Shortcut(ui.Shift, ui.KeyF6, func() { a.cycleLandmark(-1) })
 	ui.Shortcut(0, ui.KeyEscape, a.closeInspector)
@@ -189,7 +200,7 @@ func (a *App) View() {
 			a.topBarView()
 
 			ui.Split(a.sidebarWidth, a.sidebarView, a.rightWorkspaceView).
-				Limits(ui.SplitLimits{FirstMin: 180, FirstMax: 330}).
+				Limits(ui.SplitLimits{FirstMin: 170, FirstMax: 330, SecondMin: 360}).
 				Reset(215).
 				Style(s.Width(s.Fill), s.Grow(1))
 		})
@@ -246,14 +257,14 @@ func (a *App) topBarView() {
 
 			ui.Select(a.namespace, a.allNamespaces).
 				Label(a.t("a11y.namespaceFilter")).
-				Style(s.Width(145), s.MinWidth(100), s.Shrink(1)).
+				Style(s.Width(145), s.MinWidth(85), s.Shrink(1)).
 				Tooltip(a.t("topbar.filterNSTip"))
 
 			a.searchField(
 				a.search,
 				a.tf("topbar.searchPh", ui.ShortcutText(ui.Cmd, ui.KeyK)),
 				a.t("a11y.searchResources"),
-				s.Width(195), s.MinWidth(115), s.Shrink(1),
+				s.Width(195), s.MinWidth(95), s.Shrink(1),
 			).
 				KeyShortcuts(ui.Cmd, ui.KeyK).
 				KeyShortcuts(ui.Cmd, ui.KeyF).
@@ -664,6 +675,16 @@ func (a *App) rightWorkspaceView() {
 			minInsp float32 = 170
 			maxInsp float32 = 700
 		)
+		if totalH > 0 && totalH <= minTop+minInsp+6 {
+			capH := max(float32(120), totalH*0.5)
+			if h > capH {
+				return capH
+			}
+			if h < 120 {
+				return 120
+			}
+			return h
+		}
 		maxAllowed := maxInsp
 		if totalH > minTop+minInsp+6 {
 			if avail := totalH - minTop - 6; avail < maxAllowed {
