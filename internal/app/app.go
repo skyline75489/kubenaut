@@ -185,9 +185,18 @@ type App struct {
 	inspActionsOpen  *ui.Signal[bool]
 	inspLogOptsOpen  *ui.Signal[bool]
 	inspDiffOptsOpen *ui.Signal[bool]
-	inspFormatting   *ui.Signal[bool]
-	inspFormatSeq    atomic.Uint64
-	inspEditor       *editor.State
+	inspFormatting     *ui.Signal[bool]
+	inspFormatSeq      atomic.Uint64
+	inspEvents         *ui.Signal[*[]kube.EventItem]
+	inspEventsLoading  *ui.Signal[bool]
+	inspEventsErr      *ui.Signal[string]
+	inspEventsFilter   *ui.Signal[string]
+	inspEventsWarnOnly *ui.Signal[bool]
+	inspEventsSort     *ui.Signal[ui.SortOrder]
+	inspEventsSel      *ui.Signal[string]
+	inspEventsSeq      atomic.Uint64
+	inspEventsLoaded   string
+	inspEditor         *editor.State
 	secretReveal     *ui.Signal[bool]
 	podContainer     *ui.Signal[string]
 	podTail          *ui.Signal[string]
@@ -301,6 +310,7 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 	emptyRepos := []helm.RepoItem{}
 	emptyCharts := []helm.ChartItem{}
 	emptyCRDInst := []kube.CRInstanceItem{}
+	emptyInspEvts := []kube.EventItem{}
 	emptyPFs := []kube.PortForwardItem{}
 	emptyPorts := []int{}
 	emptyCtxs := []kube.ContextInfo{}
@@ -412,8 +422,15 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		inspActionsOpen:  ui.NewSignal(false),
 		inspLogOptsOpen:  ui.NewSignal(false),
 		inspDiffOptsOpen: ui.NewSignal(false),
-		inspFormatting:   ui.NewSignal(false),
-		inspEditor:       newReadOnlyCodeEditor(langYAML, false),
+		inspFormatting:     ui.NewSignal(false),
+		inspEvents:         ui.NewSignal(&emptyInspEvts),
+		inspEventsLoading:  ui.NewSignal(false),
+		inspEventsErr:      ui.NewSignal(""),
+		inspEventsFilter:   ui.NewSignal(""),
+		inspEventsWarnOnly: ui.NewSignal(false),
+		inspEventsSort:     ui.NewSignal(ui.SortOrder{Column: "age"}),
+		inspEventsSel:      ui.NewSignal(""),
+		inspEditor:         newReadOnlyCodeEditor(langYAML, false),
 		secretReveal:     ui.NewSignal(false),
 		podContainer:     ui.NewSignal(""),
 		podTail:          ui.NewSignal("200"),
@@ -1241,6 +1258,15 @@ func (a *App) openInspectorState(st inspectorState) {
 	a.inspActionsOpen.Set(false)
 	a.inspLogOptsOpen.Set(false)
 	a.inspDiffOptsOpen.Set(false)
+	a.inspEventsSeq.Add(1)
+	a.inspEventsLoaded = ""
+	emptyEvts := []kube.EventItem{}
+	a.inspEvents.Set(&emptyEvts)
+	a.inspEventsLoading.Set(false)
+	a.inspEventsErr.Set("")
+	a.inspEventsFilter.Set("")
+	a.inspEventsWarnOnly.Set(false)
+	a.inspEventsSel.Set("")
 	a.inspTab.Set(0)
 	a.secretReveal.Set(false)
 	firstCtr := ""
@@ -1283,6 +1309,15 @@ func (a *App) closeInspector() {
 		a.inspActionsOpen.Set(false)
 		a.inspLogOptsOpen.Set(false)
 		a.inspDiffOptsOpen.Set(false)
+		a.inspEventsSeq.Add(1)
+		a.inspEventsLoaded = ""
+		emptyEvts := []kube.EventItem{}
+		a.inspEvents.Set(&emptyEvts)
+		a.inspEventsLoading.Set(false)
+		a.inspEventsErr.Set("")
+		a.inspEventsFilter.Set("")
+		a.inspEventsWarnOnly.Set(false)
+		a.inspEventsSel.Set("")
 		a.secretReveal.Set(false)
 		a.nodeSel.Set("")
 		a.podSel.Set("")
@@ -1305,6 +1340,42 @@ func (a *App) closeInspector() {
 		a.helmSel.Set("")
 		a.announce(a.t("a11y.inspectorClosed"))
 	}
+}
+
+// loadInspectorEvents fetches events specifically targeting the currently inspected
+// Kubernetes resource using a server-side fieldSelector so debugging busy clusters
+// shows the full recent event history even beyond the global Watch event cap.
+func (a *App) loadInspectorEvents() {
+	ins := a.inspector.Peek()
+	if !ins.Open || !hasInspectorEventsTab(ins.Kind) || a.client == nil {
+		return
+	}
+	resKey := ins.Kind + "|" + ins.Namespace + "|" + ins.Name
+	a.inspEventsLoaded = resKey
+	seq := a.inspEventsSeq.Add(1)
+	gen := a.contextGen.Load()
+	cli := a.client
+	kind, ns, name := ins.Kind, ins.Namespace, ins.Name
+
+	a.inspEventsLoading.Set(true)
+	a.inspEventsErr.Set("")
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		evts, err := cli.FetchResourceEvents(ctx, kind, ns, name)
+		a.postUI(func() {
+			if a.contextGen.Load() != gen || a.inspEventsSeq.Load() != seq {
+				return
+			}
+			a.inspEventsLoading.Set(false)
+			if err != nil {
+				a.inspEventsErr.Set(err.Error())
+				return
+			}
+			a.inspEvents.Set(&evts)
+		})
+	}()
 }
 
 func (a *App) matches(ns string, fields ...string) bool {

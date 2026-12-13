@@ -1298,21 +1298,34 @@ func parseEventItem(raw json.RawMessage) (EventItem, bool) {
 			Namespace         string    `json:"namespace"`
 			CreationTimestamp time.Time `json:"creationTimestamp"`
 		} `json:"metadata"`
-		Type           string    `json:"type"`
-		Reason         string    `json:"reason"`
-		Message        string    `json:"message"`
-		Count          int       `json:"count"`
-		LastTimestamp  time.Time `json:"lastTimestamp"`
-		EventTime      time.Time `json:"eventTime"`
+		Type               string    `json:"type"`
+		Reason             string    `json:"reason"`
+		Message            string    `json:"message"`
+		Count              int       `json:"count"`
+		LastTimestamp      time.Time `json:"lastTimestamp"`
+		EventTime          time.Time `json:"eventTime"`
+		ReportingComponent string    `json:"reportingComponent"`
+		Source             struct {
+			Component string `json:"component"`
+		} `json:"source"`
+		Series struct {
+			Count            int       `json:"count"`
+			LastObservedTime time.Time `json:"lastObservedTime"`
+		} `json:"series"`
 		InvolvedObject struct {
-			Kind string `json:"kind"`
-			Name string `json:"name"`
+			Kind      string `json:"kind"`
+			Name      string `json:"name"`
+			Namespace string `json:"namespace"`
+			UID       string `json:"uid"`
 		} `json:"involvedObject"`
 	}
 	if json.Unmarshal(raw, &ev) != nil || (ev.Metadata.UID == "" && ev.Metadata.Name == "") {
 		return EventItem{}, false
 	}
 	ts := ev.LastTimestamp
+	if !ev.Series.LastObservedTime.IsZero() && ev.Series.LastObservedTime.After(ts) {
+		ts = ev.Series.LastObservedTime
+	}
 	if ts.IsZero() {
 		ts = ev.EventTime
 	}
@@ -1324,21 +1337,115 @@ func parseEventItem(raw json.RawMessage) (EventItem, bool) {
 		key = ev.Metadata.Namespace + "/" + ev.Metadata.Name
 	}
 	cnt := ev.Count
+	if ev.Series.Count > cnt {
+		cnt = ev.Series.Count
+	}
 	if cnt <= 0 {
 		cnt = 1
 	}
+	src := strings.TrimSpace(ev.ReportingComponent)
+	if src == "" {
+		src = strings.TrimSpace(ev.Source.Component)
+	}
 	return EventItem{
-		Key:       key,
-		Type:      ev.Type,
-		Reason:    ev.Reason,
-		Namespace: ev.Metadata.Namespace,
-		Object:    ev.InvolvedObject.Kind + "/" + ev.InvolvedObject.Name,
-		Count:     cnt,
-		Message:   strings.TrimSpace(ev.Message),
-		Timestamp: ts,
-		Age:       FormatAge(ts),
-		RawJSON:   prettyJSON(raw),
+		Key:          key,
+		Type:         ev.Type,
+		Reason:       ev.Reason,
+		Namespace:    ev.Metadata.Namespace,
+		Object:       ev.InvolvedObject.Kind + "/" + ev.InvolvedObject.Name,
+		InvolvedKind: ev.InvolvedObject.Kind,
+		InvolvedName: ev.InvolvedObject.Name,
+		InvolvedNS:   ev.InvolvedObject.Namespace,
+		InvolvedUID:  ev.InvolvedObject.UID,
+		Source:       src,
+		Count:        cnt,
+		Message:      strings.TrimSpace(ev.Message),
+		Timestamp:    ts,
+		Age:          FormatAge(ts),
+		RawJSON:      prettyJSON(raw),
 	}, true
+}
+
+// NormalizeEventKind maps UI shorthand kinds (such as "PVC" or "CRD") to their
+// canonical Kubernetes Event involvedObject.kind names.
+func NormalizeEventKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "pvc":
+		return "PersistentVolumeClaim"
+	case "crd":
+		return "CustomResourceDefinition"
+	default:
+		return strings.TrimSpace(kind)
+	}
+}
+
+// EventMatchesResource reports whether ev pertains to the specified Kubernetes resource.
+// Supports both live API events (with InvolvedKind/InvolvedName/InvolvedNS populated)
+// and lightweight fixtures that populate Object as "Kind/Name".
+func EventMatchesResource(ev EventItem, kind, namespace, name string) bool {
+	targetKind := NormalizeEventKind(kind)
+	if targetKind == "" || name == "" {
+		return false
+	}
+	evKind := ev.InvolvedKind
+	evName := ev.InvolvedName
+	if evKind == "" && evName == "" && ev.Object != "" {
+		if k, n, ok := strings.Cut(ev.Object, "/"); ok {
+			evKind = k
+			evName = n
+		}
+	}
+	if !strings.EqualFold(evKind, targetKind) || evName != name {
+		return false
+	}
+	if namespace == "" {
+		// Cluster-scoped resources (e.g. Node, GatewayClass, CRD) emit events with
+		// involvedObject.namespace == "" even though the Event itself is stored in "default".
+		return ev.InvolvedNS == ""
+	}
+	if ev.InvolvedNS != "" {
+		return ev.InvolvedNS == namespace
+	}
+	return ev.Namespace == namespace
+}
+
+// MergeResourceEvents combines live Watch events and targeted API-fetched events,
+// deduplicating by event Key and sorting newest-first.
+func MergeResourceEvents(live, fetched []EventItem) []EventItem {
+	if len(live) == 0 && len(fetched) == 0 {
+		return nil
+	}
+	byKey := make(map[string]EventItem, len(live)+len(fetched))
+	add := func(it EventItem) {
+		k := it.Key
+		if k == "" {
+			k = it.Namespace + "|" + it.Object + "|" + it.Reason + "|" + it.Message
+		}
+		if cur, exists := byKey[k]; exists {
+			if it.Timestamp.After(cur.Timestamp) || (it.Timestamp.Equal(cur.Timestamp) && it.Count > cur.Count) {
+				byKey[k] = it
+			}
+			return
+		}
+		byKey[k] = it
+	}
+	for _, it := range fetched {
+		add(it)
+	}
+	for _, it := range live {
+		add(it)
+	}
+	out := make([]EventItem, 0, len(byKey))
+	for _, it := range byKey {
+		out = append(out, it)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Timestamp.Equal(out[j].Timestamp) {
+			return out[i].Timestamp.After(out[j].Timestamp)
+		}
+		return out[i].Key < out[j].Key
+	})
+	return out
 }
 
 // --- List Fetchers ---
@@ -1560,4 +1667,38 @@ func (c *Client) fetchEvents(ctx context.Context) ([]EventItem, string, error) {
 		return out[i].Timestamp.After(out[j].Timestamp)
 	})
 	return out, rv, nil
+}
+
+// FetchResourceEvents queries the Kubernetes API for events targeting a specific
+// resource using a server-side fieldSelector so resources on busy clusters show
+// their complete recent event history even beyond the global Watch event cap.
+func (c *Client) FetchResourceEvents(ctx context.Context, kind, namespace, name string) ([]EventItem, error) {
+	apiKind := NormalizeEventKind(kind)
+	if apiKind == "" || name == "" {
+		return nil, nil
+	}
+	selector := fmt.Sprintf("involvedObject.name=%s,involvedObject.kind=%s", name, apiKind)
+	var apiPath string
+	if namespace != "" {
+		apiPath = fmt.Sprintf("/api/v1/namespaces/%s/events?fieldSelector=%s", url.PathEscape(namespace), url.QueryEscape(selector))
+	} else {
+		apiPath = fmt.Sprintf("/api/v1/events?fieldSelector=%s", url.QueryEscape(selector))
+	}
+	items, _, err := c.fetchRawList(ctx, apiPath)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]EventItem, 0, len(items))
+	for _, raw := range items {
+		if it, ok := parseEventItem(raw); ok && EventMatchesResource(it, apiKind, namespace, name) {
+			out = append(out, it)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Timestamp.Equal(out[j].Timestamp) {
+			return out[i].Timestamp.After(out[j].Timestamp)
+		}
+		return out[i].Key < out[j].Key
+	})
+	return out, nil
 }

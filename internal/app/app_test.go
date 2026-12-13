@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -1321,5 +1323,136 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {
 		t.Fatalf("untracked signal reads in accessibility test: %v", untracked)
+	}
+}
+
+func TestInspectorResourceEventsTab(t *testing.T) {
+	now := time.Now()
+
+	// Mock API server returning an extra older event for Deployment/default/api-server
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/namespaces/default/events" && strings.Contains(r.URL.Query().Get("fieldSelector"), "involvedObject.name=api-server") {
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"uid":"ev-api-fetched","namespace":"default","creationTimestamp":"2026-12-13T08:00:00Z"},"type":"Normal","reason":"ScalingReplicaSet","message":"Scaled up replica set api-server-abc to 3","reportingComponent":"deployment-controller","count":1,"lastTimestamp":"2026-12-13T08:00:00Z","involvedObject":{"kind":"Deployment","namespace":"default","name":"api-server"}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer srv.Close()
+
+	kcPath := filepath.Join(t.TempDir(), "config")
+	kcYAML := "apiVersion: v1\nkind: Config\ncurrent-context: test\nclusters:\n- name: c\n  cluster:\n    server: " + srv.URL + "\ncontexts:\n- name: test\n  context:\n    cluster: c\n"
+	if err := os.WriteFile(kcPath, []byte(kcYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli, err := kube.NewClient(kcPath)
+	if err != nil {
+		t.Fatalf("kube.NewClient: %v", err)
+	}
+
+	a := New(cli, nil)
+	a.autoRefresh.Set(false)
+	a.section.Set(sectionPods)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "default"},
+		FetchedAt:  now,
+		Nodes:      []kube.NodeItem{{Name: "worker-1", Status: "Ready", Roles: "worker", Age: "1d", RawJSON: `{"kind":"Node"}`}},
+		Pods:       []kube.PodItem{{Name: "api-0", Namespace: "default", Status: "CrashLoopBackOff", Ready: "0/1", ContainersCSV: "app", Age: "5m", RawJSON: `{"kind":"Pod"}`}},
+		Deployments: []kube.DeploymentItem{{Name: "api-server", Namespace: "default", Ready: "2/2", ReadyReplicas: 2, DesiredReplicas: 2, Age: "1h", RawJSON: `{"kind":"Deployment"}`}},
+		PVCs:       []kube.PVCItem{{Name: "pg-data", Namespace: "default", Status: "Bound", Age: "2d", RawJSON: `{"kind":"PersistentVolumeClaim"}`}},
+		Events: []kube.EventItem{
+			{Key: "ev-pod-warn", Type: "Warning", Reason: "BackOff", Namespace: "default", Object: "Pod/api-0", InvolvedKind: "Pod", InvolvedName: "api-0", InvolvedNS: "default", Source: "kubelet", Count: 5, Message: "Back-off restarting container", Timestamp: now.Add(-1 * time.Minute), Age: "1m", RawJSON: `{"kind":"Event","reason":"BackOff"}`},
+			{Key: "ev-pod-ok", Type: "Normal", Reason: "Pulled", Namespace: "default", Object: "Pod/api-0", InvolvedKind: "Pod", InvolvedName: "api-0", InvolvedNS: "default", Source: "kubelet", Count: 1, Message: "Container image already present", Timestamp: now.Add(-3 * time.Minute), Age: "3m", RawJSON: `{"kind":"Event","reason":"Pulled"}`},
+			{Key: "ev-other-pod", Type: "Warning", Reason: "FailedScheduling", Namespace: "default", Object: "Pod/other-pod", InvolvedKind: "Pod", InvolvedName: "other-pod", InvolvedNS: "default", Source: "default-scheduler", Count: 1, Message: "Insufficient cpu", Timestamp: now.Add(-2 * time.Minute), Age: "2m", RawJSON: `{"kind":"Event"}`},
+			{Key: "ev-node", Type: "Normal", Reason: "NodeReady", Namespace: "default", Object: "Node/worker-1", InvolvedKind: "Node", InvolvedName: "worker-1", InvolvedNS: "", Source: "kubelet", Count: 1, Message: "Node worker-1 is Ready", Timestamp: now.Add(-10 * time.Minute), Age: "10m", RawJSON: `{"kind":"Event"}`},
+			{Key: "ev-pvc", Type: "Normal", Reason: "ProvisioningSucceeded", Namespace: "default", Object: "PersistentVolumeClaim/pg-data", InvolvedKind: "PersistentVolumeClaim", InvolvedName: "pg-data", InvolvedNS: "default", Source: "ebs-csi", Count: 1, Message: "Successfully provisioned volume", Timestamp: now.Add(-20 * time.Minute), Age: "20m", RawJSON: `{"kind":"Event"}`},
+		},
+	})
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.UseScreenReader()
+	tester.Frame()
+
+	// 1. Pod inspector shows warning shortcut chip while on Logs tab, and switches cleanly to Events tab
+	a.openInspector("Pod", "default", "api-0", `{"kind":"Pod"}`, []string{"app"}, 0)
+	tester.Frame()
+	if !tester.HasText("1 warning(s)") {
+		t.Fatalf("expected warning shortcut chip in Pod inspector header")
+	}
+	if err := tester.Click("1 warning(s)"); err != nil {
+		t.Fatalf("click warning chip: %v", err)
+	}
+	tester.Frame()
+	if a.inspTab.Peek() != eventsInspectorTabIndex("Pod") {
+		t.Fatalf("expected clicking warning chip to jump to Events tab (%d), got %d", eventsInspectorTabIndex("Pod"), a.inspTab.Peek())
+	}
+	if !tester.HasText("Back-off restarting container") || !tester.HasText("Container image already present") {
+		t.Fatalf("expected both Pod events in Events tab")
+	}
+	if tester.HasText("Insufficient cpu") {
+		t.Fatalf("unrelated Pod event must not appear in api-0 Events tab")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleTable, "Resource events"); !ok {
+		t.Fatalf("expected accessible RoleTable named 'Resource events'")
+	}
+
+	// Filter Warnings only -> hides Normal event
+	a.inspEventsWarnOnly.Set(true)
+	tester.Frame()
+	if !tester.HasText("Back-off restarting container") || tester.HasText("Container image already present") {
+		t.Fatalf("expected Warnings only toggle to hide Normal events")
+	}
+	a.inspEventsWarnOnly.Set(false)
+	a.inspEventsFilter.Set("no-match-xyz")
+	tester.Frame()
+	if !tester.HasText("No events match the current filter.") {
+		t.Fatalf("expected filtered empty state on Events tab")
+	}
+	a.inspEventsFilter.Set("")
+	tester.Frame()
+
+	// 2. Deployment inspector lazily fetches targeted resource events via fieldSelector API
+	a.openInspector("Deployment", "default", "api-server", `{"kind":"Deployment"}`, nil, 2)
+	a.inspTab.Set(eventsInspectorTabIndex("Deployment"))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tester.Frame()
+		if tester.HasText("Scaled up replica set api-server-abc to 3") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !tester.HasText("Scaled up replica set api-server-abc to 3") {
+		t.Fatalf("expected on-demand FetchResourceEvents to populate Deployment Events tab")
+	}
+
+	// 3. Cluster-scoped Node & shorthand PVC resources match their events cleanly
+	a.openInspector("Node", "", "worker-1", `{"kind":"Node"}`, nil, 0)
+	a.inspTab.Set(eventsInspectorTabIndex("Node"))
+	tester.Frame()
+	if !tester.HasText("Node worker-1 is Ready") {
+		t.Fatalf("expected cluster-scoped Node event in Node inspector Events tab")
+	}
+
+	a.openInspector("PVC", "default", "pg-data", `{"kind":"PersistentVolumeClaim"}`, nil, 0)
+	a.inspTab.Set(eventsInspectorTabIndex("PVC"))
+	tester.Frame()
+	if !tester.HasText("Successfully provisioned volume") {
+		t.Fatalf("expected PersistentVolumeClaim event in PVC inspector Events tab")
+	}
+
+	// 4. Inspecting an Event itself does NOT show a recursive Events tab
+	a.openInspector("Event", "default", "Pod/api-0", `{"kind":"Event"}`, nil, 0)
+	tester.Frame()
+	if hasInspectorEventsTab("Event") || eventsInspectorTabIndex("Event") >= 0 {
+		t.Fatalf("expected Event inspector not to expose a recursive Events tab")
+	}
+
+	a.closeInspector()
+	tester.Frame()
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in resource events inspector test: %v", untracked)
 	}
 }

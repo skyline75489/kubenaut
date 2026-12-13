@@ -688,3 +688,82 @@ contexts:
 		t.Fatalf("expected PrettyJSON to indent JSON cleanly, got:\n%s", pretty)
 	}
 }
+
+func TestResourceEventsMatchingAndFetch(t *testing.T) {
+	var seenSelectors []string
+	var seenPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		seenPaths = append(seenPaths, r.URL.Path)
+		seenSelectors = append(seenSelectors, r.URL.Query().Get("fieldSelector"))
+		switch r.URL.Path {
+		case "/api/v1/namespaces/prod/events":
+			_, _ = w.Write([]byte(`{"items":[
+				{"metadata":{"uid":"ev-1","namespace":"prod","creationTimestamp":"2026-12-13T10:00:00Z"},"type":"Warning","reason":"BackOff","message":"Back-off restarting failed container","reportingComponent":"kubelet","series":{"count":6,"lastObservedTime":"2026-12-13T10:05:00Z"},"involvedObject":{"kind":"Pod","namespace":"prod","name":"api-0","uid":"pod-uid-1"}},
+				{"metadata":{"uid":"ev-2","namespace":"prod","creationTimestamp":"2026-12-13T10:01:00Z"},"type":"Normal","reason":"Pulled","message":"Successfully pulled image","source":{"component":"kubelet"},"count":1,"lastTimestamp":"2026-12-13T10:01:00Z","involvedObject":{"kind":"Pod","namespace":"prod","name":"api-0"}}
+			]}`))
+		case "/api/v1/events":
+			_, _ = w.Write([]byte(`{"items":[
+				{"metadata":{"uid":"ev-node","namespace":"default","creationTimestamp":"2026-12-13T09:00:00Z"},"type":"Normal","reason":"NodeReady","message":"Node worker-1 status is now: NodeReady","source":{"component":"kubelet"},"count":1,"lastTimestamp":"2026-12-13T09:00:00Z","involvedObject":{"kind":"Node","name":"worker-1"}}
+			]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	kc := filepath.Join(t.TempDir(), "config")
+	yaml := "apiVersion: v1\nkind: Config\ncurrent-context: test\nclusters:\n- name: c\n  cluster:\n    server: " + srv.URL + "\ncontexts:\n- name: test\n  context:\n    cluster: c\n"
+	if err := os.WriteFile(kc, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli, err := NewClient(kc)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	// Namespaced Pod fetch + series.count / reportingComponent / ordering check
+	podEvts, err := cli.FetchResourceEvents(context.Background(), "Pod", "prod", "api-0")
+	if err != nil {
+		t.Fatalf("FetchResourceEvents(Pod): %v", err)
+	}
+	if len(podEvts) != 2 {
+		t.Fatalf("expected 2 Pod events, got %d", len(podEvts))
+	}
+	if podEvts[0].Reason != "BackOff" || podEvts[0].Count != 6 || podEvts[0].Source != "kubelet" {
+		t.Fatalf("unexpected newest Pod event: %+v", podEvts[0])
+	}
+	if seenPaths[0] != "/api/v1/namespaces/prod/events" || seenSelectors[0] != "involvedObject.name=api-0,involvedObject.kind=Pod" {
+		t.Fatalf("unexpected Pod event request path=%q selector=%q", seenPaths[0], seenSelectors[0])
+	}
+
+	// Cluster-scoped Node fetch (Event metadata.namespace="default", involvedObject.namespace="")
+	nodeEvts, err := cli.FetchResourceEvents(context.Background(), "Node", "", "worker-1")
+	if err != nil {
+		t.Fatalf("FetchResourceEvents(Node): %v", err)
+	}
+	if len(nodeEvts) != 1 || nodeEvts[0].Reason != "NodeReady" {
+		t.Fatalf("expected 1 Node event, got %+v", nodeEvts)
+	}
+	if seenPaths[1] != "/api/v1/events" || seenSelectors[1] != "involvedObject.name=worker-1,involvedObject.kind=Node" {
+		t.Fatalf("unexpected Node event request path=%q selector=%q", seenPaths[1], seenSelectors[1])
+	}
+
+	// PVC shorthand normalization & cross-namespace isolation
+	pvcEv := EventItem{Key: "ev-pvc", Namespace: "prod", InvolvedKind: "PersistentVolumeClaim", InvolvedName: "pg-data", InvolvedNS: "prod", Reason: "ProvisioningSucceeded"}
+	if !EventMatchesResource(pvcEv, "PVC", "prod", "pg-data") {
+		t.Fatalf("expected PVC shorthand to match PersistentVolumeClaim event")
+	}
+	if EventMatchesResource(pvcEv, "PVC", "staging", "pg-data") {
+		t.Fatalf("expected PVC event not to match different namespace")
+	}
+
+	// MergeResourceEvents deduplicates by Key keeping fresher Timestamp / higher Count
+	older := EventItem{Key: "ev-1", Reason: "BackOff", Count: 2, Timestamp: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	newer := EventItem{Key: "ev-1", Reason: "BackOff", Count: 6, Timestamp: time.Date(2026, 12, 13, 10, 5, 0, 0, time.UTC)}
+	other := EventItem{Key: "ev-2", Reason: "Pulled", Count: 1, Timestamp: time.Date(2026, 12, 13, 10, 1, 0, 0, time.UTC)}
+	merged := MergeResourceEvents([]EventItem{older}, []EventItem{newer, other})
+	if len(merged) != 2 || merged[0].Key != "ev-1" || merged[0].Count != 6 {
+		t.Fatalf("unexpected merged events: %+v", merged)
+	}
+}

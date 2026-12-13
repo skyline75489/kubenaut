@@ -242,16 +242,21 @@ type CRInstanceItem struct {
 }
 
 type EventItem struct {
-	Key       string
-	Type      string
-	Reason    string
-	Namespace string
-	Object    string
-	Count     int
-	Message   string
-	Timestamp time.Time
-	Age       string
-	RawJSON   string
+	Key          string
+	Type         string
+	Reason       string
+	Namespace    string
+	Object       string
+	InvolvedKind string
+	InvolvedName string
+	InvolvedNS   string
+	InvolvedUID  string
+	Source       string
+	Count        int
+	Message      string
+	Timestamp    time.Time
+	Age          string
+	RawJSON      string
 }
 
 type ClusterSnapshot struct {
