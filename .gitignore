@@ -1,0 +1,30 @@
+# Binaries & native runtime libraries
+/kubenaut
+/kubenaut.exe
+*.exe
+*.dll
+*.dylib
+*.so
+*.app/
+/dist/
+/build/
+
+# Go test & coverage artifacts
+*.test
+*.out
+coverage.*
+
+# Local secrets & kubeconfig files
+.env
+.env.*
+*.kubeconfig
+kubeconfig
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

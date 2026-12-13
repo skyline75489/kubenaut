@@ -1,0 +1,149 @@
+package app
+
+import (
+	"fmt"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui/editor"
+)
+
+var (
+	codeEditorFont = editor.Font{
+		Family: "SF Mono, Menlo, Cascadia Mono, Consolas, JetBrains Mono, monospace",
+		Size:   12.5,
+	}
+
+	langYAML = editor.LanguageFor("manifest.yaml")
+	langJSON = editor.LanguageFor("manifest.json")
+
+	stEditorBox = s.Of(
+		s.Width(s.Fill),
+		s.Radius(6),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+	)
+)
+
+func newReadOnlyCodeEditor(lang *editor.Language, softWrap bool) *editor.State {
+	buf := editor.NewBuffer("")
+	buf.SetLanguage(lang)
+	return &editor.State{
+		Buffer:          buf,
+		Font:            codeEditorFont,
+		LineHeight:      1.45,
+		TabSize:         2,
+		Indent:          editor.IndentSpaces,
+		SoftWrap:        softWrap,
+		GutterDigits:    3,
+		ReadOnly:        true,
+		NoScrollPastEnd: true,
+	}
+}
+
+func newWritableYAMLEditor(placeholder string) *editor.State {
+	buf := editor.NewBuffer("")
+	buf.SetLanguage(langYAML)
+	return &editor.State{
+		Buffer:          buf,
+		Font:            codeEditorFont,
+		LineHeight:      1.45,
+		TabSize:         2,
+		Indent:          editor.IndentSpaces,
+		GutterDigits:    3,
+		NoScrollPastEnd: true,
+		Placeholder:     placeholder,
+	}
+}
+
+func newYAMLDiffState() *editor.DiffState {
+	oldBuf := editor.NewBuffer("")
+	oldBuf.SetLanguage(langYAML)
+	newBuf := editor.NewBuffer("")
+	newBuf.SetLanguage(langYAML)
+	return &editor.DiffState{
+		Old:          oldBuf,
+		New:          newBuf,
+		Layout:       editor.DiffSplit,
+		Inline:       editor.DiffInlineWordAlt,
+		Indicators:   editor.DiffBars,
+		ContextLines: 3,
+		Font:         codeEditorFont,
+		LineHeight:   1.45,
+		TabSize:      2,
+	}
+}
+
+// syncEditorBuffer updates a read-only editor's language, text, and soft-wrap
+// without disturbing scroll or selection when the content is unchanged.
+func syncEditorBuffer(st *editor.State, text string, lang *editor.Language, softWrap bool) {
+	changed := false
+	if st.Buffer == nil {
+		st.Buffer = editor.NewBuffer("")
+		changed = true
+	}
+	if st.Buffer.Language() != lang {
+		st.Buffer.SetLanguage(lang)
+		changed = true
+	}
+	if st.Buffer.String() != text {
+		st.Buffer.Reset(text)
+		changed = true
+	}
+	if st.SoftWrap != softWrap {
+		st.SoftWrap = softWrap
+		changed = true
+	}
+	if changed {
+		st.Refresh()
+	}
+}
+
+// syncDiffBuffers updates a DiffState's Old and New YAML buffers and options.
+func syncDiffBuffers(d *editor.DiffState, oldText, newText string, lang *editor.Language, expandUnchanged, wrap bool) {
+	changed := false
+	if d.Old == nil {
+		d.Old = editor.NewBuffer("")
+		changed = true
+	}
+	if d.New == nil {
+		d.New = editor.NewBuffer("")
+		changed = true
+	}
+	if d.Old.Language() != lang {
+		d.Old.SetLanguage(lang)
+		changed = true
+	}
+	if d.New.Language() != lang {
+		d.New.SetLanguage(lang)
+		changed = true
+	}
+	if d.Old.String() != oldText {
+		d.Old.Reset(oldText)
+		changed = true
+	}
+	if d.New.String() != newText {
+		d.New.Reset(newText)
+		changed = true
+	}
+	// When old and new are identical, expand unchanged lines so the viewer shows
+	// the document instead of collapsing everything behind a single fold bar.
+	effectiveExpand := expandUnchanged || oldText == newText
+	if d.ExpandUnchanged != effectiveExpand {
+		d.ExpandUnchanged = effectiveExpand
+		changed = true
+	}
+	if d.Wrap != wrap {
+		d.Wrap = wrap
+		changed = true
+	}
+	if changed {
+		d.Refresh()
+	}
+}
+
+func formatEditorStatus(st *editor.State, langLabel string) string {
+	_ = st.Version()
+	pos := st.CursorPos()
+	lines := st.Buffer.LineCount()
+	return fmt.Sprintf("Ln %d, Col %d · %d lines · %s", pos.Line+1, pos.Col+1, lines, langLabel)
+}

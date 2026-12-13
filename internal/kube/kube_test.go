@@ -1,0 +1,690 @@
+package kube
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestMultiKubeconfigAndAPIClient(t *testing.T) {
+	var (
+		mu            sync.Mutex
+		scaledTo      int
+		scaledStsTo   int
+		restarted     bool
+		restartedDS   bool
+		cronSuspended bool
+		triggeredJob  string
+		deletedCustom string
+		appliedYAML   string
+		deletedPod    string
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token-alpha" {
+			http.Error(w, `{"message":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"node-1","labels":{"node-role.kubernetes.io/control-plane":""},"creationTimestamp":"2026-12-01T00:00:00Z"},"status":{"capacity":{"cpu":"8","memory":"16777216Ki"},"conditions":[{"type":"Ready","status":"True"}],"addresses":[{"type":"InternalIP","address":"10.0.0.10"}],"nodeInfo":{"kubeletVersion":"v1.32.0","osImage":"Ubuntu 24.04"}}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"default"}},{"metadata":{"name":"kube-system"}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/pods":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"web-0","namespace":"default","creationTimestamp":"2026-12-10T00:00:00Z"},"spec":{"nodeName":"node-1","initContainers":[{"name":"init-db"}],"containers":[{"name":"nginx"},{"name":"sidecar"}]},"status":{"phase":"Running","podIP":"10.244.0.5","containerStatuses":[{"name":"nginx","ready":true,"restartCount":1},{"name":"sidecar","ready":true,"restartCount":0}]}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/deployments":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"web","namespace":"default","creationTimestamp":"2026-12-10T00:00:00Z"},"spec":{"replicas":3},"status":{"readyReplicas":3,"updatedReplicas":3,"availableReplicas":3}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/statefulsets":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"pg","namespace":"default","creationTimestamp":"2026-12-10T00:00:00Z"},"spec":{"replicas":2},"status":{"readyReplicas":2}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/daemonsets":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"fluentbit","namespace":"kube-system","creationTimestamp":"2026-12-01T00:00:00Z"},"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/os":"linux"}}}},"status":{"desiredNumberScheduled":3,"currentNumberScheduled":3,"numberReady":3,"updatedNumberScheduled":3,"numberAvailable":3}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/batch/v1/jobs":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"migrate-1","namespace":"default","creationTimestamp":"2026-12-11T00:00:00Z"},"spec":{"completions":1},"status":{"succeeded":1,"startTime":"2026-12-11T00:00:00Z","completionTime":"2026-12-11T00:00:12Z","conditions":[{"type":"Complete","status":"True"}]}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/batch/v1/cronjobs":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"nightly-backup","namespace":"default","creationTimestamp":"2026-12-01T00:00:00Z"},"spec":{"schedule":"0 2 * * *","suspend":false},"status":{"active":[]}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/batch/v1/namespaces/default/cronjobs/nightly-backup":
+			_, _ = w.Write([]byte(`{"metadata":{"name":"nightly-backup","uid":"cj-123"},"spec":{"jobTemplate":{"metadata":{"labels":{"app":"backup"}},"spec":{"template":{"spec":{"restartPolicy":"Never"}}}}}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/apis/batch/v1/namespaces/default/jobs":
+			var job map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&job)
+			if meta, ok := job["metadata"].(map[string]any); ok {
+				mu.Lock()
+				triggeredJob, _ = meta["name"].(string)
+				mu.Unlock()
+			}
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/apis/batch/v1/namespaces/default/cronjobs/nightly-backup":
+			b, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(b), `"suspend":true`) {
+				mu.Lock()
+				cronSuspended = true
+				mu.Unlock()
+			}
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/services":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"web-svc","namespace":"default","creationTimestamp":"2026-12-10T00:00:00Z"},"spec":{"type":"LoadBalancer","clusterIP":"10.96.0.10","ports":[{"port":80,"nodePort":30080,"protocol":"TCP"}]},"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.10"}]}}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/networking.k8s.io/v1/ingresses":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"web-ing","namespace":"default","creationTimestamp":"2026-12-10T00:00:00Z"},"spec":{"ingressClassName":"nginx","tls":[{}],"rules":[{"host":"app.example.com"}]},"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.10"}]}}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/persistentvolumeclaims":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"pg-data","namespace":"default","creationTimestamp":"2026-12-10T00:00:00Z"},"spec":{"volumeName":"pv-001","storageClassName":"fast-ssd","accessModes":["ReadWriteOnce"]},"status":{"phase":"Bound","capacity":{"storage":"50Gi"}}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/configmaps":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"app-cfg","namespace":"default","creationTimestamp":"2026-12-10T00:00:00Z"},"data":{"ENV":"prod","LOG":"info"}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/secrets":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"db-creds","namespace":"default","creationTimestamp":"2026-12-10T00:00:00Z"},"type":"Opaque","data":{"password":"` + base64.StdEncoding.EncodeToString([]byte("s3cr3t")) + `"}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/apiextensions.k8s.io/v1/customresourcedefinitions":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"certificates.cert-manager.io","creationTimestamp":"2026-12-01T00:00:00Z"},"spec":{"group":"cert-manager.io","scope":"Namespaced","names":{"kind":"Certificate","plural":"certificates"},"versions":[{"name":"v1","served":true,"storage":true}]}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/cert-manager.io/v1/certificates":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"uid":"cert-1","name":"tls-app","namespace":"default","creationTimestamp":"2026-12-10T00:00:00Z"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/apis/cert-manager.io/v1/namespaces/default/certificates/tls-app":
+			mu.Lock()
+			deletedCustom = "default/tls-app"
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/events"):
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"uid":"ev-1","namespace":"default","creationTimestamp":"2026-12-12T00:00:00Z"},"type":"Warning","reason":"BackOff","count":4,"message":"Back-off restarting failed container","involvedObject":{"kind":"Pod","name":"web-0"}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/default/pods/web-0/log":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("container=" + r.URL.Query().Get("container") + " prev=" + r.URL.Query().Get("previous")))
+		case r.Method == http.MethodPatch && r.URL.Path == "/apis/apps/v1/namespaces/default/deployments/web/scale":
+			var body struct {
+				Spec struct {
+					Replicas int `json:"replicas"`
+				} `json:"spec"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			scaledTo = body.Spec.Replicas
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/apis/apps/v1/namespaces/default/statefulsets/pg/scale":
+			var body struct {
+				Spec struct {
+					Replicas int `json:"replicas"`
+				} `json:"spec"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			scaledStsTo = body.Spec.Replicas
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/apis/apps/v1/namespaces/kube-system/daemonsets/fluentbit":
+			b, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(b), "restartedAt") {
+				mu.Lock()
+				restartedDS = true
+				mu.Unlock()
+			}
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/apis/apps/v1/namespaces/default/deployments/web":
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			if strings.Contains(string(b), "restartedAt") {
+				restarted = true
+			}
+			if r.Header.Get("Content-Type") == "application/apply-patch+yaml" {
+				appliedYAML = string(b)
+			}
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/namespaces/default/pods/web-0":
+			mu.Lock()
+			deletedPod = "default/web-0"
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	kc1 := filepath.Join(tmp, "config-a.yaml")
+	kc2 := filepath.Join(tmp, "config-b.yaml")
+	tokFile := filepath.Join(tmp, "token.txt")
+	_ = os.WriteFile(tokFile, []byte("test-token-alpha\n"), 0o600)
+
+	_ = os.WriteFile(kc1, []byte("apiVersion: v1\ncurrent-context: ctx-alpha\ncontexts:\n  - name: ctx-alpha\n    context:\n      cluster: cl-alpha\n      user: usr-alpha\nclusters:\n  - name: cl-alpha\n    cluster:\n      server: "+srv.URL+"\nusers:\n  - name: usr-alpha\n    user:\n      tokenFile: token.txt\n"), 0o600)
+	_ = os.WriteFile(kc2, []byte("apiVersion: v1\ncontexts:\n  - name: ctx-beta\n    context:\n      cluster: cl-beta\n      user: usr-beta\nclusters:\n  - name: cl-beta\n    cluster:\n      server: http://127.0.0.1:1\nusers:\n  - name: usr-beta\n    user:\n      token: token-beta\n"), 0o600)
+
+	client, err := NewClient(kc1 + string(filepath.ListSeparator) + kc2)
+	if err != nil {
+		t.Fatalf("NewClient failed: %v", err)
+	}
+	if len(client.Contexts) != 2 {
+		t.Fatalf("expected 2 merged contexts, got %v", client.Contexts)
+	}
+
+	ctx := context.Background()
+	snap := client.FetchSnapshot(ctx)
+	if snap.Err != "" {
+		t.Fatalf("FetchSnapshot error: %s", snap.Err)
+	}
+	if len(snap.Nodes) != 1 || snap.Nodes[0].Memory != "16.0 Gi" {
+		t.Fatalf("unexpected nodes: %+v", snap.Nodes)
+	}
+	if len(snap.StatefulSets) != 1 || len(snap.DaemonSets) != 1 || len(snap.Jobs) != 1 || len(snap.CronJobs) != 1 {
+		t.Fatalf("expected workloads populated")
+	}
+
+	insts, err := client.FetchCRDInstances(ctx, snap.CRDs[0])
+	if err != nil || len(insts) != 1 || insts[0].Status != "Ready" {
+		t.Fatalf("unexpected CRD instances: %+v (err=%v)", insts, err)
+	}
+	if err := client.DeleteCRDInstance(ctx, insts[0]); err != nil {
+		t.Fatalf("DeleteCRDInstance failed: %v", err)
+	}
+	if err := client.ScaleDeployment(ctx, "default", "web", 5); err != nil {
+		t.Fatalf("ScaleDeployment failed: %v", err)
+	}
+	if err := client.ScaleWorkload(ctx, "StatefulSet", "default", "pg", 4); err != nil {
+		t.Fatalf("ScaleWorkload StatefulSet failed: %v", err)
+	}
+	if err := client.RestartDeployment(ctx, "default", "web"); err != nil {
+		t.Fatalf("RestartDeployment failed: %v", err)
+	}
+	if err := client.RestartWorkload(ctx, "DaemonSet", "kube-system", "fluentbit"); err != nil {
+		t.Fatalf("RestartWorkload DaemonSet failed: %v", err)
+	}
+	if err := client.SetCronJobSuspend(ctx, "default", "nightly-backup", true); err != nil {
+		t.Fatalf("SetCronJobSuspend failed: %v", err)
+	}
+	if _, err := client.TriggerCronJob(ctx, "default", "nightly-backup"); err != nil {
+		t.Fatalf("TriggerCronJob failed: %v", err)
+	}
+	if err := client.ApplyYAML(ctx, "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n  namespace: default\n"); err != nil {
+		t.Fatalf("ApplyYAML failed: %v", err)
+	}
+	if err := client.DeleteResource(ctx, "Pod", "default", "web-0"); err != nil {
+		t.Fatalf("DeleteResource failed: %v", err)
+	}
+
+	mu.Lock()
+	if scaledTo != 5 || scaledStsTo != 4 || !restarted || !restartedDS || !cronSuspended || triggeredJob == "" || deletedCustom != "default/tls-app" || deletedPod != "default/web-0" || !strings.Contains(appliedYAML, "kind: Deployment") {
+		t.Fatalf("unexpected mutation state")
+	}
+	mu.Unlock()
+}
+
+func TestSecretConfigMapStreamWatchAndPortForwardHelpers(t *testing.T) {
+	secJSON := `{"type":"Opaque","data":{"api_key":"` + base64.StdEncoding.EncodeToString([]byte("super-secret-value")) + `"}}`
+	if strings.Contains(FormatSecretData(secJSON, false), "super-secret-value") {
+		t.Fatalf("expected secret masked")
+	}
+	if !strings.Contains(FormatSecretData(secJSON, true), "api_key: super-secret-value") {
+		t.Fatalf("expected secret revealed")
+	}
+	if strings.Contains(JSONToYAML(`{"metadata":{"name":"demo","managedFields":[{}]}}`, true), "managedFields") {
+		t.Fatalf("expected managedFields stripped")
+	}
+
+	buf := AppendRollingLog("", "first-line-0123456789\nsecond-line-0123456789\nthird-line-0123456789\n", 45)
+	if strings.Contains(buf, "first-line") || !strings.Contains(buf, "third-line") {
+		t.Fatalf("unexpected rolling log buffer:\n%s", buf)
+	}
+
+	ports := ExtractTargetPorts(`{"kind":"Pod","spec":{"containers":[{"ports":[{"containerPort":8080},{"containerPort":9090}]}]}}`)
+	if len(ports) != 2 || ports[0] != 8080 || ports[1] != 9090 {
+		t.Fatalf("unexpected extracted ports: %v", ports)
+	}
+
+	done := make(chan struct{})
+	sq := newTermSizeQueue(done)
+	sq.Push(132, 42)
+	if sz := sq.Next(); sz == nil || sz.Width != 132 || sz.Height != 42 {
+		t.Fatalf("unexpected TerminalSizeQueue Next(): %+v", sz)
+	}
+	close(done)
+	if sq.Next() != nil {
+		t.Fatalf("expected nil after done channel closed")
+	}
+
+	// Test WatchHub live informers + 410 recovery
+	var (
+		mu          sync.Mutex
+		podWatchCnt int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		isWatch := r.URL.Query().Get("watch") == "true"
+		if r.URL.Path == "/api/v1/pods" {
+			if !isWatch {
+				_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"10"},"items":[{"metadata":{"name":"initial-pod","namespace":"default","resourceVersion":"10"},"spec":{"containers":[{"name":"app"}]},"status":{"phase":"Pending"}}]}`))
+				return
+			}
+			flusher, _ := w.(http.Flusher)
+			mu.Lock()
+			podWatchCnt++
+			attempt := podWatchCnt
+			mu.Unlock()
+
+			if attempt == 1 {
+				_, _ = w.Write([]byte(`{"type":"MODIFIED","object":{"metadata":{"name":"initial-pod","namespace":"default","resourceVersion":"12"},"spec":{"containers":[{"name":"app"}]},"status":{"phase":"Running","podIP":"10.244.1.9"}}}` + "\n"))
+				_, _ = w.Write([]byte(`{"type":"ERROR","object":{"code":410,"message":"too old resource version"}}` + "\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+				return
+			}
+			_, _ = w.Write([]byte(`{"type":"DELETED","object":{"metadata":{"name":"initial-pod","namespace":"default","resourceVersion":"13"}}}` + "\n"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			<-r.Context().Done()
+			return
+		}
+		if isWatch {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"1"},"items":[]}`))
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	kc := filepath.Join(tmp, "kubeconfig")
+	_ = os.WriteFile(kc, []byte("apiVersion: v1\ncurrent-context: c\ncontexts:\n- name: c\n  context:\n    cluster: cl\nclusters:\n- name: cl\n  cluster:\n    server: "+srv.URL+"\n"), 0o600)
+	client, err := NewClient(kc)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	var (
+		latestMu   sync.Mutex
+		latestSnap *ClusterSnapshot
+		modPodIP   string
+	)
+	hub := NewWatchHub(
+		client,
+		func(s *ClusterSnapshot) {
+			latestMu.Lock()
+			latestSnap = s
+			latestMu.Unlock()
+		},
+		func(kind, ns, name, rawJSON string) {
+			if kind == "Pod" && ns == "default" && name == "initial-pod" && strings.Contains(rawJSON, "10.244.1.9") {
+				latestMu.Lock()
+				modPodIP = "10.244.1.9"
+				latestMu.Unlock()
+			}
+		},
+		nil,
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	hubDone := make(chan struct{})
+	go func() {
+		defer close(hubDone)
+		hub.Run(ctx)
+	}()
+
+	deadline := time.Now().Add(4 * time.Second)
+	recovered := false
+	for time.Now().Before(deadline) {
+		latestMu.Lock()
+		gotMod := modPodIP == "10.244.1.9"
+		snap := latestSnap
+		latestMu.Unlock()
+		mu.Lock()
+		watches := podWatchCnt
+		mu.Unlock()
+		if gotMod && watches >= 2 && snap != nil && len(snap.Pods) == 0 {
+			recovered = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	<-hubDone
+	if !recovered {
+		t.Fatalf("WatchHub did not complete live MODIFIED + 410 relist + DELETED cycle")
+	}
+}
+
+func TestNodeCordonUncordon(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		patches []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.URL.Path == "/api/v1/nodes/worker-1" {
+			if ct := r.Header.Get("Content-Type"); ct != "application/strategic-merge-patch+json" {
+				t.Errorf("unexpected Content-Type: %q", ct)
+			}
+			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			patches = append(patches, string(body))
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"kind":"Node","metadata":{"name":"worker-1"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	client := &Client{
+		Server:      srv.URL,
+		httpClient:  srv.Client(),
+		ContextName: "test",
+	}
+
+	if err := client.SetNodeUnschedulable(context.Background(), "worker-1", true); err != nil {
+		t.Fatalf("cordon failed: %v", err)
+	}
+	if err := client.SetNodeUnschedulable(context.Background(), "worker-1", false); err != nil {
+		t.Fatalf("uncordon failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(patches) != 2 || patches[0] != `{"spec":{"unschedulable":true}}` || patches[1] != `{"spec":{"unschedulable":false}}` {
+		t.Fatalf("unexpected cordon/uncordon patches: %v", patches)
+	}
+	if !IsNodeUnschedulable(`{"spec":{"unschedulable":true}}`) || IsNodeUnschedulable(`{"spec":{"unschedulable":false}}`) {
+		t.Fatalf("IsNodeUnschedulable returned wrong value")
+	}
+}
+
+func TestGatewayAPIDiscoveryFetchWatchAndMutations(t *testing.T) {
+	// 1. Cluster without Gateway API CRDs (404 on /apis/gateway.networking.k8s.io) must not error.
+	noGWSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/apis/gateway.networking.k8s.io") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"1"},"items":[]}`))
+	}))
+	defer noGWSrv.Close()
+
+	noGWClient := &Client{Server: noGWSrv.URL, httpClient: noGWSrv.Client(), ContextName: "no-gw"}
+	snapNoGW := noGWClient.FetchSnapshot(context.Background())
+	if snapNoGW.Err != "" || snapNoGW.GatewayAPIInstalled {
+		t.Fatalf("expected clean snapshot without Gateway API, err=%q installed=%v", snapNoGW.Err, snapNoGW.GatewayAPIInstalled)
+	}
+
+	// 2. Cluster with mixed v1 + v1alpha2 Gateway API CRDs + Watch + Apply + Delete.
+	var (
+		mu          sync.Mutex
+		applied     []string
+		deletedPath []string
+	)
+	gwSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		isWatch := r.URL.Query().Get("watch") == "true"
+
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/gateway.networking.k8s.io":
+			_, _ = w.Write([]byte(`{"name":"gateway.networking.k8s.io","versions":[{"groupVersion":"gateway.networking.k8s.io/v1","version":"v1"},{"groupVersion":"gateway.networking.k8s.io/v1alpha2","version":"v1alpha2"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/gateway.networking.k8s.io/v1":
+			_, _ = w.Write([]byte(`{"resources":[{"name":"gatewayclasses"},{"name":"gateways"},{"name":"gateways/status"},{"name":"httproutes"},{"name":"grpcroutes"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/gateway.networking.k8s.io/v1alpha2":
+			_, _ = w.Write([]byte(`{"resources":[{"name":"tlsroutes"},{"name":"tcproutes"},{"name":"grpcroutes"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/gateway.networking.k8s.io/v1/gatewayclasses":
+			if isWatch {
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"20"},"items":[{"metadata":{"name":"envoy","creationTimestamp":"2026-12-01T00:00:00Z"},"spec":{"controllerName":"gateway.envoyproxy.io/gatewayclass-controller","description":"Envoy Gateway"},"status":{"conditions":[{"type":"Accepted","status":"True"}]}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/gateway.networking.k8s.io/v1/gateways":
+			if isWatch {
+				flusher, _ := w.(http.Flusher)
+				_, _ = w.Write([]byte(`{"type":"MODIFIED","object":{"metadata":{"name":"prod-gw","namespace":"infra","resourceVersion":"25","creationTimestamp":"2026-12-05T00:00:00Z"},"spec":{"gatewayClassName":"envoy","listeners":[{"name":"http","port":80,"protocol":"HTTP"},{"name":"https","port":443,"protocol":"HTTPS","hostname":"api.example.com"}]},"status":{"addresses":[{"type":"IPAddress","value":"203.0.113.99"}],"conditions":[{"type":"Accepted","status":"True"},{"type":"Programmed","status":"True"}],"listeners":[{"name":"http","attachedRoutes":2},{"name":"https","attachedRoutes":3}]}}}` + "\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"21"},"items":[{"metadata":{"name":"prod-gw","namespace":"infra","creationTimestamp":"2026-12-05T00:00:00Z"},"spec":{"gatewayClassName":"envoy","listeners":[{"name":"http","port":80,"protocol":"HTTP"},{"name":"https","port":443,"protocol":"HTTPS","hostname":"api.example.com"}]},"status":{"addresses":[{"type":"IPAddress","value":"203.0.113.50"}],"conditions":[{"type":"Accepted","status":"True"},{"type":"Programmed","status":"True"}],"listeners":[{"name":"http","attachedRoutes":1},{"name":"https","attachedRoutes":2}]}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/gateway.networking.k8s.io/v1/httproutes":
+			if isWatch {
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"22"},"items":[{"metadata":{"name":"web-route","namespace":"default","creationTimestamp":"2026-12-06T00:00:00Z"},"spec":{"parentRefs":[{"namespace":"infra","name":"prod-gw","sectionName":"https"}],"hostnames":["api.example.com"],"rules":[{"backendRefs":[{"name":"api-svc","port":8080}]}]},"status":{"parents":[{"conditions":[{"type":"Accepted","status":"True"},{"type":"ResolvedRefs","status":"True"}]}]}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/gateway.networking.k8s.io/v1/grpcroutes":
+			if isWatch {
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"23"},"items":[{"metadata":{"name":"rpc-route","namespace":"default","creationTimestamp":"2026-12-06T00:00:00Z"},"spec":{"parentRefs":[{"name":"prod-gw"}],"hostnames":["grpc.example.com"],"rules":[{"backendRefs":[{"name":"missing-svc","port":9090}]}]},"status":{"parents":[{"conditions":[{"type":"Accepted","status":"True"},{"type":"ResolvedRefs","status":"False","reason":"BackendNotFound"}]}]}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/gateway.networking.k8s.io/v1alpha2/tlsroutes":
+			if isWatch {
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"24"},"items":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/gateway.networking.k8s.io/v1alpha2/tcproutes":
+			if isWatch {
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"24"},"items":[{"metadata":{"name":"db-tcp","namespace":"default","creationTimestamp":"2026-12-06T00:00:00Z"},"spec":{"parentRefs":[{"namespace":"infra","name":"prod-gw","port":5432}],"rules":[{"backendRefs":[{"name":"pg-svc","port":5432}]}]},"status":{"parents":[{"conditions":[{"type":"Accepted","status":"True"}]}]}}]}`))
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/apis/gateway.networking.k8s.io/"):
+			mu.Lock()
+			applied = append(applied, r.URL.Path)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/apis/gateway.networking.k8s.io/"):
+			mu.Lock()
+			deletedPath = append(deletedPath, r.URL.Path)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			if isWatch {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"1"},"items":[]}`))
+		}
+	}))
+	defer gwSrv.Close()
+
+	client := &Client{Server: gwSrv.URL, httpClient: gwSrv.Client(), ContextName: "gw-test"}
+	ctx := context.Background()
+	snap := client.FetchSnapshot(ctx)
+	if snap.Err != "" || !snap.GatewayAPIInstalled {
+		t.Fatalf("expected Gateway API snapshot, err=%q installed=%v", snap.Err, snap.GatewayAPIInstalled)
+	}
+	if snap.GatewayAPIVersions["grpcroutes"] != "v1" || snap.GatewayAPIVersions["tcproutes"] != "v1alpha2" {
+		t.Fatalf("expected v1 preferred over v1alpha2 for grpcroutes and v1alpha2 for tcproutes, got %v", snap.GatewayAPIVersions)
+	}
+	if len(snap.GatewayClasses) != 1 || snap.GatewayClasses[0].Status != "Accepted" || !strings.Contains(snap.GatewayClasses[0].RawJSON, `"kind":"GatewayClass"`) {
+		t.Fatalf("unexpected GatewayClasses: %+v", snap.GatewayClasses)
+	}
+	if len(snap.Gateways) != 1 || snap.Gateways[0].Status != "Programmed" || snap.Gateways[0].AttachedRoutes != 3 || snap.Gateways[0].Addresses != "203.0.113.50" || !strings.Contains(snap.Gateways[0].Listeners, "443/HTTPS (api.example.com)") {
+		t.Fatalf("unexpected Gateways: %+v", snap.Gateways)
+	}
+	if len(snap.GatewayRoutes) != 3 {
+		t.Fatalf("expected 3 GatewayRoutes (GRPCRoute, HTTPRoute, TCPRoute), got %d: %+v", len(snap.GatewayRoutes), snap.GatewayRoutes)
+	}
+	byKind := map[string]GatewayRouteItem{}
+	for _, r := range snap.GatewayRoutes {
+		byKind[r.Kind] = r
+	}
+	if byKind["HTTPRoute"].ParentRefs != "infra/prod-gw:https" || byKind["HTTPRoute"].Backends != "api-svc:8080" || byKind["HTTPRoute"].Status != "Accepted" {
+		t.Fatalf("unexpected HTTPRoute: %+v", byKind["HTTPRoute"])
+	}
+	if byKind["GRPCRoute"].Status != "BackendNotFound" {
+		t.Fatalf("expected GRPCRoute BackendNotFound status, got %+v", byKind["GRPCRoute"])
+	}
+	if byKind["TCPRoute"].Hostnames != "-" || byKind["TCPRoute"].APIVersion != "gateway.networking.k8s.io/v1alpha2" {
+		t.Fatalf("unexpected TCPRoute: %+v", byKind["TCPRoute"])
+	}
+
+	// Verify Server-Side Apply for cluster-scoped GatewayClass & namespaced Gateway (omitted namespace -> default)
+	if err := client.ApplyYAML(ctx, "apiVersion: gateway.networking.k8s.io/v1\nkind: GatewayClass\nmetadata:\n  name: envoy\n"); err != nil {
+		t.Fatalf("ApplyYAML GatewayClass failed: %v", err)
+	}
+	if err := client.ApplyYAML(ctx, "apiVersion: gateway.networking.k8s.io/v1\nkind: Gateway\nmetadata:\n  name: edge-gw\n"); err != nil {
+		t.Fatalf("ApplyYAML Gateway failed: %v", err)
+	}
+	if err := client.DeleteResourceByAPIVersion(ctx, "gateway.networking.k8s.io/v1alpha2", "TCPRoute", "default", "db-tcp"); err != nil {
+		t.Fatalf("DeleteResourceByAPIVersion TCPRoute failed: %v", err)
+	}
+	if err := client.DeleteResourceByAPIVersion(ctx, "gateway.networking.k8s.io/v1", "GatewayClass", "", "envoy"); err != nil {
+		t.Fatalf("DeleteResourceByAPIVersion GatewayClass failed: %v", err)
+	}
+
+	mu.Lock()
+	if len(applied) != 2 || applied[0] != "/apis/gateway.networking.k8s.io/v1/gatewayclasses/envoy" || applied[1] != "/apis/gateway.networking.k8s.io/v1/namespaces/default/gateways/edge-gw" {
+		t.Fatalf("unexpected applied paths: %v", applied)
+	}
+	if len(deletedPath) != 2 || deletedPath[0] != "/apis/gateway.networking.k8s.io/v1alpha2/namespaces/default/tcproutes/db-tcp" || deletedPath[1] != "/apis/gateway.networking.k8s.io/v1/gatewayclasses/envoy" {
+		t.Fatalf("unexpected deleted paths: %v", deletedPath)
+	}
+	mu.Unlock()
+
+	// Verify WatchHub live MODIFIED update for Gateway
+	var (
+		watchMu   sync.Mutex
+		updatedIP string
+		gotModCB  bool
+	)
+	hub := NewWatchHub(
+		client,
+		func(s *ClusterSnapshot) {
+			watchMu.Lock()
+			if len(s.Gateways) == 1 && s.Gateways[0].Addresses == "203.0.113.99" && s.Gateways[0].AttachedRoutes == 5 {
+				updatedIP = s.Gateways[0].Addresses
+			}
+			watchMu.Unlock()
+		},
+		func(kind, ns, name, rawJSON string) {
+			if kind == "Gateway" && ns == "infra" && name == "prod-gw" && strings.Contains(rawJSON, "203.0.113.99") {
+				watchMu.Lock()
+				gotModCB = true
+				watchMu.Unlock()
+			}
+		},
+		nil,
+	)
+	wctx, wcancel := context.WithCancel(context.Background())
+	wdone := make(chan struct{})
+	go func() {
+		defer close(wdone)
+		hub.Run(wctx)
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		watchMu.Lock()
+		ok := updatedIP == "203.0.113.99" && gotModCB
+		watchMu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	wcancel()
+	<-wdone
+	watchMu.Lock()
+	if updatedIP != "203.0.113.99" || !gotModCB {
+		t.Fatalf("expected WatchHub live Gateway update, ip=%q cb=%v", updatedIP, gotModCB)
+	}
+	watchMu.Unlock()
+}
+
+func TestMultiContextMetadataValidationAndProgressiveFetch(t *testing.T) {
+	// 1. ValidateKubeconfigYAML accepts valid configs and rejects empty / clusterless YAML
+	if _, err := ValidateKubeconfigYAML([]byte("")); err == nil {
+		t.Fatalf("expected error for empty kubeconfig YAML")
+	}
+	if _, err := ValidateKubeconfigYAML([]byte("apiVersion: v1\nkind: Config\n")); err == nil {
+		t.Fatalf("expected error for kubeconfig without clusters")
+	}
+	ctxs, err := ValidateKubeconfigYAML([]byte(`
+apiVersion: v1
+kind: Config
+clusters:
+  - name: prod
+    cluster:
+      server: https://prod.example.com:6443
+contexts:
+  - name: prod-ctx
+    context:
+      cluster: prod
+      user: admin
+      namespace: payments
+`))
+	if err != nil || len(ctxs) != 1 || ctxs[0].Name != "prod-ctx" || ctxs[0].Namespace != "payments" || ctxs[0].Server != "https://prod.example.com:6443" {
+		t.Fatalf("unexpected ValidateKubeconfigYAML result: %+v err=%v", ctxs, err)
+	}
+
+	// 2. Multi-file NewClientWithPaths + ContextInfos metadata + PrettyJSON
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/nodes":
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"1"},"items":[{"metadata":{"name":"fast-node"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`))
+		case "/api/v1/secrets":
+			// Simulate a slow remote secrets download
+			time.Sleep(320 * time.Millisecond)
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"2"},"items":[{"metadata":{"name":"slow-sec","namespace":"default"},"type":"Opaque","data":{"k":"dg=="}}]}`))
+		case "/apis/gateway.networking.k8s.io":
+			http.NotFound(w, r)
+		default:
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"1"},"items":[]}`))
+		}
+	}))
+	defer slowSrv.Close()
+
+	tmp := t.TempDir()
+	kcA := filepath.Join(tmp, "alpha.yaml")
+	kcB := filepath.Join(tmp, "beta.yaml")
+	_ = os.WriteFile(kcA, []byte("apiVersion: v1\ncurrent-context: ctx-a\nclusters:\n- name: cl-a\n  cluster:\n    server: "+slowSrv.URL+"\ncontexts:\n- name: ctx-a\n  context:\n    cluster: cl-a\n    namespace: app-a\n"), 0o600)
+	_ = os.WriteFile(kcB, []byte("apiVersion: v1\nclusters:\n- name: cl-b\n  cluster:\n    server: https://beta.example.com:6443\ncontexts:\n- name: ctx-b\n  context:\n    cluster: cl-b\n    namespace: staging\n"), 0o600)
+
+	client, err := NewClientWithPaths([]string{kcA, kcB, kcA})
+	if err != nil {
+		t.Fatalf("NewClientWithPaths failed: %v", err)
+	}
+	infos := client.ContextInfos()
+	if len(infos) != 2 || infos[0].Name != "ctx-a" || infos[0].SourceFile != kcA || infos[0].Namespace != "app-a" || infos[1].Name != "ctx-b" || infos[1].SourceFile != kcB || infos[1].Namespace != "staging" {
+		t.Fatalf("unexpected ContextInfos: %+v", infos)
+	}
+	if client.DefaultNamespace() != "app-a" {
+		t.Fatalf("expected DefaultNamespace app-a, got %q", client.DefaultNamespace())
+	}
+
+	// 3. Progressive fetch emits partial snapshot with fast-node before slow secrets finish
+	var (
+		progMu        sync.Mutex
+		sawPartial    bool
+		partialHadNod bool
+	)
+	finalSnap := client.FetchSnapshotProgressive(context.Background(), func(partial ClusterSnapshot) {
+		progMu.Lock()
+		if partial.Syncing {
+			sawPartial = true
+			if len(partial.Nodes) == 1 && partial.Nodes[0].Name == "fast-node" && len(partial.Secrets) == 0 {
+				partialHadNod = true
+			}
+		}
+		progMu.Unlock()
+	})
+	progMu.Lock()
+	if !sawPartial || !partialHadNod {
+		t.Fatalf("expected progressive partial snapshot containing fast-node before slow secrets completed (sawPartial=%v partialHadNod=%v)", sawPartial, partialHadNod)
+	}
+	progMu.Unlock()
+	if finalSnap.Syncing || len(finalSnap.Nodes) != 1 || len(finalSnap.Secrets) != 1 || finalSnap.SyncDone != finalSnap.SyncTotal {
+		t.Fatalf("unexpected final progressive snapshot: syncing=%v done=%d/%d nodes=%d secrets=%d", finalSnap.Syncing, finalSnap.SyncDone, finalSnap.SyncTotal, len(finalSnap.Nodes), len(finalSnap.Secrets))
+	}
+
+	// 4. Lazy PrettyJSON formatting
+	pretty := PrettyJSON(`{"kind":"Pod","metadata":{"name":"p1"}}`)
+	if !strings.Contains(pretty, "\n  \"kind\": \"Pod\"") {
+		t.Fatalf("expected PrettyJSON to indent JSON cleanly, got:\n%s", pretty)
+	}
+}

@@ -1,0 +1,616 @@
+package app
+
+import (
+	"fmt"
+
+	"github.com/skyline75489/kubenaut/internal/brand"
+	"github.com/skyline75489/kubenaut/internal/kube"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func (a *App) View() {
+	a.uiCtx = ui.Current()
+	ui.OnCleanup(func() {
+		a.FlushPreferences()
+		a.closeExternalEditSession()
+		a.DestroyTray()
+		a.stopWatchers()
+		a.stopLogStream()
+		a.stopPodExecSession()
+		if a.pfManager != nil {
+			a.pfManager.StopAll()
+		}
+	})
+
+	// Theme & typography reactivity (syncs UI palette, OS accessibility preferences,
+	// OS titlebar chrome, code editors, diff viewer, and running Ghostty Pod exec shell).
+	ui.Effect(func() {
+		_ = a.themeMode.Get()
+		_ = a.themePreset.Get()
+		_ = a.accentColor.Get()
+		_ = a.uiDensity.Get()
+		_ = a.editorFontSize.Get()
+		_ = a.termFontSize.Get()
+		if a.uiCtx != nil {
+			_ = a.uiCtx.Preferences()
+		}
+		a.applyActiveTheme()
+	})
+
+	// Sync MyGo built-in widget locale & localized dropdown sentinels when language changes.
+	ui.Watch(a.language.Get, func(lang, _ string) {
+		a.languageLabel.Set(languageLabelForID(lang))
+		a.applyActiveLocale()
+	})
+	ui.Watch(a.activeLangKey, func(_, _ string) {
+		if isAllNamespaces(a.namespace.Peek()) {
+			a.namespace.Set(a.t("ns.all"))
+		}
+		if isAllRepos(a.helmRepoFilter.Peek()) {
+			a.helmRepoFilter.Set(a.t("helm.repos.all"))
+		}
+		if isAllRouteTypes(a.gwRouteKind.Peek()) {
+			a.gwRouteKind.Set(a.t("gw.routes.all"))
+		}
+		a.externalEditorLabel.Set(a.editorLabelForID(a.externalEditor.Peek()))
+		a.refreshTray()
+	})
+
+	// Follow live OS Light/Dark flips when in Auto mode so code editors stay in sync.
+	ui.Watch(a.uiCtx.Theme, func(cur, prev *ui.Theme) {
+		if prev != nil && cur != nil && cur.Dark != prev.Dark {
+			a.syncEditorThemesOnly(cur.Dark)
+		}
+	})
+
+	// Persist preferences automatically (debounced) whenever any setting changes.
+	prefsEffectMounted := false
+	ui.Effect(func() {
+		_ = a.themeMode.Get()
+		_ = a.themePreset.Get()
+		_ = a.accentColor.Get()
+		_ = a.uiDensity.Get()
+		_ = a.language.Get()
+		_ = a.sidebarWidth.Get()
+		_ = a.inspectorHeight.Get()
+		_ = a.editorFontSize.Get()
+		_ = a.termFontSize.Get()
+		_ = a.externalEditor.Get()
+		_ = a.customEditorCmd.Get()
+		_ = a.inspWrap.Get()
+		_ = a.inspClean.Get()
+		_ = a.helmDiffLayout.Get()
+		_ = a.helmDiffExpand.Get()
+		_ = a.execShell.Get()
+		_ = a.autoRefresh.Get()
+		_ = a.restoreLastCtx.Get()
+		_ = a.minimizeToTray.Get()
+		_ = a.kubeContext.Get()
+		_ = a.kubeconfigPaths.Get()
+		_ = a.namespace.Get()
+		_ = a.podTail.Get()
+		_ = a.podTimestamps.Get()
+		_ = a.podFollow.Get()
+		_ = a.pfModalAutoOpen.Get()
+		if !prefsEffectMounted {
+			prefsEffectMounted = true
+			return
+		}
+		a.scheduleSavePreferences()
+	})
+
+	// Live Kubernetes Watch API toggle reactivity
+	ui.Watch(a.autoRefresh.Get, func(live, prev bool) {
+		if a.client == nil {
+			return
+		}
+		if live {
+			a.startWatchers()
+		} else if prev {
+			a.stopWatchers()
+		}
+	})
+
+	// Clean up temp file & watcher if External Editor dialog is dismissed via Escape/backdrop.
+	ui.Watch(a.extEditOpen.Get, func(open, prev bool) {
+		if prev && !open {
+			a.closeExternalEditSession()
+		}
+	})
+
+	// Reload Helm repos when entering Chart Repos section or changing filter/query
+	ui.Watch(func() string {
+		if a.section.Get() != sectionHelmRepos {
+			return ""
+		}
+		return a.helmRepoFilter.Get() + "|" + a.helmChartQuery.Get()
+	}, func(k, _ string) {
+		if k != "" {
+			a.reloadHelmRepos()
+		}
+	})
+
+	// Keyboard shortcuts
+	ui.Shortcut(ui.Cmd, ui.KeyR, a.Refresh)
+	ui.Shortcut(0, ui.KeyF5, a.Refresh)
+	ui.Shortcut(ui.Cmd, ui.KeyF, func() { a.searchEl.Focus() })
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.searchEl.Focus() })
+	ui.Shortcut(ui.Cmd, ui.KeyComma, func() { a.prefsOpen.Set(true) })
+	ui.Shortcut(0, ui.KeyF6, func() { a.cycleLandmark(1) })
+	ui.Shortcut(ui.Shift, ui.KeyF6, func() { a.cycleLandmark(-1) })
+	ui.Shortcut(0, ui.KeyEscape, a.closeInspector)
+
+	// Remount UI elements on language change so every static label, column header,
+	// segmented tab, and dialog switches immediately without restarting or interrupting
+	// active Watch streams, Pod Exec shells, or Port Forwards.
+	ui.DynamicOn(a.activeLangKey, func(_ string) {
+		ui.ToastViewport(func(v ui.Element) {
+			v.Style(s.Margin(0, 16, 16, 0))
+		})
+
+		// Confirmation Dialog
+		ui.Show(a.confirmOpen, func() {
+			ui.AlertDialog(
+				a.confirmOpen,
+				func() string { return a.confirmData.Title },
+				func() string { return a.confirmData.Message },
+				ui.AlertButton{Label: a.t("common.cancel")},
+				ui.AlertButton{
+					Label:       a.confirmData.ActionLabel,
+					Destructive: a.confirmData.Destructive,
+					OnClick: func() {
+						if a.confirmData.OnConfirm != nil {
+							a.confirmData.OnConfirm()
+						}
+					},
+				},
+			)
+		})
+
+		// Feature Modals
+		a.scaleDialogView()
+		a.yamlEditDialogView()
+		a.extEditDialogView()
+		a.pasteKubeconfigDialogView()
+		a.helmModalView()
+		a.pfModalView()
+		a.prefsDialogView()
+
+		ui.Column().Style(stRoot).Children(func() {
+			a.topBarView()
+
+			ui.Split(a.sidebarWidth, a.sidebarView, a.rightWorkspaceView).
+				Limits(ui.SplitLimits{FirstMin: 180, FirstMax: 330}).
+				Reset(215).
+				Style(s.Width(s.Fill), s.Grow(1))
+		})
+	})
+}
+
+func (a *App) topBarView() {
+	bar := ui.Current().TitleBar()
+	ui.Row().
+		Role(ui.RoleBanner).
+		Label(a.t("a11y.topBar")).
+		Ref(&a.topBarEl).
+		DragWindow().
+		Style(stTopBar, s.Dynamic(func() s.Attr {
+			b := bar.Get()
+			return s.Of(
+				s.Height(max(b.Height, EmbeddedTitleBarHeight)),
+				s.NoShrink(true),
+				s.Padding(0, b.Right+12, 0, b.Left+14),
+			)
+		})).
+		Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+				ui.Image(iconBrand).AccessHidden(true).Style(s.Size(22, 22), s.NoShrink(true))
+				ui.Text(brand.Name).Style(stTitle, s.SingleLine(true))
+			})
+
+			a.contextSwitcherView()
+
+			ui.Show(func() bool { return a.activeServer.Get() != "" }, func() {
+				ui.Text(a.activeServer).Style(stSmallMute, s.SingleLine(true), s.MaxWidth(170)).TooltipTruncated()
+			})
+
+			ui.Spacer()
+
+			ui.Show(func() bool { return len(*a.portForwards.Get()) > 0 }, func() {
+				activePFCount := func() int {
+					active := 0
+					for _, pf := range *a.portForwards.Get() {
+						if pf.Status == "Active" {
+							active++
+						}
+					}
+					return active
+				}
+				ui.Button(func() string {
+					return fmt.Sprintf("⇄ %d", activePFCount())
+				}).Label(func() string {
+					return a.tf("a11y.portForwardsBtn", activePFCount())
+				}).OnClick(func() {
+					a.selectSection(sectionPortForwards)
+				}).Tooltip(a.t("topbar.forwardsTip"))
+			})
+
+			ui.Select(a.namespace, a.allNamespaces).
+				Label(a.t("a11y.namespaceFilter")).
+				Style(s.Width(150)).
+				Tooltip(a.t("topbar.filterNSTip"))
+
+			ui.SearchField(a.search).
+				Placeholder(a.tf("topbar.searchPh", ui.ShortcutText(ui.Cmd, ui.KeyK))).
+				Label(a.t("a11y.searchResources")).
+				KeyShortcuts(ui.Cmd, ui.KeyK).
+				KeyShortcuts(ui.Cmd, ui.KeyF).
+				Style(s.Width(185)).
+				Ref(&a.searchEl)
+
+			ui.Button("").
+				Label(a.t("common.refresh")).
+				Tooltip(a.tf("topbar.refreshTip", ui.ShortcutText(ui.Cmd, ui.KeyR))).
+				KeyShortcuts(ui.Cmd, ui.KeyR).
+				KeyShortcuts(0, ui.KeyF5).
+				Busy(a.loading).
+				Style(stIconBtn).
+				OnClick(a.Refresh).
+				Children(func() {
+					ui.Show(a.loading.Get, func() {
+						ui.Spinner().AccessHidden(true).Style(s.Size(14, 14))
+					}, func() {
+						ui.Icon(iconRefresh).AccessHidden(true).Style(s.Size(14, 14))
+					})
+				})
+
+			ui.Button("").
+				Label(a.t("topbar.settings")).
+				Tooltip(a.tf("topbar.settingsTip", ui.ShortcutText(ui.Cmd, ui.KeyComma))).
+				KeyShortcuts(ui.Cmd, ui.KeyComma).
+				Style(stIconBtn).
+				OnClick(func() {
+					a.prefsOpen.Set(true)
+				}).
+				Children(func() {
+					ui.Icon(iconSettings).AccessHidden(true).Style(s.Size(15, 15))
+				})
+		})
+}
+
+func (a *App) sidebarView() {
+	ui.Column().
+		Role(ui.RoleNavigation).
+		Label(a.t("a11y.sidebarNav")).
+		Ref(&a.sidebarEl).
+		Style(stSidebar).
+		Children(func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Padding(8, 10)).Children(func() {
+				ui.Column().
+					Role(ui.RoleListBox).
+					Label(a.t("a11y.sections")).
+					FocusGroup(ui.Vertical).
+					Style(s.Width(s.Fill), s.Gap(2)).
+					Children(func() {
+						navBtn := func(id int, label string, countFn func() int) {
+							isActive := func() bool { return a.section.Get() == id }
+							activate := func() { a.selectSection(id) }
+							ui.Row().
+								Role(ui.RoleOption).
+								Focusable().
+								AccessSelected(isActive).
+								Ref(&a.sidebarNavEls[id]).
+								Style(s.Dynamic(func() s.Attr {
+									if isActive() {
+										return stNavAct
+									}
+									return stNavItem
+								})).
+								OnClick(activate).
+								OnKey(onActivateKey(activate)).
+								Children(func() {
+									ui.Icon(sectionIcon(id)).AccessHidden(true).Style(s.Size(15, 15), s.NoShrink(true), s.Dynamic(func() s.Attr {
+										if isActive() {
+											return s.TextColor(s.Palette.AccentText)
+										}
+										return s.TextColor(s.Palette.TextMuted)
+									}))
+									ui.Text(label).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true))
+									if countFn != nil {
+										ui.Badge(func() string {
+											return fmt.Sprintf("%d", countFn())
+										})
+									}
+								})
+						}
+						snapCount := func(fn func(*kube.ClusterSnapshot) int) func() int {
+							return func() int { return fn(a.snapshot.Get()) }
+						}
+
+						ui.Text(a.t("nav.group.cluster")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(4, 10, 2, 10)))
+						navBtn(sectionOverview, a.t("nav.overview"), nil)
+						navBtn(sectionNodes, a.t("nav.nodes"), snapCount(func(sn *kube.ClusterSnapshot) int { return len(sn.Nodes) }))
+						navBtn(sectionEvents, a.t("nav.events"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, ev := range sn.Events {
+								if a.matchesNS(ev.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionCRDs, a.t("nav.crds"), snapCount(func(sn *kube.ClusterSnapshot) int { return len(sn.CRDs) }))
+
+						ui.Text(a.t("nav.group.workloads")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
+						navBtn(sectionPods, a.t("nav.pods"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, p := range sn.Pods {
+								if a.matchesNS(p.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionDeployments, a.t("nav.deployments"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, d := range sn.Deployments {
+								if a.matchesNS(d.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionStatefulSets, a.t("nav.statefulsets"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, st := range sn.StatefulSets {
+								if a.matchesNS(st.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionDaemonSets, a.t("nav.daemonsets"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, ds := range sn.DaemonSets {
+								if a.matchesNS(ds.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionJobs, a.t("nav.jobs"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, j := range sn.Jobs {
+								if a.matchesNS(j.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionCronJobs, a.t("nav.cronjobs"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, cj := range sn.CronJobs {
+								if a.matchesNS(cj.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+
+						ui.Text(a.t("nav.group.netStorage")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
+						navBtn(sectionServices, a.t("nav.services"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, sv := range sn.Services {
+								if a.matchesNS(sv.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionIngresses, a.t("nav.ingresses"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, ing := range sn.Ingresses {
+								if a.matchesNS(ing.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionGateways, a.t("nav.gateways"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, gw := range sn.Gateways {
+								if a.matchesNS(gw.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionPortForwards, a.t("nav.portForwards"), func() int {
+							return len(*a.portForwards.Get())
+						})
+						navBtn(sectionPVCs, a.t("nav.pvcs"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, pvc := range sn.PVCs {
+								if a.matchesNS(pvc.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+
+						ui.Text(a.t("nav.group.config")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
+						navBtn(sectionConfigMaps, a.t("nav.configmaps"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, cm := range sn.ConfigMaps {
+								if a.matchesNS(cm.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionSecrets, a.t("nav.secrets"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							cnt := 0
+							for _, sec := range sn.Secrets {
+								if a.matchesNS(sec.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+
+						ui.Text(a.t("nav.group.helm")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
+						navBtn(sectionHelmReleases, a.t("nav.helmReleases"), func() int {
+							cnt := 0
+							for _, r := range *a.helmReleases.Get() {
+								if a.matchesNS(r.Namespace) {
+									cnt++
+								}
+							}
+							return cnt
+						})
+						navBtn(sectionHelmRepos, a.t("nav.helmRepos"), nil)
+					})
+			})
+
+			ui.Divider()
+			statusDotColor := func() s.Color {
+				if !a.hasClient.Get() || a.snapshot.Get().Err != "" {
+					return s.Palette.Danger
+				}
+				if a.watchConnecting.Get() || a.snapshot.Get().Syncing {
+					return s.Palette.TextMuted
+				}
+				if a.autoRefresh.Get() && a.snapshot.Get().ActiveWatches > 0 {
+					return s.Palette.Success
+				}
+				if !a.autoRefresh.Get() {
+					return s.Palette.Warning
+				}
+				return s.Palette.TextMuted
+			}
+			watchStatusText := func() string {
+				if !a.hasClient.Get() {
+					return a.t("status.noKubeconfig")
+				}
+				sn := a.snapshot.Get()
+				if sn.Syncing && sn.SyncTotal > 0 {
+					return a.tf("status.syncing", sn.SyncDone, sn.SyncTotal)
+				}
+				if a.watchConnecting.Get() {
+					return a.t("status.connecting")
+				}
+				if sn.Err != "" {
+					return a.t("status.disconnected")
+				}
+				if sn.FetchedAt.IsZero() {
+					return a.t("status.connecting")
+				}
+				if a.autoRefresh.Get() && sn.ActiveWatches > 0 {
+					return a.tf("status.watching", sn.ActiveWatches, sn.FetchedAt.Format("15:04:05"))
+				}
+				if !a.autoRefresh.Get() {
+					return a.tf("status.watchPaused", sn.FetchedAt.Format("15:04:05"))
+				}
+				return a.tf("status.connected", sn.FetchedAt.Format("15:04:05"))
+			}
+			watchTooltip := func() string {
+				desc := a.tf("topbar.watchTip", ui.ShortcutText(ui.Cmd, ui.KeyR))
+				st := watchStatusText()
+				if a.autoRefresh.Get() {
+					return a.tf("topbar.watchTipOn", st, desc)
+				}
+				return a.tf("topbar.watchTipOff", st, desc)
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(7), s.Align(s.Center)).Tooltip(watchTooltip).Children(func() {
+				ui.Box().AccessHidden(true).Style(s.Size(12, 12), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+					ui.Show(func() bool { return a.watchConnecting.Get() || a.snapshot.Get().Syncing }, func() {
+						ui.Spinner().Style(s.Size(12, 12))
+					}, func() {
+						ui.Box().Style(s.Dynamic(func() s.Attr {
+							return s.Of(s.Size(8, 8), s.Radius(4), s.Background(statusDotColor()), s.NoShrink(true))
+						}))
+					})
+				})
+				statusEl := ui.Text(watchStatusText).Role(ui.RoleStatus).Style(s.Grow(1), s.FontSize(11), s.SingleLine(true), s.TextColor(statusDotColor))
+				ui.Switch(a.autoRefresh, "").
+					Label(a.t("topbar.watch")).
+					DescribedBy(statusEl).
+					Tooltip(watchTooltip).
+					OnChange(func() {
+						if a.autoRefresh.Peek() {
+							a.announce(a.t("a11y.watchEnabled"))
+						} else {
+							a.announce(a.t("a11y.watchPaused"))
+						}
+					}).
+					Style(s.NoShrink(true))
+			})
+		})
+}
+
+func (a *App) rightWorkspaceView() {
+	ui.Show(func() bool { return a.inspector.Get().Open }, func() {
+		ui.SplitVertical(a.inspectorHeight, a.mainSectionHost, a.inspectorView).
+			Second().
+			Limits(ui.SplitLimits{FirstMin: 150, SecondMin: 180}).
+			Reset(310).
+			Style(s.Width(s.Fill), s.Height(s.Fill))
+	}, a.mainSectionHost)
+}
+
+func (a *App) mainSectionHost() {
+	ui.Column().
+		Role(ui.RoleMain).
+		Label(a.currentSectionTitle).
+		TabStop(false).
+		Ref(&a.mainHostEl).
+		Style(stMain).
+		Children(func() {
+			ui.Show(func() bool {
+				// Allow browsing offline Chart Repos even without a connected cluster;
+				// all cluster views show the welcoming Connect Cluster onboarding view.
+				return !a.hasClusterOrMockData() && a.section.Get() != sectionHelmRepos
+			}, a.noClusterView, func() {
+				ui.Show(func() bool {
+					if a.section.Get() == sectionHelmRepos {
+						return false
+					}
+					if a.clusterSwitching.Get() {
+						return true
+					}
+					sn := a.snapshot.Get()
+					return a.hasClient.Get() && !snapshotHasAnyData(sn) && (a.watchConnecting.Get() || a.loading.Get())
+				}, a.clusterConnectingView, func() {
+					ui.Show(func() bool { return a.snapshot.Get().Err != "" }, func() {
+						ui.Row().Role(ui.RoleAlert).Style(stPanelCard, s.Align(s.Center), s.Gap(10)).Children(func() {
+							ui.Text(func() string { return a.tf("banner.clusterAPIError", a.snapshot.Get().Err) }).
+								Style(s.Grow(1), s.TextColor(s.Palette.Danger))
+							ui.Button(a.t("common.retry")).OnClick(a.Refresh)
+						})
+					})
+
+				ui.Show(func() bool { return a.section.Get() == sectionOverview }, a.overviewView)
+				ui.Show(func() bool { return a.section.Get() == sectionNodes }, a.nodesView)
+				ui.Show(func() bool { return a.section.Get() == sectionEvents }, a.eventsView)
+				ui.Show(func() bool { return a.section.Get() == sectionCRDs }, a.crdsView)
+				ui.Show(func() bool { return a.section.Get() == sectionPods }, a.podsView)
+				ui.Show(func() bool { return a.section.Get() == sectionDeployments }, a.deploymentsView)
+				ui.Show(func() bool { return a.section.Get() == sectionStatefulSets }, a.statefulSetsView)
+				ui.Show(func() bool { return a.section.Get() == sectionDaemonSets }, a.daemonSetsView)
+				ui.Show(func() bool { return a.section.Get() == sectionJobs }, a.jobsView)
+				ui.Show(func() bool { return a.section.Get() == sectionCronJobs }, a.cronJobsView)
+				ui.Show(func() bool { return a.section.Get() == sectionServices }, a.servicesView)
+				ui.Show(func() bool { return a.section.Get() == sectionIngresses }, a.ingressesView)
+				ui.Show(func() bool { return a.section.Get() == sectionGateways }, a.gatewaysView)
+				ui.Show(func() bool { return a.section.Get() == sectionPortForwards }, a.portForwardsView)
+				ui.Show(func() bool { return a.section.Get() == sectionPVCs }, a.pvcsView)
+				ui.Show(func() bool { return a.section.Get() == sectionConfigMaps }, a.configMapsView)
+				ui.Show(func() bool { return a.section.Get() == sectionSecrets }, a.secretsView)
+				ui.Show(func() bool { return a.section.Get() == sectionHelmReleases }, a.helmReleasesView)
+				ui.Show(func() bool { return a.section.Get() == sectionHelmRepos }, a.helmReposView)
+			})
+		})
+	})
+}

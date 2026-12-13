@@ -1,0 +1,1325 @@
+package app
+
+import (
+	"encoding/base64"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/skyline75489/kubenaut/internal/brand"
+	"github.com/skyline75489/kubenaut/internal/helm"
+	"github.com/skyline75489/kubenaut/internal/kube"
+
+	"github.com/egoist/mygo/plugins/terminal"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestNativeUIViewsAndReactivity(t *testing.T) {
+	a := New(nil, nil)
+	now := time.Now()
+	secRaw := `{"kind":"Secret","type":"Opaque","metadata":{"name":"app-secret","namespace":"default"},"data":{"token":"` + base64.StdEncoding.EncodeToString([]byte("top-secret-tok")) + `"}}`
+	cmRaw := `{"kind":"ConfigMap","metadata":{"name":"app-cm","namespace":"default"},"data":{"LOG_LEVEL":"debug"}}`
+	crdItem := kube.CRDItem{Name: "certificates.cert-manager.io", Group: "cert-manager.io", Version: "v1", Kind: "Certificate", Plural: "certificates", Scope: "Namespaced", CreatedAt: now, Age: "1d", RawJSON: `{"kind":"CustomResourceDefinition"}`}
+
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces:   []string{"All Namespaces", "default", "monitoring"},
+		FetchedAt:    now,
+		Nodes:        []kube.NodeItem{{Name: "worker-1", Status: "Ready", Roles: "worker", CPU: "8", Memory: "16.0 Gi", Version: "v1.32.0", InternalIP: "10.0.0.2", OSImage: "Linux", CreatedAt: now, Age: "1d", RawJSON: `{"kind":"Node"}`}},
+		Pods:         []kube.PodItem{{Name: "broken-job-0", Namespace: "monitoring", Status: "CrashLoopBackOff", Ready: "0/1", Restarts: 7, NodeName: "worker-1", PodIP: "10.244.0.11", ContainersCSV: "worker", CreatedAt: now, Age: "15m", RawJSON: `{"kind":"Pod"}`}},
+		Deployments:  []kube.DeploymentItem{{Name: "api-server", Namespace: "default", Ready: "2/2", ReadyReplicas: 2, DesiredReplicas: 2, UpToDate: 2, Available: 2, CreatedAt: now, Age: "6h", RawJSON: `{"kind":"Deployment"}`}},
+		StatefulSets: []kube.StatefulSetItem{{Name: "postgres", Namespace: "default", Ready: "2/2", ReadyReplicas: 2, DesiredReplicas: 2, CreatedAt: now, Age: "2d", RawJSON: `{"kind":"StatefulSet"}`}},
+		DaemonSets:   []kube.DaemonSetItem{{Name: "node-exporter", Namespace: "monitoring", Desired: 3, Current: 3, Ready: 3, Available: 3, NodeSelector: "kubernetes.io/os=linux", CreatedAt: now, Age: "5d", RawJSON: `{"kind":"DaemonSet"}`}},
+		Jobs:         []kube.JobItem{{Name: "db-seed", Namespace: "default", Status: "Complete", Completions: "1/1", Succeeded: 1, TargetCompletions: 1, Duration: "14s", CreatedAt: now, Age: "1h", RawJSON: `{"kind":"Job"}`}},
+		CronJobs:     []kube.CronJobItem{{Name: "cleanup", Namespace: "default", Schedule: "*/15 * * * *", Suspend: false, Active: 0, LastSchedule: "5m", CreatedAt: now, Age: "3d", RawJSON: `{"kind":"CronJob"}`}},
+		Services:            []kube.ServiceItem{{Name: "api-svc", Namespace: "default", Type: "ClusterIP", ClusterIP: "10.96.1.5", ExternalIP: "<none>", Ports: "443/TCP", CreatedAt: now, Age: "6h", RawJSON: `{"kind":"Service","spec":{"ports":[{"port":443}]}}`}},
+		Ingresses:           []kube.IngressItem{{Name: "api-ing", Namespace: "default", Class: "nginx", Hosts: "api.example.com", Address: "203.0.113.5", Ports: "80, 443", CreatedAt: now, Age: "6h", RawJSON: `{"kind":"Ingress"}`}},
+		GatewayAPIInstalled: true,
+		Gateways:            []kube.GatewayItem{{Name: "prod-gw", Namespace: "default", Class: "envoy", Listeners: "80/HTTP, 443/HTTPS", Addresses: "203.0.113.9", AttachedRoutes: 2, Status: "Programmed", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "4h", RawJSON: `{"apiVersion":"gateway.networking.k8s.io/v1","kind":"Gateway"}`}},
+		GatewayRoutes:       []kube.GatewayRouteItem{{Key: "HTTPRoute/default/api-route", Kind: "HTTPRoute", Name: "api-route", Namespace: "default", ParentRefs: "prod-gw:https", Hostnames: "api.example.com", Backends: "api-svc:443", Status: "Accepted", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "4h", RawJSON: `{"apiVersion":"gateway.networking.k8s.io/v1","kind":"HTTPRoute"}`}},
+		GatewayClasses:      []kube.GatewayClassItem{{Name: "envoy", Controller: "gateway.envoyproxy.io/gatewayclass-controller", Description: "Envoy Gateway", Status: "Accepted", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "2d", RawJSON: `{"apiVersion":"gateway.networking.k8s.io/v1","kind":"GatewayClass"}`}},
+		PVCs:                []kube.PVCItem{{Name: "pg-pvc", Namespace: "default", Status: "Bound", Volume: "pv-1", Capacity: "20Gi", AccessModes: "RWO", StorageClass: "gp3", CreatedAt: now, Age: "2d", RawJSON: `{"kind":"PersistentVolumeClaim"}`}},
+		ConfigMaps:   []kube.ConfigMapItem{{Name: "app-cm", Namespace: "default", KeysCount: 1, KeysPreview: "LOG_LEVEL", CreatedAt: now, Age: "1d", RawJSON: cmRaw}},
+		Secrets:      []kube.SecretItem{{Name: "app-secret", Namespace: "default", Type: "Opaque", KeysCount: 1, KeysPreview: "token", CreatedAt: now, Age: "1d", RawJSON: secRaw}},
+		CRDs:         []kube.CRDItem{crdItem},
+		Events:       []kube.EventItem{{Key: "ev-1", Type: "Warning", Reason: "BackOff", Namespace: "monitoring", Object: "Pod/broken-job-0", Count: 7, Message: "Back-off restarting container", Timestamp: now, Age: "1m", RawJSON: `{"kind":"Event"}`}},
+	})
+	rels := []helm.ReleaseItem{
+		{Name: "prometheus", Namespace: "monitoring", Revision: 3, Status: "deployed", Chart: "kube-prometheus-stack-65.0.0", AppVersion: "v0.77.1", Description: "Upgrade complete", UpdatedAt: now, Age: "3h"},
+	}
+	a.helmReleases.Set(&rels)
+	pfs := []kube.PortForwardItem{
+		{ID: "pf-1", TargetKind: "Service", Namespace: "default", TargetName: "api-svc", PodName: "api-server-1", LocalPort: 8443, RemotePort: 443, Status: "Active", StartedAt: now},
+	}
+	a.portForwards.Set(&pfs)
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+
+	// Verify embedded titlebar insets on both Windows (controls right) and macOS (traffic lights left)
+	tester.SetTitleBar(ui.TitleBar{Height: EmbeddedTitleBarHeight, Right: 138, Bottom: EmbeddedTitleBarHeight})
+	tester.Frame()
+	winTitleRect, ok := tester.Find(brand.Name)
+	if !ok || !tester.DragRegionAt(winTitleRect.Center()) {
+		t.Fatalf("expected Windows embedded top bar title/empty region (%v) to be a window drag handle", winTitleRect)
+	}
+
+	tester.SetTitleBar(ui.TitleBar{Height: EmbeddedTitleBarHeight, Left: 72, ControlsLeft: 16, Bottom: 30})
+	tester.Frame()
+	macTitleRect, ok := tester.Find(brand.Name)
+	if !ok || macTitleRect.X < 72 || !tester.DragRegionAt(macTitleRect.Center()) {
+		t.Fatalf("expected macOS traffic-light inset to shift %s title >= 72px, got %v", brand.Name, macTitleRect)
+	}
+
+	allSections := []int{
+		sectionOverview,
+		sectionNodes,
+		sectionEvents,
+		sectionCRDs,
+		sectionPods,
+		sectionDeployments,
+		sectionStatefulSets,
+		sectionDaemonSets,
+		sectionJobs,
+		sectionCronJobs,
+		sectionServices,
+		sectionIngresses,
+		sectionGateways,
+		sectionPortForwards,
+		sectionPVCs,
+		sectionConfigMaps,
+		sectionSecrets,
+		sectionHelmReleases,
+		sectionHelmRepos,
+	}
+	for _, sec := range allSections {
+		a.section.Set(sec)
+		tester.Frame()
+		if untracked := tester.Untracked(); len(untracked) > 0 {
+			t.Fatalf("untracked signal reads in section %d: %v", sec, untracked)
+		}
+	}
+
+	// Secret mask & reveal (rendered inside syntax-highlighted ui/editor)
+	a.openInspector("Secret", "default", "app-secret", secRaw, nil, 0)
+	tester.Frame()
+	if strings.Contains(a.inspEditor.Buffer.String(), "top-secret-tok") {
+		t.Fatalf("secret value must be masked by default, got: %s", a.inspEditor.Buffer.String())
+	}
+	a.secretReveal.Set(true)
+	tester.Frame()
+	if !strings.Contains(a.inspEditor.Buffer.String(), "top-secret-tok") {
+		t.Fatalf("expected decoded secret value after enabling Reveal Values, got: %s", a.inspEditor.Buffer.String())
+	}
+	// Switch Secret inspector to YAML and JSON tabs and verify syntax languages
+	a.inspTab.Set(1)
+	tester.Frame()
+	if a.inspEditor.Buffer.Language() != langYAML {
+		t.Fatalf("expected YAML syntax language on Secret YAML tab, got %v", a.inspEditor.Buffer.Language())
+	}
+	a.inspTab.Set(2)
+	tester.Frame()
+	if a.inspEditor.Buffer.Language() != langJSON {
+		t.Fatalf("expected JSON syntax language on Secret JSON tab, got %v", a.inspEditor.Buffer.Language())
+	}
+	a.closeInspector()
+	tester.Frame()
+
+	// Helm Release Inspector: syntax-highlighted YAML & native DiffView (Split + Unified)
+	a.openInspector("HelmRelease", "monitoring", "prometheus", "", nil, 0)
+	a.helmLoading.Set(false)
+	a.helmDiffRev.Set(2)
+	a.helmDetail.Set(&helm.ReleaseDetail{
+		Name:               "prometheus",
+		Namespace:          "monitoring",
+		Revision:           3,
+		Status:             "deployed",
+		ChartName:          "kube-prometheus-stack",
+		ChartVersion:       "65.0.0",
+		AppVersion:         "v0.77.1",
+		Updated:            now.Format(time.RFC3339),
+		Description:        "Upgrade complete",
+		Notes:              "Prometheus is running.",
+		UserValuesYAML:     "replicas: 2\nretention: 14d\n",
+		ComputedValuesYAML: "replicas: 2\nretention: 14d\n",
+		ManifestYAML:       "apiVersion: v1\nkind: Service\nmetadata:\n  name: prom\n",
+		History: []helm.RevisionItem{
+			{Revision: 3, Status: "deployed", Chart: "kube-prometheus-stack-65.0.0", Description: "Upgrade complete", UserValuesYAML: "replicas: 2\nretention: 14d\n", ManifestYAML: "apiVersion: v1\nkind: Service\nmetadata:\n  name: prom\n"},
+			{Revision: 2, Status: "superseded", Chart: "kube-prometheus-stack-64.0.0", Description: "Initial deploy", UserValuesYAML: "replicas: 1\nretention: 7d\n", ManifestYAML: "apiVersion: v1\nkind: Service\nmetadata:\n  name: prom-old\n"},
+		},
+	})
+	tester.Frame()
+	a.helmInspTab.Set(1) // Values (User)
+	tester.Frame()
+	if a.helmEditor.Buffer.Language() != langYAML || !strings.Contains(a.helmEditor.Buffer.String(), "retention: 14d") {
+		t.Fatalf("expected Helm Values editor with YAML language, got lang=%v text=%q", a.helmEditor.Buffer.Language(), a.helmEditor.Buffer.String())
+	}
+	a.helmInspTab.Set(4) // History & Diff (Split)
+	tester.Frame()
+	added, deleted := a.helmDiffEditor.Stats()
+	if added == 0 || deleted == 0 || len(a.helmDiffEditor.Hunks()) == 0 {
+		t.Fatalf("expected non-empty Helm DiffView stats & hunks, got +%d -%d hunks=%d", added, deleted, len(a.helmDiffEditor.Hunks()))
+	}
+	a.helmDiffLayout.Set(1) // Switch to Unified DiffView
+	tester.Frame()
+	a.helmDiffMode.Set(1) // Switch to Manifest Diff
+	tester.Frame()
+	if !strings.Contains(a.helmDiffEditor.Old.String(), "prom-old") || !strings.Contains(a.helmDiffEditor.New.String(), "name: prom") {
+		t.Fatalf("expected Manifest Diff buffers to sync")
+	}
+	a.closeInspector()
+	tester.Frame()
+
+	// Writable syntax-highlighted YAML & Helm Values dialogs (mount + remount)
+	a.openNewYAMLModal("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n")
+	tester.Frame()
+	if a.yamlEditor.Buffer.Language() != langYAML || !strings.Contains(a.yamlEditor.Buffer.String(), "kind: ConfigMap") {
+		t.Fatalf("expected writable YAML editor modal to load manifest")
+	}
+	a.yamlEditOpen.Set(false)
+	tester.Frame()
+
+	a.openInstallChartModal("bitnami/nginx", "18.0.0", "")
+	tester.Frame()
+	if a.helmValuesEditor.Buffer.Language() != langYAML {
+		t.Fatalf("expected Helm Values editor modal with YAML language")
+	}
+	a.helmModalOpen.Set(false)
+	tester.Frame()
+
+	// Node Inspector Cordon / Uncordon action button
+	a.openInspectorState(inspectorState{Kind: "Node", Name: "worker-1", RawJSON: `{"kind":"Node","spec":{"unschedulable":false}}`, Unschedulable: false})
+	tester.Frame()
+	if !tester.HasText("Cordon…") {
+		t.Fatalf("expected Cordon… button for schedulable Node")
+	}
+	a.openInspectorState(inspectorState{Kind: "Node", Name: "worker-1", RawJSON: `{"kind":"Node","spec":{"unschedulable":true}}`, Unschedulable: true})
+	tester.Frame()
+	if !tester.HasText("Uncordon…") {
+		t.Fatalf("expected Uncordon… button for cordoned Node")
+	}
+	a.closeInspector()
+	tester.Frame()
+
+	// Pod Inspector live streaming controls, Shell tab, and Port Forward modal
+	a.openInspector("Pod", "monitoring", "broken-job-0", `{"kind":"Pod"}`, []string{"worker"}, 0)
+	a.podLogs.Set("line 1\nline 2\n")
+	a.podStreamLive.Set(true)
+	tester.Frame()
+	if !tester.HasText("LIVE") || !tester.HasText("Follow") {
+		t.Fatalf("expected Pod streaming controls and LIVE badge")
+	}
+	a.inspTab.Set(1)
+	tester.Frame()
+	if !tester.HasText("Connect Shell") {
+		t.Fatalf("expected Pod Shell tab prompt")
+	}
+	a.openPortForwardModal("Service", "default", "api-svc", `{"kind":"Service","spec":{"ports":[{"port":443}]}}`)
+	tester.Frame()
+	if !tester.HasText(":443") {
+		t.Fatalf("expected Port Forward modal with detected port :443")
+	}
+	a.pfModalOpen.Set(false)
+	tester.Frame()
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads after interactions: %v", untracked)
+	}
+}
+
+type mockExecConn struct {
+	outR *io.PipeReader
+	outW *io.PipeWriter
+	inR  *io.PipeReader
+	inW  *io.PipeWriter
+
+	mu         sync.Mutex
+	cols, rows int
+	once       sync.Once
+}
+
+func newMockExecConn() *mockExecConn {
+	outR, outW := io.Pipe()
+	inR, inW := io.Pipe()
+	return &mockExecConn{outR: outR, outW: outW, inR: inR, inW: inW}
+}
+
+func (m *mockExecConn) Read(p []byte) (int, error)  { return m.outR.Read(p) }
+func (m *mockExecConn) Write(p []byte) (int, error) { return m.inW.Write(p) }
+func (m *mockExecConn) Resize(cols, rows int) error {
+	m.mu.Lock()
+	m.cols, m.rows = cols, rows
+	m.mu.Unlock()
+	return nil
+}
+func (m *mockExecConn) Close() error {
+	m.once.Do(func() {
+		_ = m.outR.Close()
+		_ = m.outW.Close()
+		_ = m.inR.Close()
+		_ = m.inW.Close()
+	})
+	return nil
+}
+
+func TestGhosttyTerminalPluginWithCustomConn(t *testing.T) {
+	if err := terminal.Load(); err != nil {
+		t.Skipf("libghostty-vt not available: %v", err)
+	}
+
+	mockConn := newMockExecConn()
+	defer mockConn.Close()
+
+	term, err := terminal.New(terminal.Options{Conn: mockConn})
+	if err != nil {
+		t.Fatalf("terminal.New failed: %v", err)
+	}
+	defer term.Close()
+
+	a := New(nil, nil)
+	a.openInspector("Pod", "default", "demo-pod", `{"kind":"Pod"}`, []string{"app"}, 0)
+	a.inspTab.Set(1)
+	a.execMu.Lock()
+	a.execTerm = term
+	a.execMu.Unlock()
+	a.execStatus.Set("Connected")
+	a.execSessionID.Set(1)
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+
+	mockConn.mu.Lock()
+	cols, rows := mockConn.cols, mockConn.rows
+	mockConn.mu.Unlock()
+	if cols <= 0 || rows <= 0 {
+		t.Fatalf("expected terminal.View to call Resize with positive dimensions, got %dx%d", cols, rows)
+	}
+
+	_, _ = mockConn.outW.Write([]byte("\x1b[32mroot@demo-pod:/#\x1b[0m hello-from-ghostty\r\n"))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tester.Frame()
+		if strings.Contains(term.Text(), "hello-from-ghostty") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !strings.Contains(term.Text(), "hello-from-ghostty") {
+		t.Fatalf("expected Ghostty terminal buffer to render container output, got:\n%s", term.Text())
+	}
+}
+
+func TestPreferencesPersistenceAndThemes(t *testing.T) {
+	// 1. Verify Normalize clamps out-of-range and unknown values cleanly
+	bad := UserPreferences{
+		ThemeMode:        99,
+		ThemePreset:      "nonexistent",
+		AccentColor:      "unknown",
+		UIDensity:        -5,
+		SidebarWidth:     50,
+		InspectorHeight:  20,
+		EditorFontSize:   99,
+		TerminalFontSize: 2,
+		HelmDiffLayout:   7,
+		DefaultShell:     "/bin/bogus",
+		PodLogTail:       "999999",
+		LastNamespace:    "",
+	}.Normalize()
+	def := DefaultPreferences()
+	if bad.ThemeMode != def.ThemeMode || bad.ThemePreset != "default" || bad.AccentColor != "" ||
+		bad.UIDensity != def.UIDensity || bad.SidebarWidth != def.SidebarWidth ||
+		bad.EditorFontSize != def.EditorFontSize || bad.TerminalFontSize != def.TerminalFontSize ||
+		bad.PodLogTail != def.PodLogTail || bad.DefaultShell != def.DefaultShell ||
+		bad.LastNamespace != "All Namespaces" {
+		t.Fatalf("Normalize did not sanitize invalid preferences: %+v", bad)
+	}
+
+	// 2. Verify all 10 theme presets build valid UI, Editor, and Ghostty Terminal themes
+	for _, p := range themePresets {
+		b := resolveThemeBundle(p.ID, "", 1)
+		if b.lightUI == nil || b.darkUI == nil || b.lightEd == nil || b.darkEd == nil || b.lightTerm == nil || b.darkTerm == nil {
+			t.Fatalf("theme preset %q returned nil bundle component", p.ID)
+		}
+		if b.lightUI.Dark || !b.darkUI.Dark {
+			t.Fatalf("theme preset %q has inverted Dark flags", p.ID)
+		}
+		if css := windowBackgroundCSS(p.ID, 0); !strings.HasPrefix(css, "light-dark(") {
+			t.Fatalf("expected light-dark() CSS for auto mode, got %q", css)
+		}
+	}
+
+	// 3. Verify BindPreferences restores state and applies custom theme + accent + density
+	initial := UserPreferences{
+		ThemeMode:          2, // Dark
+		ThemePreset:        "catppuccin",
+		AccentColor:        "emerald",
+		UIDensity:          0, // Compact
+		SidebarWidth:       250,
+		InspectorHeight:    360,
+		EditorFontSize:     15,
+		TerminalFontSize:   14,
+		SoftWrapDefault:    true,
+		HideManaged:        false,
+		HelmDiffLayout:     1,
+		HelmDiffExpand:     true,
+		DefaultShell:       "/bin/bash",
+		WatchEnabled:       false,
+		RestoreLastContext: true,
+		LastNamespace:      "monitoring",
+		PodLogTail:         "500",
+		PodLogTimestamps:   true,
+		PodLogFollow:       true,
+		PortForwardOpen:    false,
+	}
+	store := NewMemoryPrefStore(&initial)
+	a := New(nil, nil)
+	a.BindPreferences(store)
+
+	if a.themePreset.Peek() != "catppuccin" || a.accentColor.Peek() != "emerald" ||
+		a.namespace.Peek() != "monitoring" || a.inspEditor.Font.Size != 15 ||
+		a.helmDiffEditor.Font.Size != 15 || a.podTail.Peek() != "500" ||
+		!a.inspWrap.Peek() || a.inspClean.Peek() {
+		t.Fatalf("BindPreferences did not restore expected signals/editor settings")
+	}
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+
+	curTheme := ui.Untrack(a.uiCtx.Theme)
+	if !curTheme.Dark || curTheme.Background != s.Hex("#1e1e2e") || curTheme.Accent != s.Hex("#10b981") || curTheme.Spacing != 3 {
+		t.Fatalf("expected Catppuccin Mocha + Emerald + Compact theme, got Dark=%v Bg=%v Accent=%v Spacing=%v",
+			curTheme.Dark, curTheme.Background, curTheme.Accent, curTheme.Spacing)
+	}
+
+	// 4. Open Preferences dialog and exercise all 3 tabs + live theme switching
+	a.prefsOpen.Set(true)
+	for tab := range 3 {
+		a.prefsTab.Set(tab)
+		tester.Frame()
+		if untracked := tester.Untracked(); len(untracked) > 0 {
+			t.Fatalf("untracked signal reads in Preferences tab %d: %v", tab, untracked)
+		}
+	}
+	if !tester.HasText("Preferences") {
+		t.Fatalf("expected Preferences dialog heading")
+	}
+
+	// Switch to Nord Light live and verify UI + Editor themes update
+	a.themePreset.Set("nord")
+	a.accentColor.Set("")
+	a.themeMode.Set(1) // Light
+	a.editorFontSize.Set(14)
+	tester.Frame()
+
+	curTheme = ui.Untrack(a.uiCtx.Theme)
+	if curTheme.Dark || curTheme.Background != s.Hex("#eceff4") || a.inspEditor.Font.Size != 14 {
+		t.Fatalf("expected live switch to Nord Light + 14px editor font, got Dark=%v Bg=%v Font=%.1f",
+			curTheme.Dark, curTheme.Background, a.inspEditor.Font.Size)
+	}
+
+	// Flush persistence and verify round-trip save
+	a.FlushPreferences()
+	saved, ok := store.Load()
+	if !ok || saved.ThemePreset != "nord" || saved.ThemeMode != 1 || saved.EditorFontSize != 14 {
+		t.Fatalf("expected FlushPreferences to persist updated settings, got ok=%v %+v", ok, saved)
+	}
+
+	// Reset to defaults and verify
+	a.ResetPreferences()
+	tester.Frame()
+	if a.themePreset.Peek() != "default" || a.themeMode.Peek() != 0 || a.editorFontSize.Peek() != 12.5 {
+		t.Fatalf("ResetPreferences did not restore defaults: preset=%q mode=%d font=%.1f",
+			a.themePreset.Peek(), a.themeMode.Peek(), a.editorFontSize.Peek())
+	}
+
+	a.prefsOpen.Set(false)
+	tester.Frame()
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads after Preferences interactions: %v", untracked)
+	}
+}
+
+func TestVisualCraftIconsEmptyStatesAndAppIcon(t *testing.T) {
+	// 1. Verify every vector icon has zero unsupported SVG primitives
+	for i, ic := range allAppIcons() {
+		if ic == nil {
+			t.Fatalf("icon %d is nil", i)
+		}
+		if unsup := ic.Unsupported(); len(unsup) > 0 {
+			t.Fatalf("icon %d has unsupported SVG features: %v", i, unsup)
+		}
+	}
+
+	// 2. Verify programmatic PNG rasterization for window / Dock / Tray icons
+	pngHeader := "\x89PNG\r\n\x1a\n"
+	for name, data := range map[string][]byte{
+		"BrandIconPNG(128)":        BrandIconPNG(128),
+		"TrayIconPNG(64, false)":   TrayIconPNG(64, false),
+		"TrayIconPNG(36, true)":    TrayIconPNG(36, true),
+	} {
+		if len(data) < 32 || string(data[:8]) != pngHeader {
+			t.Fatalf("%s did not return valid PNG bytes (len=%d)", name, len(data))
+		}
+	}
+
+	// 3. Verify empty states (both truly empty and filtered empty) + tray menu builder
+	a := New(nil, nil)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "default"},
+		Pods: []kube.PodItem{
+			{Name: "web-0", Namespace: "default", Status: "Running", Ready: "1/1", Age: "2m", RawJSON: `{"kind":"Pod"}`},
+		},
+	})
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+
+	// Empty Port Forwards section
+	a.section.Set(sectionPortForwards)
+	tester.Frame()
+	if !tester.HasText("No Port Forwards Found") {
+		t.Fatalf("expected empty state for Port Forwards")
+	}
+
+	// Filtered empty Pods section
+	a.section.Set(sectionPods)
+	a.search.Set("zzz-nonexistent-pod")
+	tester.Frame()
+	if !tester.HasText("No matching Pods") || !tester.HasText("Clear Search") {
+		t.Fatalf("expected filtered empty state with Clear Search button for Pods")
+	}
+	a.search.Set("")
+	tester.Frame()
+	if !tester.HasText("web-0") {
+		t.Fatalf("expected pod table row after clearing search")
+	}
+
+	// Tray menu & tooltip with active port-forwards
+	pfs := []kube.PortForwardItem{
+		{ID: "pf-1", TargetKind: "Service", Namespace: "default", TargetName: "web", LocalPort: 8080, RemotePort: 80, Status: "Active"},
+	}
+	a.portForwards.Set(&pfs)
+	if tip := a.trayTooltipText(); !strings.Contains(tip, "1 active port-forward") {
+		t.Fatalf("unexpected tray tooltip: %q", tip)
+	}
+	if menu := a.buildTrayMenu(); menu == nil {
+		t.Fatalf("expected non-nil tray menu")
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in visual craft test: %v", untracked)
+	}
+}
+
+func TestExternalEditorDetectionAndCommandBuilder(t *testing.T) {
+	// 1. Auto-detection always starts with Built-in and ends with Custom
+	eds := DetectExternalEditors()
+	if len(eds) < 2 || eds[0].ID != "builtin" || eds[len(eds)-1].ID != "custom" {
+		t.Fatalf("unexpected detected editors boundaries: %+v", eds)
+	}
+	t.Logf("Detected %d editor options on this host:", len(eds))
+	for _, e := range eds {
+		t.Logf("  - %s (%s): %s %v", e.ID, e.DisplayLabel(), e.Command, e.Args)
+	}
+
+	// 2. Quoted command splitting preserves Windows backslashes & spaces
+	parts := splitCommandArgs(`"C:\Program Files\Sublime Text\subl.exe" --wait "{file}"`)
+	if len(parts) != 3 || parts[0] != `C:\Program Files\Sublime Text\subl.exe` || parts[1] != "--wait" || parts[2] != "{file}" {
+		t.Fatalf("unexpected splitCommandArgs output: %#v", parts)
+	}
+
+	// 3. BuildExternalEditorCommand: preset, custom with {file}, custom without {file}, empty custom
+	preset := ExternalEditorOption{ID: "zed", Name: "Zed", Command: "/usr/bin/zed", Args: []string{"--wait"}, Detected: true}
+	bin, args, err := BuildExternalEditorCommand(preset, "", "/tmp/pod.yaml")
+	if err != nil || bin != "/usr/bin/zed" || len(args) != 2 || args[0] != "--wait" || args[1] != "/tmp/pod.yaml" {
+		t.Fatalf("preset build mismatch: bin=%q args=%v err=%v", bin, args, err)
+	}
+
+	customOpt := ExternalEditorOption{ID: "custom", Name: "Custom Command…", Detected: true}
+	bin, args, err = BuildExternalEditorCommand(customOpt, `"C:\Tools\myed.exe" --flag "{file}"`, `C:\Temp\demo.yaml`)
+	if err != nil || bin != `C:\Tools\myed.exe` || len(args) != 2 || args[1] != `C:\Temp\demo.yaml` {
+		t.Fatalf("custom {file} build mismatch: bin=%q args=%v err=%v", bin, args, err)
+	}
+
+	bin, args, err = BuildExternalEditorCommand(customOpt, `code --wait`, `/tmp/a.yaml`)
+	if err != nil || bin != "code" || len(args) != 2 || args[0] != "--wait" || args[1] != "/tmp/a.yaml" {
+		t.Fatalf("custom append build mismatch: bin=%q args=%v err=%v", bin, args, err)
+	}
+
+	if _, _, err := BuildExternalEditorCommand(customOpt, "   ", "/tmp/a.yaml"); err == nil {
+		t.Fatalf("expected error for empty custom editor command")
+	}
+
+	// 4. Preferences persistence & UI rendering (including Custom Command input + External Session dialog)
+	initial := DefaultPreferences()
+	initial.ExternalEditor = "custom"
+	initial.CustomEditorCmd = "code --wait {file}"
+	store := NewMemoryPrefStore(&initial)
+
+	a := New(nil, nil)
+	a.BindPreferences(store)
+	if a.externalEditor.Peek() != "custom" || a.customEditorCmd.Peek() != "code --wait {file}" {
+		t.Fatalf("external editor preferences not restored")
+	}
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+
+	a.prefsOpen.Set(true)
+	a.prefsTab.Set(1) // Editor & Terminal tab
+	tester.Frame()
+	if !tester.HasText("Preferred YAML Editor") || !tester.HasText("Re-scan") {
+		t.Fatalf("expected YAML Editor section in Preferences")
+	}
+	a.prefsOpen.Set(false)
+	tester.Frame()
+
+	// Exercise non-blocking external edit session dialog rendering & clean dismissal
+	a.extEditTitle.Set("Deployment default/api")
+	a.extEditEditor.Set("Notepad")
+	a.extEditFile.Set(`C:\Temp\` + brand.TempFilePrefix + `Deployment-default-api.yaml`)
+	a.extEditOpen.Set(true)
+	tester.Frame()
+	if !tester.HasText("Apply Changes") || !tester.HasText("Waiting for saved changes…") {
+		t.Fatalf("expected external edit session dialog content")
+	}
+	a.extEditModified.Set(true)
+	tester.Frame()
+	if !tester.HasText("File modified — ready to apply") {
+		t.Fatalf("expected modified status pill in external edit dialog")
+	}
+	a.closeExternalEditSession()
+	tester.Frame()
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in external editor test: %v", untracked)
+	}
+}
+
+func TestI18nZhCNParityAndLiveSwitching(t *testing.T) {
+	// 1. Verify 100% key parity between enMessages and zhCNMessages
+	for k, enVal := range enMessages {
+		zhVal, ok := zhCNMessages[k]
+		if !ok || strings.TrimSpace(zhVal) == "" {
+			t.Errorf("missing or empty zh-CN translation for key %q (en=%q)", k, enVal)
+		}
+		if strings.Contains(strings.ToLower(enVal), strings.ToLower(brand.Name)) || strings.Contains(strings.ToLower(zhVal), strings.ToLower(brand.Name)) {
+			t.Errorf("i18n key %q should use brand.Name via format placeholder instead of hardcoding app name", k)
+		}
+	}
+	for k := range zhCNMessages {
+		if _, ok := enMessages[k]; !ok {
+			t.Errorf("orphan zh-CN key %q not present in enMessages", k)
+		}
+	}
+
+	// 2. Verify canonical Kubernetes API terms remain intact in zh-CN per official K8s zh-cn style guide
+	for _, key := range []string{
+		"nav.pods", "nav.deployments", "nav.statefulsets", "nav.daemonsets",
+		"nav.jobs", "nav.cronjobs", "nav.services", "nav.ingresses", "nav.gateways",
+		"nav.pvcs", "nav.configmaps", "nav.secrets", "nav.helmReleases",
+	} {
+		en := enMessages[key]
+		zh := zhCNMessages[key]
+		// Canonical singular K8s resource names (Pod, Deployment, StatefulSet, DaemonSet, Job, CronJob, Service, Ingress, PVC, ConfigMap, Secret, Release)
+		if zh == "" || strings.Contains(zh, "豆荚") || strings.Contains(zh, "秘密") {
+			t.Fatalf("unexpected K8s terminology translation for %q: en=%q zh=%q", key, en, zh)
+		}
+	}
+
+	// 3. Verify live zero-restart language switching en -> zh-CN -> en + persistence
+	initial := DefaultPreferences()
+	initial.Language = langEN
+	store := NewMemoryPrefStore(&initial)
+
+	a := New(nil, nil)
+	a.BindPreferences(store)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "default"},
+		Nodes:      []kube.NodeItem{{Name: "node-1", Status: "Ready", Roles: "worker", Age: "1d", RawJSON: `{"kind":"Node"}`}},
+		Pods:       []kube.PodItem{{Name: "api-0", Namespace: "default", Status: "Running", Ready: "1/1", Age: "5m", RawJSON: `{"kind":"Pod"}`}},
+	})
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+	if !tester.HasText("Cluster Overview") || !tester.HasText("No kubeconfig found") {
+		t.Fatalf("expected English UI initially")
+	}
+
+	// Switch live to Simplified Chinese (zh-CN)
+	a.language.Set(langZHCN)
+	tester.Frame()
+	if !tester.HasText("集群概览") || !tester.HasText("未找到 kubeconfig") || !tester.HasText("工作负载") || !tester.HasText("Pod") || !tester.HasText("Deployment") {
+		t.Fatalf("expected live switch to zh-CN UI with intact K8s terms")
+	}
+	if a.namespace.Peek() != "全部命名空间" {
+		t.Fatalf("expected All Namespaces sentinel to localize to 全部命名空间, got %q", a.namespace.Peek())
+	}
+
+	// Exercise Preferences dialog + Nodes/Pods views + Tray menu in zh-CN
+	a.prefsOpen.Set(true)
+	a.prefsTab.Set(0)
+	tester.Frame()
+	if !tester.HasText("偏好设置") || !tester.HasText("显示语言") {
+		t.Fatalf("expected localized Preferences dialog in zh-CN")
+	}
+	// Verify Appearance Mode and UI Density cards sit side-by-side at the same Y and equal half widths in zh-CN
+	modeRect, ok1 := tester.Find("外观模式")
+	densRect, ok2 := tester.Find("界面密度")
+	if !ok1 || !ok2 {
+		t.Fatalf("expected 外观模式 and 界面密度 headers in zh-CN Preferences")
+	}
+	if modeRect.Y != densRect.Y {
+		t.Fatalf("expected 外观模式 (y=%v) and 界面密度 (y=%v) side-by-side on the same row", modeRect.Y, densRect.Y)
+	}
+	if diff := (densRect.X - modeRect.X); diff < 280 || diff > 360 {
+		t.Fatalf("expected equal 50/50 split between 外观模式 (x=%v) and 界面密度 (x=%v), delta=%v", modeRect.X, densRect.X, diff)
+	}
+	a.prefsOpen.Set(false)
+	a.section.Set(sectionNodes)
+	tester.Frame()
+	if !tester.HasText("节点 (Nodes)") {
+		t.Fatalf("expected localized Nodes section header")
+	}
+	if tip := a.buildTrayMenu(); tip == nil {
+		t.Fatalf("expected localized tray menu")
+	}
+
+	// Persist and confirm canonical namespace is saved
+	a.FlushPreferences()
+	saved, ok := store.Load()
+	if !ok || saved.Language != langZHCN || saved.LastNamespace != allNamespacesCanonical {
+		t.Fatalf("unexpected persisted preferences after zh-CN switch: ok=%v %+v", ok, saved)
+	}
+
+	// Switch back to English live
+	a.language.Set(langEN)
+	a.section.Set(sectionOverview)
+	tester.Frame()
+	if !tester.HasText("Cluster Overview") || a.namespace.Peek() != "All Namespaces" {
+		t.Fatalf("expected clean live switch back to English, ns=%q", a.namespace.Peek())
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in i18n test: %v", untracked)
+	}
+}
+
+func TestGatewayAPIViewsAndInteractions(t *testing.T) {
+	initial := DefaultPreferences()
+	initial.Language = langEN
+	store := NewMemoryPrefStore(&initial)
+
+	a := New(nil, nil)
+	a.BindPreferences(store)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces"},
+		FetchedAt:  time.Now(),
+	})
+	a.section.Set(sectionGateways)
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+
+	// 1. Not-installed empty state (en & zh-CN)
+	tester.Frame()
+	if !tester.HasText("Gateway API Not Installed") {
+		t.Fatalf("expected Gateway API Not Installed empty state")
+	}
+	a.language.Set(langZHCN)
+	tester.Frame()
+	if !tester.HasText("未安装 Gateway API") {
+		t.Fatalf("expected localized zh-CN Gateway API Not Installed state")
+	}
+	a.language.Set(langEN)
+	tester.Frame()
+
+	// 2. Installed Gateway API with Gateways, multi-protocol Routes, and GatewayClasses
+	now := time.Now()
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces:          []string{"All Namespaces", "default", "infra"},
+		GatewayAPIInstalled: true,
+		GatewayClasses: []kube.GatewayClassItem{
+			{Name: "envoy", Controller: "gateway.envoyproxy.io/gatewayclass-controller", Description: "Envoy Proxy", Status: "Accepted", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "2d", RawJSON: `{"apiVersion":"gateway.networking.k8s.io/v1","kind":"GatewayClass","metadata":{"name":"envoy"}}`},
+		},
+		Gateways: []kube.GatewayItem{
+			{Name: "prod-gw", Namespace: "infra", Class: "envoy", Listeners: "80/HTTP, 443/HTTPS", Addresses: "203.0.113.50", AttachedRoutes: 2, Status: "Programmed", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "1d", RawJSON: `{"apiVersion":"gateway.networking.k8s.io/v1","kind":"Gateway","metadata":{"name":"prod-gw","namespace":"infra"}}`},
+		},
+		GatewayRoutes: []kube.GatewayRouteItem{
+			{Key: "HTTPRoute/default/web-route", Kind: "HTTPRoute", Name: "web-route", Namespace: "default", ParentRefs: "infra/prod-gw:https", Hostnames: "app.example.com", Backends: "web-svc:8080", Status: "Accepted", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "3h", RawJSON: `{"apiVersion":"gateway.networking.k8s.io/v1","kind":"HTTPRoute","metadata":{"name":"web-route","namespace":"default"}}`},
+			{Key: "GRPCRoute/default/rpc-route", Kind: "GRPCRoute", Name: "rpc-route", Namespace: "default", ParentRefs: "infra/prod-gw", Hostnames: "grpc.example.com", Backends: "rpc-svc:9090", Status: "BackendNotFound", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "2h", RawJSON: `{"apiVersion":"gateway.networking.k8s.io/v1","kind":"GRPCRoute","metadata":{"name":"rpc-route","namespace":"default"}}`},
+			{Key: "TCPRoute/default/db-tcp", Kind: "TCPRoute", Name: "db-tcp", Namespace: "default", ParentRefs: "other-gw:5432", Hostnames: "-", Backends: "pg-svc:5432", Status: "Accepted", APIVersion: "gateway.networking.k8s.io/v1alpha2", CreatedAt: now, Age: "1h", RawJSON: `{"apiVersion":"gateway.networking.k8s.io/v1alpha2","kind":"TCPRoute","metadata":{"name":"db-tcp","namespace":"default"}}`},
+		},
+	})
+	tester.Frame()
+	if !tester.HasText("prod-gw") || !tester.HasText("Programmed") || !tester.HasText("203.0.113.50") {
+		t.Fatalf("expected Gateway row in Gateways tab")
+	}
+
+	// Select Gateway -> opens compact Inspector with View Routes + collapsed Actions menu
+	a.gwSel.Set("infra/prod-gw")
+	tester.Frame()
+	if !a.inspector.Peek().Open || a.inspector.Peek().Kind != "Gateway" || a.inspector.Peek().APIVersion != "gateway.networking.k8s.io/v1" {
+		t.Fatalf("expected Gateway inspector open with APIVersion, got %+v", a.inspector.Peek())
+	}
+	if !tester.HasText("View Routes") {
+		t.Fatalf("expected View Routes quick button in Gateway inspector")
+	}
+	a.inspActionsOpen.Set(true)
+	tester.Frame()
+	if !tester.HasText("Edit YAML…") || !tester.HasText("Hide managed fields") || !tester.HasText("Delete…") {
+		t.Fatalf("expected Edit YAML, Hide managed fields, and Delete inside collapsed Actions menu")
+	}
+	a.inspActionsOpen.Set(false)
+	tester.Frame()
+
+	// Exercise collapsed Pod Log Options menu and optional Line Filter toggle
+	a.openInspector("Pod", "default", "demo-pod", `{"kind":"Pod"}`, []string{"app"}, 0)
+	tester.Frame()
+	a.inspLogOptsOpen.Set(true)
+	tester.Frame()
+	if !tester.HasText("Timestamps") || !tester.HasText("Previous") || !tester.HasText("Clear") {
+		t.Fatalf("expected Timestamps, Previous, and Clear inside collapsed Pod Log Options menu")
+	}
+	a.inspLogOptsOpen.Set(false)
+	a.inspTab.Set(2) // YAML tab
+	a.inspFilterOpen.Set(true)
+	tester.Frame()
+	a.inspFilterOpen.Set(false)
+	a.closeInspector()
+	tester.Frame()
+
+	// Re-select Gateway and test View Attached Routes -> switches to Routes tab filtered by prod-gw
+	a.gwSel.Set("infra/prod-gw")
+	tester.Frame()
+	a.viewGatewayRoutes("prod-gw")
+	tester.Frame()
+	if a.gwTab.Peek() != 1 || !tester.HasText("web-route") || !tester.HasText("rpc-route") || tester.HasText("db-tcp") {
+		t.Fatalf("expected Routes tab filtered to prod-gw routes only")
+	}
+
+	// Filter Routes by protocol type GRPCRoute
+	a.search.Set("")
+	a.gwRouteKind.Set("GRPCRoute")
+	tester.Frame()
+	if !tester.HasText("rpc-route") || tester.HasText("web-route") {
+		t.Fatalf("expected GRPCRoute protocol filter to narrow routes")
+	}
+
+	// Reset route filter and check GatewayClasses tab (cluster-scoped even when namespace="default")
+	a.gwRouteKind.Set(allRouteTypesCanonical)
+	a.namespace.Set("default")
+	a.gwTab.Set(2)
+	tester.Frame()
+	if !tester.HasText("gateway.envoyproxy.io/gatewayclass-controller") || !tester.HasText("Envoy Proxy") {
+		t.Fatalf("expected cluster-scoped GatewayClass visible under namespace filter")
+	}
+
+	// Live switch to zh-CN localizes route filter sentinel & tabs
+	a.language.Set(langZHCN)
+	a.gwTab.Set(1)
+	tester.Frame()
+	if a.gwRouteKind.Peek() != "全部路由类型" || !tester.HasText("路由") || !tester.HasText("GatewayClass") {
+		t.Fatalf("expected localized zh-CN Gateway tabs and route filter, gwRouteKind=%q", a.gwRouteKind.Peek())
+	}
+
+	a.closeInspector()
+	tester.Frame()
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in Gateway API test: %v", untracked)
+	}
+}
+
+func TestNoContextOnboardingMultiContextSwitcherAndSlowLoading(t *testing.T) {
+	// 1. No kubeconfig / no context -> onboarding screen renders in both en & zh-CN
+	initial := DefaultPreferences()
+	initial.Language = langEN
+	initial.WatchEnabled = false
+	store := NewMemoryPrefStore(&initial)
+
+	a := New(nil, nil)
+	a.BindPreferences(store)
+	a.kubeconfigErr.Set("read kubeconfig: file does not exist")
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+
+	tester.Frame()
+	if !tester.HasText("Connect to a Kubernetes Cluster") || !tester.HasText("Open Kubeconfig File…") || !tester.HasText("Paste Kubeconfig YAML…") {
+		t.Fatalf("expected welcoming onboarding screen when no kubeconfig is loaded")
+	}
+	a.language.Set(langZHCN)
+	tester.Frame()
+	if !tester.HasText("连接到 Kubernetes 集群") || !tester.HasText("打开 kubeconfig 文件…") {
+		t.Fatalf("expected localized zh-CN onboarding screen")
+	}
+	a.language.Set(langEN)
+	tester.Frame()
+
+	// 2. Import multi-context kubeconfig YAML pointing to two mock clusters
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/nodes" {
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"1"},"items":[{"metadata":{"name":"alpha-node"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`))
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/apis/gateway.networking.k8s.io") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"1"},"items":[]}`))
+	}))
+	defer srvA.Close()
+
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/apis/gateway.networking.k8s.io") {
+			http.NotFound(w, r)
+			return
+		}
+		// Slight delay to simulate slower remote cluster
+		time.Sleep(150 * time.Millisecond)
+		if r.URL.Path == "/api/v1/nodes" {
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"2"},"items":[{"metadata":{"name":"beta-node"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"2"},"items":[]}`))
+	}))
+	defer srvB.Close()
+
+	multiYAML := "apiVersion: v1\nkind: Config\ncurrent-context: ctx-alpha\nclusters:\n" +
+		"  - name: cl-a\n    cluster:\n      server: " + srvA.URL + "\n" +
+		"  - name: cl-b\n    cluster:\n      server: " + srvB.URL + "\n" +
+		"contexts:\n" +
+		"  - name: ctx-alpha\n    context:\n      cluster: cl-a\n" +
+		"  - name: ctx-beta\n    context:\n      cluster: cl-b\n      namespace: staging\n"
+
+	a.SetExplicitKubeconfig(t.TempDir()) // isolate from host ~/.kube/config
+	if err := a.ImportKubeconfigYAMLToDir(t.TempDir(), "multi-cluster", multiYAML); err != nil {
+		t.Fatalf("ImportKubeconfigYAMLToDir failed: %v", err)
+	}
+	if !a.hasClient.Peek() || len(*a.contextsList.Peek()) != 2 {
+		t.Fatalf("expected 2 contexts loaded after import, hasClient=%v ctxs=%d", a.hasClient.Peek(), len(*a.contextsList.Peek()))
+	}
+
+	// Open rich Context Switcher popover and verify both contexts + default namespace + Tray submenu
+	a.ctxPickerOpen.Set(true)
+	tester.Frame()
+	if !tester.HasText("Kubernetes Contexts") || !tester.HasText("ctx-alpha") || !tester.HasText("ctx-beta") || !tester.HasText("ns: staging") {
+		t.Fatalf("expected rich multi-context popover content")
+	}
+	if menu := a.buildTrayMenu(); menu == nil {
+		t.Fatalf("expected tray menu with context submenu")
+	}
+
+	// Switch to ctx-beta -> immediately clears old state, shows Connecting card, applies default namespace
+	prevGen := a.contextGen.Load()
+	a.SwitchToContext("ctx-beta")
+	tester.Frame()
+	if a.contextGen.Load() <= prevGen {
+		t.Fatalf("expected contextGen to increment on context switch")
+	}
+	if a.kubeContext.Peek() != "ctx-beta" || a.namespace.Peek() != "staging" || !a.clusterSwitching.Peek() {
+		t.Fatalf("unexpected switch state: ctx=%q ns=%q switching=%v", a.kubeContext.Peek(), a.namespace.Peek(), a.clusterSwitching.Peek())
+	}
+	if !tester.HasText("Connecting to ctx-beta…") {
+		t.Fatalf("expected cluster connecting view while switching to slow cluster")
+	}
+	a.cancelPendingRefresh()
+	a.clusterSwitching.Set(false)
+
+	// 3. Slow-network progressive loading states (EmptyState Syncing, Pod Logs loading, Helm loading, CRD instances loading)
+	a.section.Set(sectionPods)
+	a.namespace.Set(a.t("ns.all"))
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces"},
+		Syncing:    true,
+		SyncDone:   4,
+		SyncTotal:  16,
+		FetchedAt:  time.Now(),
+	})
+	tester.Frame()
+	if !tester.HasText("Loading Pods…") || !tester.HasText("Synced 4 of 16 resource groups") {
+		t.Fatalf("expected progressive loading state instead of false empty state")
+	}
+
+	a.section.Set(sectionHelmReleases)
+	a.helmListLoading.Set(true)
+	tester.Frame()
+	if !tester.HasText("Loading Helm Releases…") {
+		t.Fatalf("expected Helm Releases loading state")
+	}
+	a.helmListLoading.Set(false)
+
+	// 4. Large >32KB JSON resource formats asynchronously off the UI thread without freezing
+	bigVal := strings.Repeat("x", 40*1024)
+	bigJSON := `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"giant-cm","namespace":"default"},"data":{"blob":"` + bigVal + `"}}`
+	a.openInspector("ConfigMap", "default", "giant-cm", bigJSON, nil, 0)
+	a.inspTab.Set(1) // YAML tab
+	tester.Frame()
+	if !a.inspFormatting.Peek() {
+		// It may have already completed if fast; poll briefly for formatted result
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tester.Frame()
+		if !a.inspFormatting.Peek() && strings.Contains(a.inspEditor.Buffer.String(), "giant-cm") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if a.inspFormatting.Peek() || !strings.Contains(a.inspEditor.Buffer.String(), "giant-cm") {
+		t.Fatalf("expected async large YAML formatting to complete cleanly, formatting=%v len=%d", a.inspFormatting.Peek(), len(a.inspEditor.Buffer.String()))
+	}
+
+	// Verify Preferences Cluster tab renders Kubeconfig Sources & Minimize to Tray option
+	a.prefsOpen.Set(true)
+	a.prefsTab.Set(2)
+	tester.Frame()
+	if !tester.HasText("KUBECONFIG SOURCES") || !tester.HasText("Minimize to system tray when closing window") {
+		t.Fatalf("expected KUBECONFIG SOURCES and Minimize to tray option in Preferences Cluster tab")
+	}
+	// Verify default close quits, opt-in hides only while tray is attached, and MarkQuitting overrides hide
+	if a.minimizeToTray.Peek() || a.ShouldHideOnClose() {
+		t.Fatalf("expected MinimizeToTray disabled by default")
+	}
+	a.minimizeToTray.Set(true)
+	if a.ShouldHideOnClose() {
+		t.Fatalf("expected ShouldHideOnClose false when tray is not attached")
+	}
+	a.trayAttached.Store(true)
+	if !a.ShouldHideOnClose() {
+		t.Fatalf("expected ShouldHideOnClose true when opted in and tray attached")
+	}
+	a.MarkQuitting()
+	if a.ShouldHideOnClose() {
+		t.Fatalf("expected ShouldHideOnClose false once quitting")
+	}
+	a.ClearQuitting()
+	a.FlushPreferences()
+	if saved, ok := store.Load(); !ok || !saved.MinimizeToTray {
+		t.Fatalf("expected MinimizeToTray preference persisted, ok=%v saved=%+v", ok, saved)
+	}
+	a.prefsOpen.Set(false)
+	a.closeInspector()
+	tester.Frame()
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in onboarding/multi-context/slow-loading test: %v", untracked)
+	}
+}
+
+func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
+	if brand.Name != "Kubenaut" || brand.Slug != "kubenaut" {
+		t.Fatalf("expected Kubenaut branding, got Name=%q Slug=%q", brand.Name, brand.Slug)
+	}
+
+	initial := DefaultPreferences()
+	initial.Language = langEN
+	initial.WatchEnabled = false
+	store := NewMemoryPrefStore(&initial)
+
+	a := New(nil, nil)
+	a.BindPreferences(store)
+	now := time.Now()
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces:          []string{"All Namespaces", "default"},
+		FetchedAt:           now,
+		Nodes:               []kube.NodeItem{{Name: "node-a", Status: "Ready", Roles: "worker", CPU: "4", Memory: "8 Gi", Version: "v1.32.0", InternalIP: "10.0.0.1", OSImage: "Linux", CreatedAt: now, Age: "1d", RawJSON: `{"kind":"Node"}`}},
+		Pods:                []kube.PodItem{{Name: "crash-pod", Namespace: "default", Status: "CrashLoopBackOff", Ready: "0/1", Restarts: 3, NodeName: "node-a", ContainersCSV: "app,sidecar", CreatedAt: now, Age: "5m", RawJSON: `{"kind":"Pod"}`}},
+		GatewayAPIInstalled: true,
+		Gateways:            []kube.GatewayItem{{Name: "main-gw", Namespace: "default", Class: "envoy", Listeners: "80/HTTP", Addresses: "10.0.0.9", AttachedRoutes: 1, Status: "Programmed", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "2h", RawJSON: `{"kind":"Gateway"}`}},
+		GatewayRoutes:       []kube.GatewayRouteItem{{Key: "HTTPRoute/default/web", Kind: "HTTPRoute", Name: "web", Namespace: "default", ParentRefs: "main-gw", Hostnames: "example.com", Backends: "web:80", Status: "Accepted", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "2h", RawJSON: `{"kind":"HTTPRoute"}`}},
+		Events:              []kube.EventItem{{Key: "ev-1", Type: "Warning", Reason: "BackOff", Namespace: "default", Object: "Pod/crash-pod", Count: 3, Message: "Back-off restarting", Timestamp: now, Age: "1m", RawJSON: `{"kind":"Event"}`}},
+	})
+	rels := []helm.ReleaseItem{{Name: "web", Namespace: "default", Revision: 2, Status: "deployed", Chart: "nginx-1.0.0", UpdatedAt: now, Age: "1h"}}
+	a.helmReleases.Set(&rels)
+	pfs := []kube.PortForwardItem{{ID: "pf-1", TargetKind: "Service", Namespace: "default", TargetName: "web", LocalPort: 8080, RemotePort: 80, Status: "Active", StartedAt: now}}
+	a.portForwards.Set(&pfs)
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.UseScreenReader()
+	tester.Frame()
+
+	assertNoUnlabeledControls := func(contextName string) {
+		t.Helper()
+		for _, n := range tester.AccessAll() {
+			switch n.Role {
+			case ui.RoleButton, ui.RoleTextField, ui.RoleComboBox, ui.RolePopUpButton,
+				ui.RoleSwitch, ui.RoleCheckBox, ui.RoleStepper, ui.RoleRadio,
+				ui.RoleRadioGroup, ui.RoleTable, ui.RoleMenuButton, ui.RoleToggleButton:
+				if strings.TrimSpace(n.Name) == "" {
+					t.Errorf("[%s] interactive element with role %v has empty accessible name (bounds=%+v)", contextName, n.Role, n.Bounds)
+				}
+			}
+		}
+	}
+
+	// 1. Verify landmarks, heading hierarchy, shortcuts, and popup state on Overview
+	if _, ok := tester.AccessByRole(ui.RoleBanner, "Application toolbar"); !ok {
+		t.Fatalf("expected RoleBanner landmark for top bar")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleNavigation, "Cluster navigation"); !ok {
+		t.Fatalf("expected RoleNavigation landmark for sidebar")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleMain, "Cluster Overview"); !ok {
+		t.Fatalf("expected RoleMain landmark named Cluster Overview")
+	}
+	h1, ok := tester.AccessByRole(ui.RoleHeading, "Cluster Overview")
+	if !ok || h1.Level != 1 {
+		t.Fatalf("expected Cluster Overview H1 heading, ok=%v level=%d", ok, h1.Level)
+	}
+	searchInfo, ok := tester.AccessByRole(ui.RoleTextField, "Filter resources")
+	if !ok || !searchInfo.Search || searchInfo.KeyShortcuts == "" {
+		t.Fatalf("expected named search field with KeyShortcuts, ok=%v info=%+v", ok, searchInfo)
+	}
+	refreshInfo, ok := tester.AccessByRole(ui.RoleButton, "Refresh")
+	if !ok || refreshInfo.KeyShortcuts == "" {
+		t.Fatalf("expected Refresh button with KeyShortcuts, ok=%v info=%+v", ok, refreshInfo)
+	}
+	ctxInfo, ok := tester.AccessByRole(ui.RoleButton, "Kubernetes Contexts: No Cluster")
+	if !ok || ctxInfo.HasPopup != ui.PopupDialog || ctxInfo.Expanded {
+		t.Fatalf("expected Context Switcher button with HasPopup=Dialog and Expanded=false, ok=%v info=%+v", ok, ctxInfo)
+	}
+	assertNoUnlabeledControls("Overview")
+
+	// Keyboard-activate an unhealthy Pod row on Overview -> opens Pod Inspector
+	if err := tester.Focus("default/crash-pod"); err != nil {
+		t.Fatalf("expected unhealthy pod row on Overview to be keyboard-focusable: %v", err)
+	}
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if !a.inspector.Peek().Open || a.inspector.Peek().Name != "crash-pod" {
+		t.Fatalf("expected Enter on Overview unhealthy pod row to open Pod inspector, got %+v", a.inspector.Peek())
+	}
+	a.closeInspector()
+	tester.Frame()
+
+	// Keyboard-activate a metric card on Overview -> navigates to Nodes
+	if err := tester.Focus("NODES"); err != nil {
+		t.Fatalf("expected NODES metric card on Overview to be keyboard-focusable: %v", err)
+	}
+	tester.Key(0, ui.KeySpace)
+	tester.Frame()
+	if a.section.Peek() != sectionNodes {
+		t.Fatalf("expected Space on NODES metric card to switch to Nodes, got %d", a.section.Peek())
+	}
+	a.section.Set(sectionOverview)
+	tester.Frame()
+
+	// 2. Context Switcher popover expands & exposes accessible controls
+	a.ctxPickerOpen.Set(true)
+	tester.Frame()
+	ctxInfo, ok = tester.AccessByRole(ui.RoleButton, "Kubernetes Contexts: No Cluster")
+	if !ok || !ctxInfo.Expanded {
+		t.Fatalf("expected Context Switcher Expanded=true while open, ok=%v info=%+v", ok, ctxInfo)
+	}
+	assertNoUnlabeledControls("ContextSwitcher")
+	a.ctxPickerOpen.Set(false)
+	tester.Frame()
+
+	// 3. Keyboard-only F6 landmark cycling & Sidebar arrow+Enter navigation
+	tester.Key(0, ui.KeyF6) // -> Top Bar (Context Switcher)
+	tester.Frame()
+	if !a.topBarEl.FocusWithin() {
+		t.Fatalf("expected first F6 to move focus into Top Bar")
+	}
+	tester.Key(0, ui.KeyF6) // -> Sidebar Navigation (Overview item)
+	tester.Frame()
+	if !a.sidebarEl.FocusWithin() {
+		t.Fatalf("expected second F6 to move focus into Sidebar Navigation")
+	}
+	tester.Key(0, ui.KeyDown)  // Overview -> Nodes
+	tester.Key(0, ui.KeyEnter) // Activate Nodes section
+	tester.Frame()
+	if a.section.Peek() != sectionNodes {
+		t.Fatalf("expected Down+Enter in sidebar to switch to Nodes section, got %d", a.section.Peek())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleTable, "Nodes"); !ok {
+		t.Fatalf("expected named Nodes RoleTable after keyboard navigation")
+	}
+	assertNoUnlabeledControls("Nodes")
+
+	// 4. Pod Table + Pod Logs Inspector (RoleComplementary, RoleLog, labeled selects & search)
+	a.section.Set(sectionPods)
+	a.openInspector("Pod", "default", "crash-pod", `{"kind":"Pod"}`, []string{"app", "sidecar"}, 0)
+	a.podLogs.Set("hello pod log\n")
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleTable, "Pods"); !ok {
+		t.Fatalf("expected named Pods RoleTable")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleComplementary, "Pod: default/crash-pod"); !ok {
+		t.Fatalf("expected RoleComplementary inspector landmark")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleLog, "Pod log output"); !ok {
+		t.Fatalf("expected RoleLog live region for Pod logs")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Close"); !ok {
+		t.Fatalf("expected Close button in inspector")
+	}
+	assertNoUnlabeledControls("Pods+PodLogsInspector")
+
+	// F6 reaches Main Content then Inspector when open
+	tester.Key(0, ui.KeyF6) // Sidebar -> Main
+	tester.Frame()
+	if !a.mainHostEl.FocusWithin() {
+		t.Fatalf("expected F6 to reach Main Content landmark")
+	}
+	tester.Key(0, ui.KeyF6) // Main -> Inspector
+	tester.Frame()
+	if !a.inspectorEl.FocusWithin() {
+		t.Fatalf("expected F6 to reach open Inspector landmark")
+	}
+	tester.Key(ui.Shift, ui.KeyF6) // Inspector -> Main
+	tester.Frame()
+	if !a.mainHostEl.FocusWithin() {
+		t.Fatalf("expected Shift+F6 to return to Main Content landmark")
+	}
+
+	// 5. Helm History & Diff Inspector (labeled hunk buttons, revision listbox, diff segmented controls)
+	a.openInspector("HelmRelease", "default", "web", "", nil, 0)
+	a.helmLoading.Set(false)
+	a.helmDiffRev.Set(1)
+	a.helmDetail.Set(&helm.ReleaseDetail{
+		Name: "web", Namespace: "default", Revision: 2, Status: "deployed",
+		UserValuesYAML: "replicas: 2\n", ManifestYAML: "kind: Service\n",
+		History: []helm.RevisionItem{
+			{Revision: 2, Status: "deployed", Chart: "nginx-1.0.0", Description: "Upgrade", UserValuesYAML: "replicas: 2\n"},
+			{Revision: 1, Status: "superseded", Chart: "nginx-0.9.0", Description: "Install", UserValuesYAML: "replicas: 1\n"},
+		},
+	})
+	a.helmInspTab.Set(4)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Previous change hunk"); !ok {
+		t.Fatalf("expected descriptive accessible name on previous change hunk button")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Next change hunk"); !ok {
+		t.Fatalf("expected descriptive accessible name on next change hunk button")
+	}
+	assertNoUnlabeledControls("HelmDiffInspector")
+	a.closeInspector()
+	tester.Frame()
+
+	// 6. Gateways Routes tab & Cluster API error RoleAlert
+	a.section.Set(sectionGateways)
+	a.gwTab.Set(1)
+	snapWithErr := *a.snapshot.Peek()
+	snapWithErr.Err = "connection refused"
+	a.snapshot.Set(&snapWithErr)
+	tester.Frame()
+	foundAlert := false
+	for _, n := range tester.AccessAll() {
+		if n.Role == ui.RoleAlert {
+			foundAlert = true
+			break
+		}
+	}
+	if !foundAlert {
+		t.Fatalf("expected RoleAlert for cluster API error banner")
+	}
+	assertNoUnlabeledControls("GatewaysRoutes")
+
+	// 7. Preferences Dialog: all 3 tabs have zero unlabeled controls + keyboard radio selection for Theme & Accent
+	a.prefsOpen.Set(true)
+	a.prefsTab.Set(0)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleRadioGroup, "COLOR THEME"); !ok {
+		t.Fatalf("expected COLOR THEME RoleRadioGroup in Preferences")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleRadioGroup, "ACCENT COLOR OVERRIDE"); !ok {
+		t.Fatalf("expected ACCENT COLOR OVERRIDE RoleRadioGroup in Preferences")
+	}
+	assertNoUnlabeledControls("Preferences-Appearance")
+
+	// Keyboard navigate Color Theme radio group: focus System Default -> Right -> Space selects Catppuccin
+	if err := tester.Focus("System Default"); err != nil {
+		t.Fatalf("expected System Default theme card to be focusable: %v", err)
+	}
+	tester.Key(0, ui.KeyRight)
+	tester.Key(0, ui.KeySpace)
+	tester.Frame()
+	if a.themePreset.Peek() != "catppuccin" {
+		t.Fatalf("expected Right+Space on Color Theme radio group to select catppuccin, got %q", a.themePreset.Peek())
+	}
+
+	// Keyboard navigate Accent Color radio group: focus Theme Default -> Right -> Enter selects Blue
+	if err := tester.Focus("Theme Default"); err != nil {
+		t.Fatalf("expected Theme Default accent chip to be focusable: %v", err)
+	}
+	tester.Key(0, ui.KeyRight)
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if a.accentColor.Peek() != "blue" {
+		t.Fatalf("expected Right+Enter on Accent Color radio group to select blue, got %q", a.accentColor.Peek())
+	}
+
+	a.prefsTab.Set(1)
+	tester.Frame()
+	assertNoUnlabeledControls("Preferences-Editor")
+
+	a.prefsTab.Set(2)
+	tester.Frame()
+	assertNoUnlabeledControls("Preferences-Cluster")
+	a.prefsOpen.Set(false)
+	tester.Frame()
+
+	// 7b. Audit ALL 19 sections & remaining modals for zero unlabeled interactive controls
+	for sec := 0; sec < sectionCount; sec++ {
+		a.section.Set(sec)
+		tester.Frame()
+		assertNoUnlabeledControls(a.currentSectionTitle())
+	}
+	a.openPortForwardModal("Service", "default", "api-svc", `{"kind":"Service","spec":{"ports":[{"port":443}]}}`)
+	tester.Frame()
+	assertNoUnlabeledControls("PortForwardModal")
+	a.pfModalOpen.Set(false)
+	a.openScaleModal("Deployment", "default", "web", 2)
+	tester.Frame()
+	assertNoUnlabeledControls("ScaleModal")
+	a.scaleOpen.Set(false)
+	a.openNewYAMLModal("apiVersion: v1\nkind: ConfigMap\n")
+	tester.Frame()
+	assertNoUnlabeledControls("YAMLEditModal")
+	a.yamlEditOpen.Set(false)
+	a.openInstallChartModal("bitnami/nginx", "18.0.0", "")
+	tester.Frame()
+	assertNoUnlabeledControls("HelmInstallModal")
+	a.helmModalOpen.Set(false)
+	a.openPasteKubeconfigModal()
+	tester.Frame()
+	assertNoUnlabeledControls("PasteKubeconfigModal")
+	a.kcPasteOpen.Set(false)
+	tester.Frame()
+
+	// 8. OS Accessibility Preferences (HighContrast + TextScale) apply live to active theme
+	baseTheme := ui.Untrack(a.uiCtx.Theme)
+	baseFont := baseTheme.FontSize
+	baseBorder := baseTheme.Border
+	tester.SetPreferences(ui.Preferences{HighContrast: true, TextScale: 1.25})
+	tester.Frame()
+	hcTheme := ui.Untrack(a.uiCtx.Theme)
+	if hcTheme.FontSize <= baseFont {
+		t.Fatalf("expected OS TextScale=1.25 to increase theme FontSize (base=%.2f got=%.2f)", baseFont, hcTheme.FontSize)
+	}
+	if hcTheme.Border == baseBorder {
+		t.Fatalf("expected OS HighContrast=true to strengthen theme Border color (still %v)", hcTheme.Border)
+	}
+
+	// 9. Verify screen-reader announcements were emitted during navigation & inspector lifecycle
+	if anns := tester.Announcements(); len(anns) == 0 {
+		t.Fatalf("expected non-empty screen-reader announcements for navigation/inspector actions")
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in accessibility test: %v", untracked)
+	}
+}

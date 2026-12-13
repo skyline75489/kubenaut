@@ -1,0 +1,897 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/skyline75489/kubenaut/internal/helm"
+	"github.com/skyline75489/kubenaut/internal/kube"
+
+	"github.com/egoist/mygo/plugins/terminal"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+)
+
+func hasCustomInspectorTabs(kind string) bool {
+	return kind == "Pod" || kind == "Secret" || kind == "ConfigMap"
+}
+
+func isYAMLInspectorTab(kind string, tab int) bool {
+	switch kind {
+	case "Pod":
+		return tab == 2
+	case "Secret", "ConfigMap":
+		return tab == 1
+	default:
+		return tab == 0
+	}
+}
+
+func isCodeEditorInspectorTab(kind string, tab int) bool {
+	if kind == "Pod" {
+		return tab == 2 || tab == 3
+	}
+	return true
+}
+
+func isDeletableKind(kind string) bool {
+	switch kind {
+	case "Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Service", "Ingress",
+		"Gateway", "GatewayClass", "HTTPRoute", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute",
+		"PVC", "ConfigMap", "Secret":
+		return true
+	}
+	return false
+}
+
+func inspIconButton(icon *ui.SVG, label, tip string, onClick func()) ui.Element {
+	return ui.Button("").Label(label).Tooltip(tip).Style(stIconBtn).OnClick(onClick).Children(func() {
+		ui.Icon(icon).AccessHidden(true).Style(s.Size(14, 14))
+	})
+}
+
+func (a *App) inspectorFilterBar() {
+	ui.Row().Style(stInspSubBar).Children(func() {
+		ui.Icon(iconFilter).AccessHidden(true).Style(s.Size(13, 13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+		ui.SearchField(a.inspFilter).
+			Placeholder(a.t("insp.filterLinesPh")).
+			Label(a.t("a11y.filterLines")).
+			Style(s.Grow(1), s.MaxWidth(300))
+		ui.Spacer()
+		inspIconButton(iconClose, a.t("common.close"), a.t("common.close"), func() {
+			a.inspFilter.Set("")
+			a.inspFilterOpen.Set(false)
+		})
+	})
+}
+
+func (a *App) inspectorView() {
+	ui.Column().
+		Role(ui.RoleComplementary).
+		Label(func() string { return a.inspector.Get().Title }).
+		TabStop(false).
+		Ref(&a.inspectorEl).
+		Style(stDrawer).
+		Children(func() {
+			ui.Show(func() bool { return a.inspector.Get().Kind == "HelmRelease" },
+				a.helmInspectorBody,
+				a.kubeInspectorBody,
+			)
+		})
+}
+
+func formatInspectorDoc(kind string, tab int, rawJSON string, clean, reveal bool, query string) (string, *editor.Language) {
+	var (
+		raw  string
+		lang *editor.Language
+	)
+	switch kind {
+	case "Pod":
+		switch tab {
+		case 2:
+			raw = kube.JSONToYAML(rawJSON, clean)
+			lang = langYAML
+		case 3:
+			raw = kube.PrettyJSON(rawJSON)
+			lang = langJSON
+		default:
+			return "", nil
+		}
+	case "Secret":
+		switch tab {
+		case 0:
+			raw = kube.FormatSecretData(rawJSON, reveal)
+		case 1:
+			raw = kube.JSONToYAML(rawJSON, clean)
+			lang = langYAML
+		default:
+			raw = kube.PrettyJSON(rawJSON)
+			lang = langJSON
+		}
+	case "ConfigMap":
+		switch tab {
+		case 0:
+			raw = kube.FormatConfigMapData(rawJSON)
+		case 1:
+			raw = kube.JSONToYAML(rawJSON, clean)
+			lang = langYAML
+		default:
+			raw = kube.PrettyJSON(rawJSON)
+			lang = langJSON
+		}
+	default:
+		if tab == 0 {
+			raw = kube.JSONToYAML(rawJSON, clean)
+			lang = langYAML
+		} else {
+			raw = kube.PrettyJSON(rawJSON)
+			lang = langJSON
+		}
+	}
+	if strings.TrimSpace(query) != "" {
+		return filterLines(raw, query), nil
+	}
+	return raw, lang
+}
+
+func (a *App) kubeInspectorBody() {
+	activePodLogText := func() string {
+		return filterLines(a.podLogs.Get(), a.inspFilter.Get())
+	}
+
+	ui.Effect(func() {
+		ins := a.inspector.Get()
+		tab := a.inspTab.Get()
+		clean := a.inspClean.Get()
+		reveal := a.secretReveal.Get()
+		query := a.inspFilter.Get()
+		wrap := a.inspWrap.Get()
+		if !ins.Open || ins.Kind == "HelmRelease" || !isCodeEditorInspectorTab(ins.Kind, tab) {
+			a.inspFormatting.Set(false)
+			return
+		}
+		seq := a.inspFormatSeq.Add(1)
+		if len(ins.RawJSON) <= 32*1024 {
+			a.inspFormatting.Set(false)
+			text, lang := formatInspectorDoc(ins.Kind, tab, ins.RawJSON, clean, reveal, query)
+			syncEditorBuffer(a.inspEditor, text, lang, wrap)
+			return
+		}
+		a.inspFormatting.Set(true)
+		kind, rawJSON := ins.Kind, ins.RawJSON
+		go func() {
+			text, lang := formatInspectorDoc(kind, tab, rawJSON, clean, reveal, query)
+			a.postUI(func() {
+				if a.inspFormatSeq.Load() != seq {
+					return
+				}
+				syncEditorBuffer(a.inspEditor, text, lang, a.inspWrap.Peek())
+				a.inspFormatting.Set(false)
+			})
+		}()
+	})
+
+	ui.Watch(a.inspTab.Get, func(_, _ int) {
+		a.inspEditor.ScrollTo(0)
+	})
+
+	// Compact single-row header: Title + Tabs on the left, Icon Tools + Actions Menu + Close on the right.
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.Text(func() string { return a.inspector.Get().Title }).
+			Role(ui.RoleHeading).Level(2).
+			Style(s.FontSize(13), s.FontWeight(s.Bold), s.MaxWidth(240), s.SingleLine(true)).
+			TooltipTruncated()
+
+		ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" }, func() {
+			ui.Segmented(a.inspTab, a.t("insp.tab.logs"), a.t("insp.tab.shell"), a.t("insp.tab.yaml"), a.t("insp.tab.json")).
+				Label(a.t("a11y.inspectorTabs"))
+		})
+
+		ui.Show(func() bool { return a.inspector.Get().Kind == "Secret" }, func() {
+			ui.Segmented(a.inspTab, a.t("insp.tab.data"), a.t("insp.tab.yaml"), a.t("insp.tab.json")).
+				Label(a.t("a11y.inspectorTabs"))
+			ui.Show(func() bool { return a.inspTab.Get() == 0 }, func() {
+				ui.Switch(a.secretReveal, a.t("insp.revealValues"))
+			})
+		})
+
+		ui.Show(func() bool { return a.inspector.Get().Kind == "ConfigMap" }, func() {
+			ui.Segmented(a.inspTab, a.t("insp.tab.data"), a.t("insp.tab.yaml"), a.t("insp.tab.json")).
+				Label(a.t("a11y.inspectorTabs"))
+		})
+
+		ui.Show(func() bool { return !hasCustomInspectorTabs(a.inspector.Get().Kind) }, func() {
+			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.json")).
+				Label(a.t("a11y.inspectorTabs"))
+		})
+
+		ui.Spacer()
+
+		// At most one signature primary action stays directly on the header bar;
+		// all other operations and view toggles collapse cleanly into the Actions menu.
+		ui.Show(func() bool { return a.inspector.Get().Kind == "Node" }, func() {
+			ui.Button(func() string {
+				if a.inspector.Get().Unschedulable {
+					return a.t("insp.uncordon")
+				}
+				return a.t("insp.cordon")
+			}).Style(s.NoShrink(true)).OnClick(func() {
+				ins := a.inspector.Peek()
+				if ins.Unschedulable {
+					a.confirmUncordonNode(ins.Name)
+				} else {
+					a.confirmCordonNode(ins.Name)
+				}
+			})
+		})
+
+		ui.Show(func() bool { return a.inspector.Get().CRDTarget != nil }, func() {
+			ui.PrimaryButton(a.t("insp.browseInstances")).Style(s.NoShrink(true)).OnClick(func() {
+				if target := a.inspector.Peek().CRDTarget; target != nil {
+					a.browseCRD(*target)
+				}
+			})
+		})
+
+		ui.Show(func() bool { return a.inspector.Get().Kind == "Gateway" }, func() {
+			ui.Button(a.t("insp.viewRoutes")).Style(s.NoShrink(true)).OnClick(func() {
+				a.viewGatewayRoutes(a.inspector.Peek().Name)
+			})
+		})
+
+		ui.Show(func() bool {
+			return isCodeEditorInspectorTab(a.inspector.Get().Kind, a.inspTab.Get())
+		}, func() {
+			inspIconButton(iconSearch, a.t("common.find"), a.t("insp.findTip"), func() {
+				a.inspEditor.Run(editor.Find)
+			})
+		})
+
+		ui.Show(func() bool {
+			return !(a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 1)
+		}, func() {
+			inspIconButton(iconCopy, a.t("common.copy"), a.t("common.copy"), func() {
+				ins := a.inspector.Peek()
+				if ins.Kind == "Pod" && a.inspTab.Peek() == 0 {
+					a.copyText(filterLines(a.podLogs.Peek(), a.inspFilter.Peek()), "Pod logs")
+				} else {
+					a.copyText(a.inspEditor.Buffer.String(), "YAML/JSON")
+				}
+			})
+		})
+
+		ui.Button("").
+			Label(a.t("insp.actions")).
+			Tooltip(a.t("insp.actionsTip")).
+			Style(stIconBtn).
+			Children(func() {
+				ui.Icon(iconMore).AccessHidden(true).Style(s.Size(14, 14))
+			}).
+			PopoverMenuButton(func(m *ui.Menu) {
+				ins := a.inspector.Get()
+				tab := a.inspTab.Get()
+				hasTop := false
+
+				switch ins.Kind {
+				case "Pod", "Service":
+					m.Item(a.t("menu.portForward")).OnClick(func() {
+						cur := a.inspector.Peek()
+						a.openPortForwardModal(cur.Kind, cur.Namespace, cur.Name, cur.RawJSON)
+					})
+					hasTop = true
+				case "Deployment", "StatefulSet":
+					m.Item(a.t("insp.scale")).OnClick(func() {
+						cur := a.inspector.Peek()
+						a.openScaleModal(cur.Kind, cur.Namespace, cur.Name, cur.Replicas)
+					})
+					m.Item(a.t("insp.restart")).OnClick(func() {
+						cur := a.inspector.Peek()
+						a.confirmRestartWorkload(cur.Kind, cur.Namespace, cur.Name)
+					})
+					hasTop = true
+				case "DaemonSet":
+					m.Item(a.t("insp.restart")).OnClick(func() {
+						cur := a.inspector.Peek()
+						a.confirmRestartWorkload(cur.Kind, cur.Namespace, cur.Name)
+					})
+					hasTop = true
+				case "CronJob":
+					m.Item(a.t("menu.triggerJob")).OnClick(func() {
+						cur := a.inspector.Peek()
+						a.triggerCronJobAction(cur.Namespace, cur.Name)
+					})
+					suspendLbl := a.t("insp.suspend")
+					if ins.Suspended {
+						suspendLbl = a.t("insp.resume")
+					}
+					m.Item(suspendLbl).OnClick(func() {
+						cur := a.inspector.Peek()
+						a.toggleCronJobSuspend(cur.Namespace, cur.Name, !cur.Suspended)
+					})
+					hasTop = true
+				case "Node":
+					cordonLbl := a.t("insp.cordon")
+					if ins.Unschedulable {
+						cordonLbl = a.t("insp.uncordon")
+					}
+					m.Item(cordonLbl).OnClick(func() {
+						cur := a.inspector.Peek()
+						if cur.Unschedulable {
+							a.confirmUncordonNode(cur.Name)
+						} else {
+							a.confirmCordonNode(cur.Name)
+						}
+					})
+					hasTop = true
+				case "Gateway":
+					m.Item(a.t("menu.viewRoutes")).OnClick(func() {
+						a.viewGatewayRoutes(a.inspector.Peek().Name)
+					})
+					hasTop = true
+				}
+				if ins.CRDTarget != nil {
+					m.Item(a.t("insp.browseInstances")).OnClick(func() {
+						if target := a.inspector.Peek().CRDTarget; target != nil {
+							a.browseCRD(*target)
+						}
+					})
+					hasTop = true
+				}
+				if ins.RawJSON != "" {
+					m.Item(a.t("common.editYAML")).OnClick(func() {
+						a.openEditYAMLModal(a.inspector.Peek().RawJSON)
+					})
+					hasTop = true
+				}
+
+				if isCodeEditorInspectorTab(ins.Kind, tab) {
+					if hasTop {
+						m.Separator()
+					}
+					if isYAMLInspectorTab(ins.Kind, tab) {
+						m.Item(a.t("insp.hideManaged")).
+							Checked(a.inspClean.Get()).
+							OnClick(func() { a.inspClean.Set(!a.inspClean.Peek()) })
+					}
+					m.Item(a.t("common.wrap")).
+						Checked(a.inspWrap.Get()).
+						OnClick(func() { a.inspWrap.Set(!a.inspWrap.Peek()) })
+					filterActive := a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != ""
+					m.Item(a.t("insp.filterLines")).
+						Checked(filterActive).
+						OnClick(func() {
+							if a.inspFilterOpen.Peek() || strings.TrimSpace(a.inspFilter.Peek()) != "" {
+								a.inspFilter.Set("")
+								a.inspFilterOpen.Set(false)
+							} else {
+								a.inspFilterOpen.Set(true)
+							}
+						})
+					hasTop = true
+				}
+
+				if isDeletableKind(ins.Kind) || ins.CRInstance != nil {
+					if hasTop {
+						m.Separator()
+					}
+					m.Item(a.t("common.delete")).Danger().OnClick(func() {
+						cur := a.inspector.Peek()
+						if cur.CRInstance != nil {
+							a.confirmDeleteCRDInstance(*cur.CRInstance)
+						} else {
+							a.confirmDeleteResourceWithVersion(cur.APIVersion, cur.Kind, cur.Namespace, cur.Name)
+						}
+					})
+				}
+			}, ui.PopoverMenuButtonOptions{
+				Placement: ui.Placement{Align: s.End},
+				Open:      a.inspActionsOpen,
+			})
+
+		inspIconButton(iconClose, a.t("common.close"), a.t("insp.closeTip"), a.closeInspector).
+			KeyShortcuts(0, ui.KeyEscape)
+	})
+
+	// Contextual slim sub-bar for Pod Logs
+	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 0 }, func() {
+		ui.Row().Style(stInspSubBar).Children(func() {
+			ui.Show(func() bool { return len(a.inspector.Get().Containers) > 1 }, func() {
+				ui.Select(a.podContainer, func() []string {
+					return a.inspector.Get().Containers
+				}).Label(a.t("a11y.container")).Style(s.Width(130)).OnChange(a.loadPodLogs)
+			})
+			ui.Switch(a.podFollow, a.t("insp.follow")).
+				Disabled(a.podPrevLogs).
+				OnChange(func() {
+					if a.podFollow.Peek() {
+						a.loadPodLogs()
+					} else {
+						a.stopLogStream()
+						a.podStreamLive.Set(false)
+					}
+				})
+			ui.Show(a.podStreamLive.Get, func() {
+				ui.Badge(a.t("insp.live"))
+			})
+			ui.SearchField(a.inspFilter).
+				Placeholder(a.t("insp.filterLinesPh")).
+				Label(a.t("a11y.filterLines")).
+				Style(s.Width(175))
+
+			ui.Spacer()
+
+			inspIconButton(iconRefresh, a.t("insp.reload"), a.t("insp.reload"), a.loadPodLogs)
+
+			ui.Button("").
+				Label(a.t("insp.options")).
+				Tooltip(a.t("insp.logOptionsTip")).
+				Style(stIconBtn).
+				Children(func() {
+					ui.Icon(iconSliders).AccessHidden(true).Style(s.Size(14, 14))
+				}).
+				PopoverMenuButton(func(m *ui.Menu) {
+					curTail := a.podTail.Get()
+					m.Submenu(fmt.Sprintf("%s (%s)", a.t("insp.tailLines"), curTail), func(sub *ui.Menu) {
+						for _, opt := range validTailOptions {
+							tailVal := opt
+							sub.Item(tailVal).Radio(curTail == tailVal).OnClick(func() {
+								a.podTail.Set(tailVal)
+								a.loadPodLogs()
+							})
+						}
+					})
+					m.Item(a.t("insp.timestamps")).
+						Checked(a.podTimestamps.Get()).
+						OnClick(func() {
+							a.podTimestamps.Set(!a.podTimestamps.Peek())
+							a.loadPodLogs()
+						})
+					m.Item(a.t("insp.previous")).
+						Checked(a.podPrevLogs.Get()).
+						OnClick(func() {
+							next := !a.podPrevLogs.Peek()
+							a.podPrevLogs.Set(next)
+							if next && a.podFollow.Peek() {
+								a.podFollow.Set(false)
+							}
+							a.loadPodLogs()
+						})
+					m.Separator()
+					m.Item(a.t("insp.reload")).OnClick(a.loadPodLogs)
+					m.Item(a.t("insp.clear")).OnClick(func() { a.podLogs.Set("") })
+				}, ui.PopoverMenuButtonOptions{
+					Placement: ui.Placement{Align: s.End},
+					Open:      a.inspLogOptsOpen,
+				})
+		})
+	})
+
+	// Contextual slim sub-bar for Pod Shell
+	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 1 }, func() {
+		ui.Row().Style(stInspSubBar).Children(func() {
+			ui.Show(func() bool { return len(a.inspector.Get().Containers) > 1 }, func() {
+				ui.Select(a.podContainer, func() []string {
+					return a.inspector.Get().Containers
+				}).Label(a.t("a11y.container")).Style(s.Width(130)).OnChange(func() {
+					if a.execSessionID.Peek() > 0 {
+						a.startPodExecSession()
+					}
+				})
+			})
+			ui.Select(a.execShell, validShellOptions).Label(a.t("a11y.shell")).Style(s.Width(135))
+			ui.Badge(a.execStatus).Role(ui.RoleStatus)
+			ui.Spacer()
+			ui.PrimaryButton(func() string {
+				if a.execSessionID.Get() > 0 {
+					return a.t("insp.reconnect")
+				}
+				return a.t("insp.connectShell")
+			}).OnClick(a.startPodExecSession)
+			ui.Show(func() bool { return a.execSessionID.Get() > 0 }, func() {
+				ui.Button(a.t("insp.disconnect")).OnClick(a.stopPodExecSession)
+			})
+		})
+	})
+
+	// Optional line-filter bar on code editor tabs (only visible when toggled on)
+	ui.Show(func() bool {
+		return isCodeEditorInspectorTab(a.inspector.Get().Kind, a.inspTab.Get()) &&
+			(a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != "")
+	}, a.inspectorFilterBar)
+
+	// Main inspector content area
+	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 1 }, func() {
+		ui.DynamicOn(a.execSessionID.Get, func(sid int) {
+			a.execMu.Lock()
+			term := a.execTerm
+			a.execMu.Unlock()
+
+			if sid > 0 && term != nil {
+				terminal.View(term).
+					Style(s.Width(s.Fill), s.Grow(1), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).
+					AutoFocus()
+				return
+			}
+
+			ui.Column().Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+				ui.Text(a.t("insp.shellHeading")).Role(ui.RoleHeading).Level(3).Style(s.FontWeight(s.Semibold))
+				ui.Show(func() bool { return a.execErr.Get() != "" }, func() {
+					ui.Text(a.execErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+				}, func() {
+					ui.Text(a.t("insp.shellHint")).Style(stMuted)
+				})
+				ui.PrimaryButton(a.t("insp.connectShell")).OnClick(a.startPodExecSession)
+			})
+		})
+	}, func() {
+		ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 0 }, func() {
+			ui.Show(a.podLogsLoading.Get, func() {
+				ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					ui.Spinner().Label(a.t("loading.podLogs")).Style(s.Size(20, 20))
+					ui.Text(a.t("loading.podLogs")).Style(stMuted)
+				})
+			}, func() {
+				ui.ScrollView().Role(ui.RoleLog).Label(a.t("a11y.podLogs")).FollowEnd().Style(stCodeBox).Children(func() {
+					ui.Text(activePodLogText).Style(stMono).Selectable().PreserveSpaces()
+				})
+			})
+		}, func() {
+			ui.Show(a.inspFormatting.Get, func() {
+				ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					ui.Spinner().Label(a.t("loading.formatting")).Style(s.Size(20, 20))
+					ui.Text(a.t("loading.formatting")).Style(stMuted)
+				})
+			}, func() {
+				editor.View(a.inspEditor).Style(stEditorBox, s.Grow(1))
+			})
+		})
+	})
+}
+
+func (a *App) helmInspectorBody() {
+	activeHelmDoc := func() (string, *editor.Language, bool) {
+		det := a.helmDetail.Get()
+		if det == nil {
+			return a.t("insp.helm.loadingShort"), nil, true
+		}
+		var (
+			raw         string
+			lang        *editor.Language
+			defaultWrap bool
+		)
+		switch a.helmInspTab.Get() {
+		case 0:
+			var sb strings.Builder
+			fmt.Fprintf(&sb, "Release:      %s/%s\n", det.Namespace, det.Name)
+			fmt.Fprintf(&sb, "Revision:     %d\n", det.Revision)
+			fmt.Fprintf(&sb, "Status:       %s\n", det.Status)
+			fmt.Fprintf(&sb, "Chart:        %s-%s (AppVersion: %s)\n", det.ChartName, det.ChartVersion, det.AppVersion)
+			fmt.Fprintf(&sb, "Last Updated: %s\n", det.Updated)
+			fmt.Fprintf(&sb, "Description:  %s\n", det.Description)
+			if strings.TrimSpace(det.Notes) != "" {
+				sb.WriteString("\n--- NOTES ---\n")
+				sb.WriteString(det.Notes)
+			}
+			raw = sb.String()
+			defaultWrap = true
+		case 1:
+			raw = det.UserValuesYAML
+			lang = langYAML
+		case 2:
+			raw = det.ComputedValuesYAML
+			lang = langYAML
+		default:
+			raw = det.ManifestYAML
+			lang = langYAML
+		}
+		q := a.inspFilter.Get()
+		if strings.TrimSpace(q) != "" {
+			return filterLines(raw, q), nil, defaultWrap
+		}
+		return raw, lang, defaultWrap
+	}
+
+	resolveHelmDiff := func(det *helm.ReleaseDetail, selRev, mode int) (oldText, newText string, target *helm.RevisionItem) {
+		if det == nil {
+			return "", "", nil
+		}
+		for i := range det.History {
+			if det.History[i].Revision == selRev {
+				target = &det.History[i]
+				break
+			}
+		}
+		if target == nil {
+			return "", "", nil
+		}
+		if mode == 0 {
+			return target.UserValuesYAML, det.UserValuesYAML, target
+		}
+		return target.ManifestYAML, det.ManifestYAML, target
+	}
+
+	ui.Effect(func() {
+		if a.inspector.Get().Kind != "HelmRelease" {
+			return
+		}
+		tab := a.helmInspTab.Get()
+		if tab < 4 {
+			text, lang, defaultWrap := activeHelmDoc()
+			syncEditorBuffer(a.helmEditor, text, lang, defaultWrap || a.inspWrap.Get())
+			return
+		}
+		det := a.helmDetail.Get()
+		selRev := a.helmDiffRev.Get()
+		mode := a.helmDiffMode.Get()
+		expand := a.helmDiffExpand.Get()
+		wrap := a.inspWrap.Get()
+		oldText, newText, target := resolveHelmDiff(det, selRev, mode)
+		if target == nil {
+			syncDiffBuffers(a.helmDiffEditor, "", "", langYAML, true, wrap)
+			return
+		}
+		syncDiffBuffers(a.helmDiffEditor, oldText, newText, langYAML, expand, wrap)
+		a.helmDiffHunkIdx.Set(0)
+	})
+
+	ui.Watch(a.helmInspTab.Get, func(_, _ int) {
+		a.helmEditor.ScrollTo(0)
+	})
+
+	// Compact single-row Helm inspector header
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.Text(func() string { return a.inspector.Get().Title }).
+			Role(ui.RoleHeading).Level(2).
+			Style(s.FontSize(13), s.FontWeight(s.Bold), s.MaxWidth(210), s.SingleLine(true)).
+			TooltipTruncated()
+		ui.Badge(func() string {
+			det := a.helmDetail.Get()
+			if det == nil {
+				return "..."
+			}
+			return fmt.Sprintf("r%d · %s", det.Revision, det.Status)
+		})
+
+		ui.Segmented(a.helmInspTab,
+			a.t("insp.helm.notesInfo"),
+			a.t("insp.helm.valuesUser"),
+			a.t("insp.helm.valuesAll"),
+			a.t("insp.helm.manifest"),
+			a.t("insp.helm.historyDiff"),
+		).Label(a.t("a11y.inspectorTabs"))
+
+		ui.Spacer()
+
+		ui.Show(func() bool { return a.helmInspTab.Get() < 4 }, func() {
+			inspIconButton(iconSearch, a.t("common.find"), a.t("insp.findTip"), func() {
+				a.helmEditor.Run(editor.Find)
+			})
+			inspIconButton(iconCopy, a.t("common.copy"), a.t("common.copy"), func() {
+				a.copyText(a.helmEditor.Buffer.String(), "Helm")
+			})
+		})
+
+		ui.Button("").
+			Label(a.t("insp.actions")).
+			Tooltip(a.t("insp.actionsTip")).
+			Style(stIconBtn).
+			Children(func() {
+				ui.Icon(iconMore).AccessHidden(true).Style(s.Size(14, 14))
+			}).
+			PopoverMenuButton(func(m *ui.Menu) {
+				m.Item(a.t("insp.helm.upgrade")).OnClick(func() {
+					ins := a.inspector.Peek()
+					vals := ""
+					if det := a.helmDetail.Peek(); det != nil {
+						vals = det.UserValuesYAML
+					}
+					a.openUpgradeReleaseModal(ins.Namespace, ins.Name, vals)
+				})
+				if a.helmInspTab.Get() < 4 {
+					m.Separator()
+					m.Item(a.t("common.wrap")).
+						Checked(a.inspWrap.Get()).
+						OnClick(func() { a.inspWrap.Set(!a.inspWrap.Peek()) })
+					filterActive := a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != ""
+					m.Item(a.t("insp.filterLines")).
+						Checked(filterActive).
+						OnClick(func() {
+							if a.inspFilterOpen.Peek() || strings.TrimSpace(a.inspFilter.Peek()) != "" {
+								a.inspFilter.Set("")
+								a.inspFilterOpen.Set(false)
+							} else {
+								a.inspFilterOpen.Set(true)
+							}
+						})
+				}
+				m.Separator()
+				m.Item(a.t("insp.helm.uninstall")).Danger().OnClick(func() {
+					ins := a.inspector.Peek()
+					a.confirmUninstallHelm(ins.Namespace, ins.Name)
+				})
+			}, ui.PopoverMenuButtonOptions{
+				Placement: ui.Placement{Align: s.End},
+				Open:      a.inspActionsOpen,
+			})
+
+		inspIconButton(iconClose, a.t("common.close"), a.t("insp.closeTip"), a.closeInspector).
+			KeyShortcuts(0, ui.KeyEscape)
+	})
+
+	// Optional line-filter bar for Helm text tabs
+	ui.Show(func() bool {
+		return a.helmInspTab.Get() < 4 && (a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != "")
+	}, a.inspectorFilterBar)
+
+	ui.Show(a.helmLoading.Get, func() {
+		ui.Row().Role(ui.RoleStatus).Busy(true).Style(s.Padding(12), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Spinner().Label(a.t("insp.helm.loading")).Style(s.Size(16, 16))
+			ui.Text(a.t("insp.helm.loading")).Style(stMuted)
+		})
+	}, func() {
+		ui.Show(func() bool { return a.helmInspTab.Get() == 4 }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Gap(8)).Children(func() {
+				ui.ScrollView().Style(s.Width(235), s.Height(s.Fill), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(6)).Children(func() {
+					ui.Column().
+						Role(ui.RoleListBox).
+						Label(a.t("a11y.helmRevisions")).
+						FocusGroup(ui.Vertical).
+						Style(s.Width(s.Fill), s.Gap(4)).
+						Children(func() {
+							ui.For(func() []helm.RevisionItem {
+								det := a.helmDetail.Get()
+								if det == nil {
+									return nil
+								}
+								return det.History
+							}, func(rv helm.RevisionItem) int { return rv.Revision }, func(rv helm.RevisionItem) {
+								isSel := func() bool { return a.helmDiffRev.Get() == rv.Revision }
+								selectRev := func() { a.helmDiffRev.Set(rv.Revision) }
+								ui.Row().Style(s.Dynamic(func() s.Attr {
+									if isSel() {
+										return stNavAct
+									}
+									return stNavItem
+								})).Children(func() {
+									ui.Column().
+										Role(ui.RoleOption).
+										Focusable().
+										AccessSelected(isSel).
+										Style(s.Grow(1), s.Gap(2), s.Cursor(s.CursorPointer)).
+										OnClick(selectRev).
+										OnKey(onActivateKey(selectRev)).
+										Children(func() {
+											ui.Text(a.tf("insp.helm.revRow", rv.Revision, rv.Status)).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.SingleLine(true))
+											ui.Text(rv.Chart + " · " + rv.Description).Style(s.FontSize(11), s.SingleLine(true)).TooltipTruncated()
+										})
+									ui.Button(a.t("insp.helm.rollback")).
+										Label(a.tf("a11y.rollbackRev", rv.Revision)).
+										OnClick(func() {
+											ins := a.inspector.Peek()
+											a.confirmRollbackHelm(ins.Namespace, ins.Name, rv.Revision)
+										})
+								})
+							})
+						})
+				})
+
+				ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Gap(6)).Children(func() {
+					ui.Row().Style(stInspSubBar).Children(func() {
+						ui.Segmented(a.helmDiffMode, a.t("insp.helm.diffValues"), a.t("insp.helm.diffManifest")).
+							Label(a.t("a11y.diffTarget"))
+						ui.Segmented(a.helmDiffLayout, a.t("insp.helm.split"), a.t("insp.helm.unified")).
+							Label(a.t("a11y.diffLayout"))
+
+						ui.Text(func() string {
+							det := a.helmDetail.Get()
+							if det == nil {
+								return ""
+							}
+							return a.tf("insp.helm.revCompare", a.helmDiffRev.Get(), det.Revision)
+						}).Style(stSmallMute, s.SingleLine(true))
+
+						ui.Badge(func() string {
+							if a.helmDiffEditor.Comparing() {
+								return a.t("insp.helm.comparing")
+							}
+							added, deleted := a.helmDiffEditor.Stats()
+							if added == 0 && deleted == 0 {
+								return a.t("insp.helm.identical")
+							}
+							return fmt.Sprintf("+%d  -%d", added, deleted)
+						})
+
+						ui.Spacer()
+
+						ui.Button(a.t("insp.helm.prevHunk")).
+							Label(a.t("insp.helm.prevHunkTip")).
+							Style(stIconBtn).
+							Disabled(func() bool { return len(a.helmDiffEditor.Hunks()) == 0 }).
+							OnClick(func() {
+								hunks := a.helmDiffEditor.Hunks()
+								if len(hunks) == 0 {
+									return
+								}
+								idx := a.helmDiffHunkIdx.Peek() - 1
+								if idx < 0 {
+									idx = len(hunks) - 1
+								}
+								a.helmDiffHunkIdx.Set(idx)
+								a.helmDiffEditor.GoToHunk(idx)
+							}).Tooltip(a.t("insp.helm.prevHunkTip"))
+
+						ui.Button(a.t("insp.helm.nextHunk")).
+							Label(a.t("insp.helm.nextHunkTip")).
+							Style(stIconBtn).
+							Disabled(func() bool { return len(a.helmDiffEditor.Hunks()) == 0 }).
+							OnClick(func() {
+								hunks := a.helmDiffEditor.Hunks()
+								if len(hunks) == 0 {
+									return
+								}
+								idx := (a.helmDiffHunkIdx.Peek() + 1) % len(hunks)
+								a.helmDiffHunkIdx.Set(idx)
+								a.helmDiffEditor.GoToHunk(idx)
+							}).Tooltip(a.t("insp.helm.nextHunkTip"))
+
+						inspIconButton(iconSearch, a.t("common.find"), a.t("insp.findTip"), func() {
+							a.helmDiffEditor.Run(editor.Find)
+						})
+
+						ui.Button("").
+							Label(a.t("insp.options")).
+							Tooltip(a.t("insp.diffOptionsTip")).
+							Style(stIconBtn).
+							Children(func() {
+								ui.Icon(iconMore).AccessHidden(true).Style(s.Size(14, 14))
+							}).
+							PopoverMenuButton(func(m *ui.Menu) {
+								m.Item(a.t("insp.helm.expandAll")).
+									Checked(a.helmDiffExpand.Get()).
+									OnClick(func() { a.helmDiffExpand.Set(!a.helmDiffExpand.Peek()) })
+								m.Item(a.t("common.wrap")).
+									Checked(a.inspWrap.Get()).
+									OnClick(func() { a.inspWrap.Set(!a.inspWrap.Peek()) })
+								m.Separator()
+								m.Item(a.t("insp.helm.copyPatch")).OnClick(func() {
+									det := a.helmDetail.Peek()
+									selRev := a.helmDiffRev.Peek()
+									mode := a.helmDiffMode.Peek()
+									oldText, newText, target := resolveHelmDiff(det, selRev, mode)
+									if target == nil || det == nil {
+										return
+									}
+									suffix := "values.yaml"
+									if mode != 0 {
+										suffix = "manifest.yaml"
+									}
+									patch := helm.UnifiedDiff(
+										fmt.Sprintf("revision-%d %s", target.Revision, suffix),
+										fmt.Sprintf("revision-%d %s", det.Revision, suffix),
+										oldText,
+										newText,
+									)
+									a.copyText(patch, "diff patch")
+								})
+							}, ui.PopoverMenuButtonOptions{
+								Placement: ui.Placement{Align: s.End},
+								Open:      a.inspDiffOptsOpen,
+							})
+					})
+
+					ui.DynamicOn(a.helmDiffLayout.Get, func(layout int) {
+						if layout == 1 {
+							a.helmDiffEditor.Layout = editor.DiffUnified
+						} else {
+							a.helmDiffEditor.Layout = editor.DiffSplit
+						}
+						editor.DiffView(a.helmDiffEditor).Style(stEditorBox, s.Grow(1))
+					})
+				})
+			})
+		}, func() {
+			editor.View(a.helmEditor).Style(stEditorBox, s.Grow(1))
+		})
+	})
+}

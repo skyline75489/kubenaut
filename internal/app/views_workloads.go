@@ -1,0 +1,866 @@
+package app
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+
+	"github.com/skyline75489/kubenaut/internal/kube"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func (a *App) nodesView() {
+	cols := []ui.TableColumn{
+		{Title: a.t("col.name"), ID: "name", Width: 170, MinWidth: 100, Sortable: true},
+		{Title: a.t("col.status"), ID: "status", Width: 130, MinWidth: 95, Sortable: true},
+		{Title: a.t("col.roles"), ID: "roles", Width: 145, MinWidth: 90, Sortable: true},
+		{Title: a.t("col.cpu"), ID: "cpu", Width: 60, MinWidth: 48, Align: s.End, Sortable: true},
+		{Title: a.t("col.memory"), ID: "mem", Width: 85, MinWidth: 65, Align: s.End, Sortable: true},
+		{Title: a.t("col.version"), ID: "version", Width: 135, MinWidth: 90, Sortable: true},
+		{Title: a.t("col.internalIP"), ID: "ip", Width: 125, MinWidth: 90, Sortable: true},
+		{Title: a.t("col.osImage"), ID: "os", Width: 0, MinWidth: 120, Sortable: true},
+		{Title: a.t("col.age"), ID: "age", Width: 65, MinWidth: 50, Align: s.End, Sortable: true},
+	}
+
+	itemsFn := func() []kube.NodeItem {
+		var out []kube.NodeItem
+		for _, n := range a.snapshot.Get().Nodes {
+			if a.matches("", n.Name, n.Status, n.Roles, n.InternalIP, n.OSImage, n.Version) {
+				out = append(out, n)
+			}
+		}
+		ord := a.nodeSort.Get()
+		slices.SortFunc(out, func(x, y kube.NodeItem) int {
+			var c int
+			switch ord.Column {
+			case "status":
+				c = cmp.Compare(x.Status, y.Status)
+			case "roles":
+				c = cmp.Compare(x.Roles, y.Roles)
+			case "cpu":
+				c = cmp.Compare(x.CPU, y.CPU)
+			case "mem":
+				c = cmp.Compare(x.Memory, y.Memory)
+			case "version":
+				c = cmp.Compare(x.Version, y.Version)
+			case "ip":
+				c = cmp.Compare(x.InternalIP, y.InternalIP)
+			case "os":
+				c = cmp.Compare(x.OSImage, y.OSImage)
+			case "age":
+				c = y.CreatedAt.Compare(x.CreatedAt)
+			default:
+				c = cmp.Compare(x.Name, y.Name)
+			}
+			return applySortDir(c, ord.Descending)
+		})
+		return out
+	}
+
+	sectionHeader(sectionNodes, a.t("sec.nodes"),
+		func() int { return len(itemsFn()) },
+		func() int { return len(a.snapshot.Get().Nodes) },
+	)
+
+	ui.Watch(a.nodeSel.Get, func(sel, _ string) {
+		if sel == "" {
+			return
+		}
+		for _, n := range a.snapshot.Peek().Nodes {
+			if n.Name == sel {
+				a.openInspectorState(inspectorState{
+					Kind:          "Node",
+					Name:          n.Name,
+					RawJSON:       n.RawJSON,
+					Unschedulable: n.Unschedulable,
+				})
+				break
+			}
+		}
+	})
+
+	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
+		ui.Table(itemsFn, func(n kube.NodeItem) string { return n.Name }, cols, func(n kube.NodeItem, col int) {
+			switch col {
+			case 0:
+				cellText(n.Name, s.FontWeight(s.Medium))
+			case 1:
+				statusCell(n.Status)
+			case 2:
+				cellText(n.Roles, stMuted)
+			case 3:
+				cellText(n.CPU, stMono)
+			case 4:
+				cellText(n.Memory, stMono)
+			case 5:
+				cellText(n.Version, stMuted)
+			case 6:
+				cellText(n.InternalIP, stMono)
+			case 7:
+				cellText(n.OSImage, stMuted)
+			case 8:
+				cellText(n.Age, stMuted)
+			}
+		}).Label(a.t("sec.nodes")).RowLabel(func(n kube.NodeItem) string {
+			return fmt.Sprintf("%s, %s, %s", n.Name, n.Status, n.Roles)
+		}).RoundRows().Sort(a.nodeSort).Select(a.nodeSel).OnActivate(func(n kube.NodeItem) {
+			a.openInspectorState(inspectorState{
+				Kind:          "Node",
+				Name:          n.Name,
+				RawJSON:       n.RawJSON,
+				Unschedulable: n.Unschedulable,
+			})
+		}).CellMenu(func(m *ui.Menu, n kube.NodeItem, _ int) {
+			if n.Unschedulable {
+				m.Item(a.t("menu.uncordonNode")).OnClick(func() {
+					a.confirmUncordonNode(n.Name)
+				})
+			} else {
+				m.Item(a.t("menu.cordonNode")).OnClick(func() {
+					a.confirmCordonNode(n.Name)
+				})
+			}
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(n.RawJSON) })
+			m.Separator()
+			m.Item(a.t("menu.copyNodeName")).OnClick(func() { a.copyText(n.Name, "Node") })
+			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyText(kube.JSONToYAML(n.RawJSON, true), "YAML") })
+		}).Style(s.Width(s.Fill), s.Grow(1))
+	}, func() {
+		a.emptyStateView(iconNodes, a.t("sec.nodes"), a.t("empty.nodes"), true, a.t("common.refresh"), a.Refresh)
+	})
+}
+
+func (a *App) podsView() {
+	cols := []ui.TableColumn{
+		{Title: a.t("col.namespace"), ID: "ns", Width: 130, MinWidth: 85, Sortable: true},
+		{Title: a.t("col.name"), ID: "name", Width: 0, MinWidth: 160, Sortable: true},
+		{Title: a.t("col.status"), ID: "status", Width: 145, MinWidth: 100, Sortable: true},
+		{Title: a.t("col.ready"), ID: "ready", Width: 70, MinWidth: 55, Align: s.Center, Sortable: true},
+		{Title: a.t("col.restarts"), ID: "restarts", Width: 80, MinWidth: 65, Align: s.End, Sortable: true},
+		{Title: a.t("col.node"), ID: "node", Width: 135, MinWidth: 85, Sortable: true},
+		{Title: a.t("col.podIP"), ID: "ip", Width: 120, MinWidth: 90, Sortable: true},
+		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
+	}
+
+	itemsFn := func() []kube.PodItem {
+		var out []kube.PodItem
+		for _, p := range a.snapshot.Get().Pods {
+			if a.matches(p.Namespace, p.Name, p.Namespace, p.Status, p.NodeName, p.PodIP) {
+				out = append(out, p)
+			}
+		}
+		ord := a.podSort.Get()
+		slices.SortFunc(out, func(x, y kube.PodItem) int {
+			var c int
+			switch ord.Column {
+			case "ns":
+				c = cmp.Compare(x.Namespace, y.Namespace)
+			case "status":
+				c = cmp.Compare(x.Status, y.Status)
+			case "ready":
+				c = cmp.Compare(x.ReadyCount, y.ReadyCount)
+			case "restarts":
+				c = cmp.Compare(x.Restarts, y.Restarts)
+			case "node":
+				c = cmp.Compare(x.NodeName, y.NodeName)
+			case "ip":
+				c = cmp.Compare(x.PodIP, y.PodIP)
+			case "age":
+				c = y.CreatedAt.Compare(x.CreatedAt)
+			default:
+				c = cmp.Compare(x.Name, y.Name)
+			}
+			if c == 0 {
+				c = cmp.Compare(x.Namespace+"/"+x.Name, y.Namespace+"/"+y.Name)
+			}
+			return applySortDir(c, ord.Descending)
+		})
+		return out
+	}
+
+	sectionHeader(sectionPods, a.t("sec.pods"),
+		func() int { return len(itemsFn()) },
+		func() int { return len(a.snapshot.Get().Pods) },
+	)
+
+	ui.Watch(a.podSel.Get, func(sel, _ string) {
+		if sel == "" {
+			return
+		}
+		for _, p := range a.snapshot.Peek().Pods {
+			if p.Namespace+"/"+p.Name == sel {
+				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
+				break
+			}
+		}
+	})
+
+	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
+		ui.Table(itemsFn, func(p kube.PodItem) string { return p.Namespace + "/" + p.Name }, cols, func(p kube.PodItem, col int) {
+			switch col {
+			case 0:
+				cellText(p.Namespace, stMuted)
+			case 1:
+				cellText(p.Name, s.FontWeight(s.Medium))
+			case 2:
+				statusCell(p.Status)
+			case 3:
+				cellText(p.Ready, stMono)
+			case 4:
+				cellText(fmt.Sprintf("%d", p.Restarts), stMono)
+			case 5:
+				cellText(p.NodeName, stMuted)
+			case 6:
+				cellText(p.PodIP, stMono)
+			case 7:
+				cellText(p.Age, stMuted)
+			}
+		}).Label(a.t("sec.pods")).RowLabel(func(p kube.PodItem) string {
+			return fmt.Sprintf("%s/%s, %s, %s", p.Namespace, p.Name, p.Status, p.Ready)
+		}).RoundRows().Sort(a.podSort).Select(a.podSel).OnActivate(func(p kube.PodItem) {
+			a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
+		}).CellMenu(func(m *ui.Menu, p kube.PodItem, _ int) {
+			m.Item(a.t("menu.viewLogs")).OnClick(func() {
+				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
+				a.inspTab.Set(0)
+			})
+			m.Item(a.t("menu.openShell")).OnClick(func() {
+				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
+				a.inspTab.Set(1)
+				a.startPodExecSession()
+			})
+			m.Item(a.t("menu.portForward")).OnClick(func() {
+				a.openPortForwardModal("Pod", p.Namespace, p.Name, p.RawJSON)
+			})
+			m.Item(a.t("menu.viewYAML")).OnClick(func() {
+				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
+				a.inspTab.Set(2)
+			})
+			m.Item(a.t("common.editApply")).OnClick(func() {
+				a.openEditYAMLModal(p.RawJSON)
+			})
+			m.Separator()
+			m.Item(a.t("menu.copyPodName")).OnClick(func() { a.copyText(p.Name, "Pod") })
+			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyText(kube.JSONToYAML(p.RawJSON, true), "YAML") })
+			m.Separator()
+			m.Item(a.t("menu.deletePod")).Danger().OnClick(func() {
+				a.confirmDeleteResource("Pod", p.Namespace, p.Name)
+			})
+		}).Style(s.Width(s.Fill), s.Grow(1))
+	}, func() {
+		a.emptyStateView(iconPods, a.t("sec.pods"), a.t("empty.pods"), false, "", nil)
+	})
+}
+
+func (a *App) deploymentsView() {
+	cols := []ui.TableColumn{
+		{Title: a.t("col.namespace"), ID: "ns", Width: 140, MinWidth: 85, Sortable: true},
+		{Title: a.t("col.name"), ID: "name", Width: 0, MinWidth: 160, Sortable: true},
+		{Title: a.t("col.ready"), ID: "ready", Width: 90, MinWidth: 65, Align: s.Center, Sortable: true},
+		{Title: a.t("col.upToDate"), ID: "uptodate", Width: 100, MinWidth: 75, Align: s.End, Sortable: true},
+		{Title: a.t("col.available"), ID: "available", Width: 95, MinWidth: 75, Align: s.End, Sortable: true},
+		{Title: a.t("col.age"), ID: "age", Width: 75, MinWidth: 55, Align: s.End, Sortable: true},
+	}
+
+	itemsFn := func() []kube.DeploymentItem {
+		var out []kube.DeploymentItem
+		for _, d := range a.snapshot.Get().Deployments {
+			if a.matches(d.Namespace, d.Name, d.Namespace) {
+				out = append(out, d)
+			}
+		}
+		ord := a.depSort.Get()
+		slices.SortFunc(out, func(x, y kube.DeploymentItem) int {
+			var c int
+			switch ord.Column {
+			case "ns":
+				c = cmp.Compare(x.Namespace, y.Namespace)
+			case "ready":
+				c = cmp.Compare(x.ReadyReplicas, y.ReadyReplicas)
+			case "uptodate":
+				c = cmp.Compare(x.UpToDate, y.UpToDate)
+			case "available":
+				c = cmp.Compare(x.Available, y.Available)
+			case "age":
+				c = y.CreatedAt.Compare(x.CreatedAt)
+			default:
+				c = cmp.Compare(x.Name, y.Name)
+			}
+			return applySortDir(c, ord.Descending)
+		})
+		return out
+	}
+
+	sectionHeader(sectionDeployments, a.t("sec.deployments"),
+		func() int { return len(itemsFn()) },
+		func() int { return len(a.snapshot.Get().Deployments) },
+	)
+
+	ui.Watch(a.depSel.Get, func(sel, _ string) {
+		if sel == "" {
+			return
+		}
+		for _, d := range a.snapshot.Peek().Deployments {
+			if d.Namespace+"/"+d.Name == sel {
+				a.openInspector("Deployment", d.Namespace, d.Name, d.RawJSON, nil, d.DesiredReplicas)
+				break
+			}
+		}
+	})
+
+	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
+		ui.Table(itemsFn, func(d kube.DeploymentItem) string { return d.Namespace + "/" + d.Name }, cols, func(d kube.DeploymentItem, col int) {
+			switch col {
+			case 0:
+				cellText(d.Namespace, stMuted)
+			case 1:
+				cellText(d.Name, s.FontWeight(s.Medium))
+			case 2:
+				colr := s.Palette.Success
+				if d.ReadyReplicas < d.DesiredReplicas {
+					colr = s.Palette.Warning
+				}
+				cellText(d.Ready, stMono, s.TextColor(colr), s.FontWeight(s.Semibold))
+			case 3:
+				cellText(fmt.Sprintf("%d", d.UpToDate), stMono)
+			case 4:
+				cellText(fmt.Sprintf("%d", d.Available), stMono)
+			case 5:
+				cellText(d.Age, stMuted)
+			}
+		}).Label(a.t("sec.deployments")).RowLabel(func(d kube.DeploymentItem) string {
+			return fmt.Sprintf("%s/%s, %s", d.Namespace, d.Name, d.Ready)
+		}).RoundRows().Sort(a.depSort).Select(a.depSel).OnActivate(func(d kube.DeploymentItem) {
+			a.openInspector("Deployment", d.Namespace, d.Name, d.RawJSON, nil, d.DesiredReplicas)
+		}).CellMenu(func(m *ui.Menu, d kube.DeploymentItem, _ int) {
+			m.Item(a.t("menu.scaleReplicas")).OnClick(func() {
+				a.openScaleModal("Deployment", d.Namespace, d.Name, d.DesiredReplicas)
+			})
+			m.Item(a.t("menu.rolloutRestart")).OnClick(func() {
+				a.confirmRestartWorkload("Deployment", d.Namespace, d.Name)
+			})
+			m.Item(a.t("common.editApply")).OnClick(func() {
+				a.openEditYAMLModal(d.RawJSON)
+			})
+			m.Separator()
+			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(d.Name, "Deployment") })
+			m.Item(a.t("menu.deleteDeploy")).Danger().OnClick(func() {
+				a.confirmDeleteResource("Deployment", d.Namespace, d.Name)
+			})
+		}).Style(s.Width(s.Fill), s.Grow(1))
+	}, func() {
+		a.emptyStateView(iconDeployments, a.t("sec.deployments"), a.t("empty.deployments"), false, "", nil)
+	})
+}
+
+func (a *App) statefulSetsView() {
+	cols := []ui.TableColumn{
+		{Title: a.t("col.namespace"), ID: "ns", Width: 145, MinWidth: 85, Sortable: true},
+		{Title: a.t("col.name"), ID: "name", Width: 0, MinWidth: 160, Sortable: true},
+		{Title: a.t("col.ready"), ID: "ready", Width: 100, MinWidth: 70, Align: s.Center, Sortable: true},
+		{Title: a.t("col.desired"), ID: "desired", Width: 90, MinWidth: 65, Align: s.End, Sortable: true},
+		{Title: a.t("col.age"), ID: "age", Width: 75, MinWidth: 55, Align: s.End, Sortable: true},
+	}
+
+	itemsFn := func() []kube.StatefulSetItem {
+		var out []kube.StatefulSetItem
+		for _, st := range a.snapshot.Get().StatefulSets {
+			if a.matches(st.Namespace, st.Name, st.Namespace) {
+				out = append(out, st)
+			}
+		}
+		ord := a.stsSort.Get()
+		slices.SortFunc(out, func(x, y kube.StatefulSetItem) int {
+			var c int
+			switch ord.Column {
+			case "ns":
+				c = cmp.Compare(x.Namespace, y.Namespace)
+			case "ready":
+				c = cmp.Compare(x.ReadyReplicas, y.ReadyReplicas)
+			case "desired":
+				c = cmp.Compare(x.DesiredReplicas, y.DesiredReplicas)
+			case "age":
+				c = y.CreatedAt.Compare(x.CreatedAt)
+			default:
+				c = cmp.Compare(x.Name, y.Name)
+			}
+			return applySortDir(c, ord.Descending)
+		})
+		return out
+	}
+
+	sectionHeader(sectionStatefulSets, a.t("sec.statefulsets"),
+		func() int { return len(itemsFn()) },
+		func() int { return len(a.snapshot.Get().StatefulSets) },
+	)
+
+	ui.Watch(a.stsSel.Get, func(sel, _ string) {
+		if sel == "" {
+			return
+		}
+		for _, st := range a.snapshot.Peek().StatefulSets {
+			if st.Namespace+"/"+st.Name == sel {
+				a.openInspector("StatefulSet", st.Namespace, st.Name, st.RawJSON, nil, st.DesiredReplicas)
+				break
+			}
+		}
+	})
+
+	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
+		ui.Table(itemsFn, func(st kube.StatefulSetItem) string { return st.Namespace + "/" + st.Name }, cols, func(st kube.StatefulSetItem, col int) {
+			switch col {
+			case 0:
+				cellText(st.Namespace, stMuted)
+			case 1:
+				cellText(st.Name, s.FontWeight(s.Medium))
+			case 2:
+				colr := s.Palette.Success
+				if st.ReadyReplicas < st.DesiredReplicas {
+					colr = s.Palette.Warning
+				}
+				cellText(st.Ready, stMono, s.TextColor(colr), s.FontWeight(s.Semibold))
+			case 3:
+				cellText(fmt.Sprintf("%d", st.DesiredReplicas), stMono)
+			case 4:
+				cellText(st.Age, stMuted)
+			}
+		}).Label(a.t("sec.statefulsets")).RowLabel(func(st kube.StatefulSetItem) string {
+			return fmt.Sprintf("%s/%s, %s", st.Namespace, st.Name, st.Ready)
+		}).RoundRows().Sort(a.stsSort).Select(a.stsSel).OnActivate(func(st kube.StatefulSetItem) {
+			a.openInspector("StatefulSet", st.Namespace, st.Name, st.RawJSON, nil, st.DesiredReplicas)
+		}).CellMenu(func(m *ui.Menu, st kube.StatefulSetItem, _ int) {
+			m.Item(a.t("menu.scaleReplicas")).OnClick(func() {
+				a.openScaleModal("StatefulSet", st.Namespace, st.Name, st.DesiredReplicas)
+			})
+			m.Item(a.t("menu.rolloutRestart")).OnClick(func() {
+				a.confirmRestartWorkload("StatefulSet", st.Namespace, st.Name)
+			})
+			m.Item(a.t("common.editApply")).OnClick(func() {
+				a.openEditYAMLModal(st.RawJSON)
+			})
+			m.Separator()
+			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(st.Name, "StatefulSet") })
+			m.Item(a.t("menu.deleteSTS")).Danger().OnClick(func() {
+				a.confirmDeleteResource("StatefulSet", st.Namespace, st.Name)
+			})
+		}).Style(s.Width(s.Fill), s.Grow(1))
+	}, func() {
+		a.emptyStateView(iconStatefulSets, a.t("sec.statefulsets"), a.t("empty.statefulsets"), false, "", nil)
+	})
+}
+
+func (a *App) daemonSetsView() {
+	cols := []ui.TableColumn{
+		{Title: a.t("col.namespace"), ID: "ns", Width: 140, MinWidth: 85, Sortable: true},
+		{Title: a.t("col.name"), ID: "name", Width: 210, MinWidth: 120, Sortable: true},
+		{Title: a.t("col.desired"), ID: "desired", Width: 75, MinWidth: 55, Align: s.End, Sortable: true},
+		{Title: a.t("col.current"), ID: "current", Width: 75, MinWidth: 55, Align: s.End, Sortable: true},
+		{Title: a.t("col.ready"), ID: "ready", Width: 75, MinWidth: 55, Align: s.End, Sortable: true},
+		{Title: a.t("col.available"), ID: "avail", Width: 80, MinWidth: 60, Align: s.End, Sortable: true},
+		{Title: a.t("col.nodeSelector"), ID: "sel", Width: 0, MinWidth: 130, Sortable: true},
+		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
+	}
+
+	itemsFn := func() []kube.DaemonSetItem {
+		var out []kube.DaemonSetItem
+		for _, ds := range a.snapshot.Get().DaemonSets {
+			if a.matches(ds.Namespace, ds.Name, ds.Namespace, ds.NodeSelector) {
+				out = append(out, ds)
+			}
+		}
+		ord := a.dsSort.Get()
+		slices.SortFunc(out, func(x, y kube.DaemonSetItem) int {
+			var c int
+			switch ord.Column {
+			case "ns":
+				c = cmp.Compare(x.Namespace, y.Namespace)
+			case "desired":
+				c = cmp.Compare(x.Desired, y.Desired)
+			case "current":
+				c = cmp.Compare(x.Current, y.Current)
+			case "ready":
+				c = cmp.Compare(x.Ready, y.Ready)
+			case "avail":
+				c = cmp.Compare(x.Available, y.Available)
+			case "sel":
+				c = cmp.Compare(x.NodeSelector, y.NodeSelector)
+			case "age":
+				c = y.CreatedAt.Compare(x.CreatedAt)
+			default:
+				c = cmp.Compare(x.Name, y.Name)
+			}
+			return applySortDir(c, ord.Descending)
+		})
+		return out
+	}
+
+	sectionHeader(sectionDaemonSets, a.t("sec.daemonsets"),
+		func() int { return len(itemsFn()) },
+		func() int { return len(a.snapshot.Get().DaemonSets) },
+	)
+
+	ui.Watch(a.dsSel.Get, func(sel, _ string) {
+		if sel == "" {
+			return
+		}
+		for _, ds := range a.snapshot.Peek().DaemonSets {
+			if ds.Namespace+"/"+ds.Name == sel {
+				a.openInspector("DaemonSet", ds.Namespace, ds.Name, ds.RawJSON, nil, 0)
+				break
+			}
+		}
+	})
+
+	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
+		ui.Table(itemsFn, func(ds kube.DaemonSetItem) string { return ds.Namespace + "/" + ds.Name }, cols, func(ds kube.DaemonSetItem, col int) {
+			switch col {
+			case 0:
+				cellText(ds.Namespace, stMuted)
+			case 1:
+				cellText(ds.Name, s.FontWeight(s.Medium))
+			case 2:
+				cellText(fmt.Sprintf("%d", ds.Desired), stMono)
+			case 3:
+				cellText(fmt.Sprintf("%d", ds.Current), stMono)
+			case 4:
+				colr := s.Palette.Success
+				if ds.Ready < ds.Desired {
+					colr = s.Palette.Warning
+				}
+				cellText(fmt.Sprintf("%d", ds.Ready), stMono, s.TextColor(colr), s.FontWeight(s.Semibold))
+			case 5:
+				cellText(fmt.Sprintf("%d", ds.Available), stMono)
+			case 6:
+				cellText(ds.NodeSelector, stMuted)
+			case 7:
+				cellText(ds.Age, stMuted)
+			}
+		}).Label(a.t("sec.daemonsets")).RowLabel(func(ds kube.DaemonSetItem) string {
+			return fmt.Sprintf("%s/%s, %d/%d", ds.Namespace, ds.Name, ds.Ready, ds.Desired)
+		}).RoundRows().Sort(a.dsSort).Select(a.dsSel).OnActivate(func(ds kube.DaemonSetItem) {
+			a.openInspector("DaemonSet", ds.Namespace, ds.Name, ds.RawJSON, nil, 0)
+		}).CellMenu(func(m *ui.Menu, ds kube.DaemonSetItem, _ int) {
+			m.Item(a.t("menu.rolloutRestart")).OnClick(func() {
+				a.confirmRestartWorkload("DaemonSet", ds.Namespace, ds.Name)
+			})
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(ds.RawJSON) })
+			m.Separator()
+			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(ds.Name, "DaemonSet") })
+			m.Item(a.t("menu.deleteDS")).Danger().OnClick(func() {
+				a.confirmDeleteResource("DaemonSet", ds.Namespace, ds.Name)
+			})
+		}).Style(s.Width(s.Fill), s.Grow(1))
+	}, func() {
+		a.emptyStateView(iconDaemonSets, a.t("sec.daemonsets"), a.t("empty.daemonsets"), false, "", nil)
+	})
+}
+
+func (a *App) jobsView() {
+	cols := []ui.TableColumn{
+		{Title: a.t("col.namespace"), ID: "ns", Width: 140, MinWidth: 85, Sortable: true},
+		{Title: a.t("col.name"), ID: "name", Width: 0, MinWidth: 170, Sortable: true},
+		{Title: a.t("col.status"), ID: "status", Width: 130, MinWidth: 95, Sortable: true},
+		{Title: a.t("col.completions"), ID: "comp", Width: 105, MinWidth: 75, Align: s.Center, Sortable: true},
+		{Title: a.t("col.duration"), ID: "dur", Width: 100, MinWidth: 70, Align: s.End, Sortable: true},
+		{Title: a.t("col.age"), ID: "age", Width: 75, MinWidth: 55, Align: s.End, Sortable: true},
+	}
+
+	itemsFn := func() []kube.JobItem {
+		var out []kube.JobItem
+		for _, j := range a.snapshot.Get().Jobs {
+			if a.matches(j.Namespace, j.Name, j.Namespace, j.Status) {
+				out = append(out, j)
+			}
+		}
+		ord := a.jobSort.Get()
+		slices.SortFunc(out, func(x, y kube.JobItem) int {
+			var c int
+			switch ord.Column {
+			case "ns":
+				c = cmp.Compare(x.Namespace, y.Namespace)
+			case "status":
+				c = cmp.Compare(x.Status, y.Status)
+			case "comp":
+				c = cmp.Compare(x.Succeeded, y.Succeeded)
+			case "dur":
+				c = cmp.Compare(x.Duration, y.Duration)
+			case "age":
+				c = y.CreatedAt.Compare(x.CreatedAt)
+			default:
+				c = cmp.Compare(x.Name, y.Name)
+			}
+			return applySortDir(c, ord.Descending)
+		})
+		return out
+	}
+
+	sectionHeader(sectionJobs, a.t("sec.jobs"),
+		func() int { return len(itemsFn()) },
+		func() int { return len(a.snapshot.Get().Jobs) },
+	)
+
+	ui.Watch(a.jobSel.Get, func(sel, _ string) {
+		if sel == "" {
+			return
+		}
+		for _, j := range a.snapshot.Peek().Jobs {
+			if j.Namespace+"/"+j.Name == sel {
+				a.openInspector("Job", j.Namespace, j.Name, j.RawJSON, nil, 0)
+				break
+			}
+		}
+	})
+
+	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
+		ui.Table(itemsFn, func(j kube.JobItem) string { return j.Namespace + "/" + j.Name }, cols, func(j kube.JobItem, col int) {
+			switch col {
+			case 0:
+				cellText(j.Namespace, stMuted)
+			case 1:
+				cellText(j.Name, s.FontWeight(s.Medium))
+			case 2:
+				statusCell(j.Status)
+			case 3:
+				cellText(j.Completions, stMono)
+			case 4:
+				cellText(j.Duration, stMono)
+			case 5:
+				cellText(j.Age, stMuted)
+			}
+		}).Label(a.t("sec.jobs")).RowLabel(func(j kube.JobItem) string {
+			return fmt.Sprintf("%s/%s, %s, %s", j.Namespace, j.Name, j.Status, j.Completions)
+		}).RoundRows().Sort(a.jobSort).Select(a.jobSel).OnActivate(func(j kube.JobItem) {
+			a.openInspector("Job", j.Namespace, j.Name, j.RawJSON, nil, 0)
+		}).CellMenu(func(m *ui.Menu, j kube.JobItem, _ int) {
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(j.RawJSON) })
+			m.Separator()
+			m.Item(a.t("menu.copyJobName")).OnClick(func() { a.copyText(j.Name, "Job") })
+			m.Item(a.t("menu.deleteJob")).Danger().OnClick(func() {
+				a.confirmDeleteResource("Job", j.Namespace, j.Name)
+			})
+		}).Style(s.Width(s.Fill), s.Grow(1))
+	}, func() {
+		a.emptyStateView(iconJobs, a.t("sec.jobs"), a.t("empty.jobs"), false, "", nil)
+	})
+}
+
+func (a *App) cronJobsView() {
+	cols := []ui.TableColumn{
+		{Title: a.t("col.namespace"), ID: "ns", Width: 140, MinWidth: 85, Sortable: true},
+		{Title: a.t("col.name"), ID: "name", Width: 0, MinWidth: 160, Sortable: true},
+		{Title: a.t("col.schedule"), ID: "sched", Width: 145, MinWidth: 100, Sortable: true},
+		{Title: a.t("col.state"), ID: "susp", Width: 118, MinWidth: 90, Sortable: true},
+		{Title: a.t("col.active"), ID: "active", Width: 75, MinWidth: 55, Align: s.End, Sortable: true},
+		{Title: a.t("col.lastSchedule"), ID: "last", Width: 115, MinWidth: 85, Align: s.End, Sortable: true},
+		{Title: a.t("col.age"), ID: "age", Width: 75, MinWidth: 55, Align: s.End, Sortable: true},
+	}
+
+	itemsFn := func() []kube.CronJobItem {
+		var out []kube.CronJobItem
+		for _, cj := range a.snapshot.Get().CronJobs {
+			if a.matches(cj.Namespace, cj.Name, cj.Namespace, cj.Schedule) {
+				out = append(out, cj)
+			}
+		}
+		ord := a.cjSort.Get()
+		slices.SortFunc(out, func(x, y kube.CronJobItem) int {
+			var c int
+			switch ord.Column {
+			case "ns":
+				c = cmp.Compare(x.Namespace, y.Namespace)
+			case "sched":
+				c = cmp.Compare(x.Schedule, y.Schedule)
+			case "susp":
+				if x.Suspend != y.Suspend {
+					if x.Suspend {
+						c = 1
+					} else {
+						c = -1
+					}
+				}
+			case "active":
+				c = cmp.Compare(x.Active, y.Active)
+			case "last":
+				c = cmp.Compare(x.LastSchedule, y.LastSchedule)
+			case "age":
+				c = y.CreatedAt.Compare(x.CreatedAt)
+			default:
+				c = cmp.Compare(x.Name, y.Name)
+			}
+			return applySortDir(c, ord.Descending)
+		})
+		return out
+	}
+
+	sectionHeader(sectionCronJobs, a.t("sec.cronjobs"),
+		func() int { return len(itemsFn()) },
+		func() int { return len(a.snapshot.Get().CronJobs) },
+	)
+
+	ui.Watch(a.cjSel.Get, func(sel, _ string) {
+		if sel == "" {
+			return
+		}
+		for _, cj := range a.snapshot.Peek().CronJobs {
+			if cj.Namespace+"/"+cj.Name == sel {
+				a.openInspectorState(inspectorState{
+					Kind:      "CronJob",
+					Namespace: cj.Namespace,
+					Name:      cj.Name,
+					RawJSON:   cj.RawJSON,
+					Suspended: cj.Suspend,
+				})
+				break
+			}
+		}
+	})
+
+	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
+		ui.Table(itemsFn, func(cj kube.CronJobItem) string { return cj.Namespace + "/" + cj.Name }, cols, func(cj kube.CronJobItem, col int) {
+			switch col {
+			case 0:
+				cellText(cj.Namespace, stMuted)
+			case 1:
+				cellText(cj.Name, s.FontWeight(s.Medium))
+			case 2:
+				cellText(cj.Schedule, stMono)
+			case 3:
+				if cj.Suspend {
+					statusPill(a.t("state.suspended"), s.Palette.Warning)
+				} else {
+					statusPill(a.t("state.active"), s.Palette.Success)
+				}
+			case 4:
+				cellText(fmt.Sprintf("%d", cj.Active), stMono)
+			case 5:
+				cellText(cj.LastSchedule, stMuted)
+			case 6:
+				cellText(cj.Age, stMuted)
+			}
+		}).Label(a.t("sec.cronjobs")).RowLabel(func(cj kube.CronJobItem) string {
+			return fmt.Sprintf("%s/%s, %s", cj.Namespace, cj.Name, cj.Schedule)
+		}).RoundRows().Sort(a.cjSort).Select(a.cjSel).OnActivate(func(cj kube.CronJobItem) {
+			a.openInspectorState(inspectorState{
+				Kind:      "CronJob",
+				Namespace: cj.Namespace,
+				Name:      cj.Name,
+				RawJSON:   cj.RawJSON,
+				Suspended: cj.Suspend,
+			})
+		}).CellMenu(func(m *ui.Menu, cj kube.CronJobItem, _ int) {
+			m.Item(a.t("menu.triggerJob")).OnClick(func() {
+				a.triggerCronJobAction(cj.Namespace, cj.Name)
+			})
+			if cj.Suspend {
+				m.Item(a.t("menu.resumeCJ")).OnClick(func() {
+					a.toggleCronJobSuspend(cj.Namespace, cj.Name, false)
+				})
+			} else {
+				m.Item(a.t("menu.suspendCJ")).OnClick(func() {
+					a.toggleCronJobSuspend(cj.Namespace, cj.Name, true)
+				})
+			}
+			m.Separator()
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(cj.RawJSON) })
+			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(cj.Name, "CronJob") })
+			m.Separator()
+			m.Item(a.t("menu.deleteCJ")).Danger().OnClick(func() {
+				a.confirmDeleteResource("CronJob", cj.Namespace, cj.Name)
+			})
+		}).Style(s.Width(s.Fill), s.Grow(1))
+	}, func() {
+		a.emptyStateView(iconCronJobs, a.t("sec.cronjobs"), a.t("empty.cronjobs"), false, "", nil)
+	})
+}
+
+func (a *App) eventsView() {
+	cols := []ui.TableColumn{
+		{Title: a.t("col.type"), ID: "type", Width: 112, MinWidth: 85, Sortable: true},
+		{Title: a.t("col.reason"), ID: "reason", Width: 145, MinWidth: 95, Sortable: true},
+		{Title: a.t("col.namespace"), ID: "ns", Width: 125, MinWidth: 80, Sortable: true},
+		{Title: a.t("col.object"), ID: "object", Width: 210, MinWidth: 120, Sortable: true},
+		{Title: a.t("col.count"), ID: "count", Width: 65, MinWidth: 50, Align: s.End, Sortable: true},
+		{Title: a.t("col.message"), ID: "msg", Width: 0, MinWidth: 180, Sortable: true},
+		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
+	}
+
+	itemsFn := func() []kube.EventItem {
+		var out []kube.EventItem
+		for _, ev := range a.snapshot.Get().Events {
+			if a.matches(ev.Namespace, ev.Type, ev.Reason, ev.Namespace, ev.Object, ev.Message) {
+				out = append(out, ev)
+			}
+		}
+		ord := a.evtSort.Get()
+		slices.SortFunc(out, func(x, y kube.EventItem) int {
+			var c int
+			switch ord.Column {
+			case "type":
+				c = cmp.Compare(x.Type, y.Type)
+			case "reason":
+				c = cmp.Compare(x.Reason, y.Reason)
+			case "ns":
+				c = cmp.Compare(x.Namespace, y.Namespace)
+			case "object":
+				c = cmp.Compare(x.Object, y.Object)
+			case "count":
+				c = cmp.Compare(x.Count, y.Count)
+			case "msg":
+				c = cmp.Compare(x.Message, y.Message)
+			default:
+				c = y.Timestamp.Compare(x.Timestamp)
+			}
+			return applySortDir(c, ord.Descending)
+		})
+		return out
+	}
+
+	sectionHeader(sectionEvents, a.t("sec.events"),
+		func() int { return len(itemsFn()) },
+		func() int { return len(a.snapshot.Get().Events) },
+	)
+
+	ui.Watch(a.evtSel.Get, func(sel, _ string) {
+		if sel == "" {
+			return
+		}
+		for _, ev := range a.snapshot.Peek().Events {
+			if ev.Key == sel {
+				a.openInspector("Event", ev.Namespace, ev.Object, ev.RawJSON, nil, 0)
+				break
+			}
+		}
+	})
+
+	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
+		ui.Table(itemsFn, func(ev kube.EventItem) string { return ev.Key }, cols, func(ev kube.EventItem, col int) {
+			switch col {
+			case 0:
+				statusCell(ev.Type)
+			case 1:
+				cellText(ev.Reason, s.FontWeight(s.Medium))
+			case 2:
+				cellText(ev.Namespace, stMuted)
+			case 3:
+				cellText(ev.Object, stMuted)
+			case 4:
+				cellText(fmt.Sprintf("%d", ev.Count), stMono)
+			case 5:
+				cellText(ev.Message, stMuted)
+			case 6:
+				cellText(ev.Age, stMuted)
+			}
+		}).Label(a.t("sec.events")).RowLabel(func(ev kube.EventItem) string {
+			return fmt.Sprintf("%s %s, %s/%s: %s", ev.Type, ev.Reason, ev.Namespace, ev.Object, ev.Message)
+		}).RoundRows().Sort(a.evtSort).Select(a.evtSel).OnActivate(func(ev kube.EventItem) {
+			a.openInspector("Event", ev.Namespace, ev.Object, ev.RawJSON, nil, 0)
+		}).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
+			m.Item(a.t("menu.copyMessage")).OnClick(func() { a.copyText(ev.Message, "Event") })
+			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyText(kube.JSONToYAML(ev.RawJSON, true), "YAML") })
+		}).Style(s.Width(s.Fill), s.Grow(1))
+	}, func() {
+		a.emptyStateView(iconEvents, a.t("sec.events"), a.t("empty.events"), false, "", nil)
+	})
+}
