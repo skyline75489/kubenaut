@@ -95,28 +95,31 @@ func statusCell(status string) {
 }
 
 func sectionHeader(sec int, title string, shownFn, totalFn func() int, right ...func()) {
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-		ui.Icon(sectionIcon(sec)).AccessHidden(true).Style(s.Size(18, 18), s.TextColor(s.Palette.Accent), s.NoShrink(true))
-		ui.Text(title).Role(ui.RoleHeading).Level(1).Style(stSecTitle, s.SingleLine(true))
-		if shownFn != nil {
-			ui.Badge(func() string {
-				shown := shownFn()
-				if totalFn != nil {
-					total := totalFn()
-					if shown != total {
-						return fmt.Sprintf("%d / %d", shown, total)
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(140)).Children(func() {
+			ui.Icon(sectionIcon(sec)).AccessHidden(true).Style(s.Size(18, 18), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+			ui.Text(title).Role(ui.RoleHeading).Level(1).Style(stSecTitle, s.SingleLine(true), s.MinWidth(0)).TooltipTruncated()
+			if shownFn != nil {
+				ui.Badge(func() string {
+					shown := shownFn()
+					if totalFn != nil {
+						total := totalFn()
+						if shown != total {
+							return fmt.Sprintf("%d / %d", shown, total)
+						}
+					}
+					return fmt.Sprintf("%d", shown)
+				})
+			}
+		})
+		if len(right) > 0 {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+				for _, fn := range right {
+					if fn != nil {
+						fn()
 					}
 				}
-				return fmt.Sprintf("%d", shown)
 			})
-		}
-		if len(right) > 0 {
-			ui.Spacer()
-			for _, fn := range right {
-				if fn != nil {
-					fn()
-				}
-			}
 		}
 	})
 }

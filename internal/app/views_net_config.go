@@ -1212,43 +1212,54 @@ func (a *App) crdInstancesView() {
 		a.openNewYAMLModal(tmpl)
 	}
 
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-		ui.Button(a.t("btn.allCRDs")).OnClick(func() {
-			a.activeCRD.Set(nil)
-			a.closeInspector()
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(220)).Children(func() {
+			ui.Button(a.t("btn.allCRDs")).Style(s.NoShrink(true)).OnClick(func() {
+				a.activeCRD.Set(nil)
+				a.closeInspector()
+			})
+
+			ui.Icon(iconCRDs).AccessHidden(true).Style(s.Size(17, 17), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+
+			ui.Text(func() string {
+				c := a.activeCRD.Get()
+				if c == nil {
+					return ""
+				}
+				return c.Kind
+			}).Role(ui.RoleHeading).Level(1).Style(stSecTitle, s.SingleLine(true), s.MinWidth(0)).TooltipTruncated()
+
+			ui.Row().Style(
+				s.Padding(2, 8),
+				s.Radius(999),
+				s.Background(s.Palette.SurfaceHover),
+				s.Align(s.Center),
+				s.MinWidth(0),
+				s.Shrink(1),
+			).Children(func() {
+				ui.Text(func() string {
+					c := a.activeCRD.Get()
+					if c == nil {
+						return ""
+					}
+					return fmt.Sprintf("%s/%s · %s", c.Group, c.Version, c.Scope)
+				}).Style(stSmallMute, stMono, s.SingleLine(true), s.MinWidth(0)).TooltipTruncated()
+			})
+
+			ui.Show(a.crdInstLoading.Get, func() {
+				ui.Spinner().Label(a.t("a11y.loading")).Style(s.Size(15, 15), s.NoShrink(true))
+			})
 		})
 
-		ui.Icon(iconCRDs).AccessHidden(true).Style(s.Size(17, 17), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+			ui.Button(a.t("btn.refreshInstances")).Style(s.NoShrink(true)).OnClick(func() {
+				if c := a.activeCRD.Peek(); c != nil {
+					a.loadCRDInstances(*c)
+				}
+			})
 
-		ui.Text(func() string {
-			c := a.activeCRD.Get()
-			if c == nil {
-				return ""
-			}
-			return c.Kind
-		}).Role(ui.RoleHeading).Level(1).Style(stSecTitle)
-
-		ui.Badge(func() string {
-			c := a.activeCRD.Get()
-			if c == nil {
-				return ""
-			}
-			return fmt.Sprintf("%s/%s · %s", c.Group, c.Version, c.Scope)
+			ui.PrimaryButton(a.t("btn.createInstanceYAML")).Style(s.NoShrink(true)).OnClick(createInst)
 		})
-
-		ui.Show(a.crdInstLoading.Get, func() {
-			ui.Spinner().Label(a.t("a11y.loading")).Style(s.Size(15, 15))
-		})
-
-		ui.Spacer()
-
-		ui.Button(a.t("btn.refreshInstances")).OnClick(func() {
-			if c := a.activeCRD.Peek(); c != nil {
-				a.loadCRDInstances(*c)
-			}
-		})
-
-		ui.PrimaryButton(a.t("btn.createInstanceYAML")).OnClick(createInst)
 	})
 
 	ui.Show(func() bool { return a.crdInstErr.Get() != "" }, func() {

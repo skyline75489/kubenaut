@@ -1456,3 +1456,65 @@ func TestInspectorResourceEventsTab(t *testing.T) {
 		t.Fatalf("untracked signal reads in resource events inspector test: %v", untracked)
 	}
 }
+
+func TestCRDInstancesHeaderResize(t *testing.T) {
+	now := time.Now()
+	crd := kube.CRDItem{
+		Name:      "backendtrafficpolicies.gateway.envoyproxy.io",
+		Group:     "gateway.envoyproxy.io",
+		Version:   "v1alpha1",
+		Kind:      "BackendTrafficPolicy",
+		Plural:    "backendtrafficpolicies",
+		Scope:     "Namespaced",
+		CreatedAt: now,
+		Age:       "5d",
+		RawJSON:   `{"kind":"CustomResourceDefinition"}`,
+	}
+	a := New(nil, nil)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "default"},
+		FetchedAt:  now,
+		CRDs:       []kube.CRDItem{crd},
+	})
+	a.section.Set(sectionCRDs)
+	a.activeCRD.Set(&crd)
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+
+	for _, w := range []float32{1280, 960, 820, 720, 1440} {
+		tester.Resize(w, 820)
+		tester.Frame()
+		refRect, ok1 := tester.Find("Refresh Instances")
+		creRect, ok2 := tester.Find("+ Create Instance YAML…")
+		if !ok1 || !ok2 {
+			t.Fatalf("width=%.0f: expected Refresh Instances (ok=%v) and + Create Instance YAML… (ok=%v)", w, ok1, ok2)
+		}
+		if refRect.X+refRect.W > w || creRect.X+creRect.W > w {
+			t.Errorf("width=%.0f: header buttons overflow right edge! Refresh=%+v Create=%+v", w, refRect, creRect)
+		}
+	}
+
+	// Widening the sidebar should also keep both buttons strictly inside the window bounds
+	tester.Resize(900, 820)
+	a.sidebarWidth.Set(320)
+	tester.Frame()
+	if refRect, ok := tester.Find("Refresh Instances"); !ok || refRect.X+refRect.W > 900 {
+		t.Fatalf("expected Refresh Instances inside bounds with wide sidebar, ok=%v rect=%+v", ok, refRect)
+	}
+	if creRect, ok := tester.Find("+ Create Instance YAML…"); !ok || creRect.X+creRect.W > 900 {
+		t.Fatalf("expected + Create Instance YAML… inside bounds with wide sidebar, ok=%v rect=%+v", ok, creRect)
+	}
+
+	// CRD definitions header ("Browse Selected CRD") should also never overflow on narrow widths
+	a.activeCRD.Set(nil)
+	tester.Resize(760, 820)
+	tester.Frame()
+	if browseRect, ok := tester.Find("Browse Selected CRD"); !ok || browseRect.X+browseRect.W > 760 {
+		t.Fatalf("expected Browse Selected CRD button inside narrow window bounds, ok=%v rect=%+v", ok, browseRect)
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in CRD header resize test: %v", untracked)
+	}
+}
