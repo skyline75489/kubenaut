@@ -113,6 +113,13 @@ func (a *App) View() {
 		}
 	})
 
+	// Clear drill-down return state when user manually removes the smart filter token.
+	ui.Watch(a.search.Get, func(cur, _ string) {
+		if ret := a.drillReturn.Peek(); ret != nil && !parseSmartQuery(cur).HasScope() {
+			a.drillReturn.Set(nil)
+		}
+	})
+
 	// Clean up temp file & watcher if External Editor dialog is dismissed via Escape/backdrop.
 	ui.Watch(a.extEditOpen.Get, func(open, prev bool) {
 		if prev && !open {
@@ -213,7 +220,7 @@ func (a *App) topBarView() {
 			a.contextSwitcherView()
 
 			ui.Show(func() bool { return a.activeServer.Get() != "" }, func() {
-				ui.Text(a.activeServer).Style(stSmallMute, s.SingleLine(true), s.MaxWidth(170)).TooltipTruncated()
+				ui.Text(a.activeServer).Style(stSmallMute, s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.MaxWidth(170)).TooltipTruncated()
 			})
 
 			ui.Spacer()
@@ -232,22 +239,24 @@ func (a *App) topBarView() {
 					return fmt.Sprintf("⇄ %d", activePFCount())
 				}).Label(func() string {
 					return a.tf("a11y.portForwardsBtn", activePFCount())
-				}).OnClick(func() {
+				}).Style(s.NoShrink(true)).OnClick(func() {
 					a.selectSection(sectionPortForwards)
 				}).Tooltip(a.t("topbar.forwardsTip"))
 			})
 
 			ui.Select(a.namespace, a.allNamespaces).
 				Label(a.t("a11y.namespaceFilter")).
-				Style(s.Width(150)).
+				Style(s.Width(145), s.MinWidth(100), s.Shrink(1)).
 				Tooltip(a.t("topbar.filterNSTip"))
 
-			ui.SearchField(a.search).
-				Placeholder(a.tf("topbar.searchPh", ui.ShortcutText(ui.Cmd, ui.KeyK))).
-				Label(a.t("a11y.searchResources")).
+			a.searchField(
+				a.search,
+				a.tf("topbar.searchPh", ui.ShortcutText(ui.Cmd, ui.KeyK)),
+				a.t("a11y.searchResources"),
+				s.Width(195), s.MinWidth(115), s.Shrink(1),
+			).
 				KeyShortcuts(ui.Cmd, ui.KeyK).
 				KeyShortcuts(ui.Cmd, ui.KeyF).
-				Style(s.Width(185)).
 				Ref(&a.searchEl)
 
 			ui.Button("").
@@ -329,13 +338,31 @@ func (a *App) sidebarView() {
 							return func() int { return fn(a.snapshot.Get()) }
 						}
 
+						hasSmart := func() bool { return parseSmartQuery(a.search.Get()).HasScope() }
+
 						ui.Text(a.t("nav.group.cluster")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(4, 10, 2, 10)))
 						navBtn(sectionOverview, a.t("nav.overview"), nil)
-						navBtn(sectionNodes, a.t("nav.nodes"), snapCount(func(sn *kube.ClusterSnapshot) int { return len(sn.Nodes) }))
+						navBtn(sectionNodes, a.t("nav.nodes"), snapCount(func(sn *kube.ClusterSnapshot) int {
+							if !hasSmart() {
+								return len(sn.Nodes)
+							}
+							cnt := 0
+							for _, n := range sn.Nodes {
+								if a.matchNode(sn, n) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
 						navBtn(sectionEvents, a.t("nav.events"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, ev := range sn.Events {
-								if a.matchesNS(ev.Namespace) {
+								if smart {
+									if a.matchEvent(sn, ev) {
+										cnt++
+									}
+								} else if a.matchesNS(ev.Namespace) {
 									cnt++
 								}
 							}
@@ -346,8 +373,13 @@ func (a *App) sidebarView() {
 						ui.Text(a.t("nav.group.workloads")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
 						navBtn(sectionPods, a.t("nav.pods"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, p := range sn.Pods {
-								if a.matchesNS(p.Namespace) {
+								if smart {
+									if a.matchPod(sn, p) {
+										cnt++
+									}
+								} else if a.matchesNS(p.Namespace) {
 									cnt++
 								}
 							}
@@ -355,8 +387,13 @@ func (a *App) sidebarView() {
 						}))
 						navBtn(sectionDeployments, a.t("nav.deployments"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, d := range sn.Deployments {
-								if a.matchesNS(d.Namespace) {
+								if smart {
+									if a.matchDeployment(sn, d) {
+										cnt++
+									}
+								} else if a.matchesNS(d.Namespace) {
 									cnt++
 								}
 							}
@@ -364,8 +401,13 @@ func (a *App) sidebarView() {
 						}))
 						navBtn(sectionStatefulSets, a.t("nav.statefulsets"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, st := range sn.StatefulSets {
-								if a.matchesNS(st.Namespace) {
+								if smart {
+									if a.matchStatefulSet(sn, st) {
+										cnt++
+									}
+								} else if a.matchesNS(st.Namespace) {
 									cnt++
 								}
 							}
@@ -373,8 +415,13 @@ func (a *App) sidebarView() {
 						}))
 						navBtn(sectionDaemonSets, a.t("nav.daemonsets"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, ds := range sn.DaemonSets {
-								if a.matchesNS(ds.Namespace) {
+								if smart {
+									if a.matchDaemonSet(sn, ds) {
+										cnt++
+									}
+								} else if a.matchesNS(ds.Namespace) {
 									cnt++
 								}
 							}
@@ -382,8 +429,13 @@ func (a *App) sidebarView() {
 						}))
 						navBtn(sectionJobs, a.t("nav.jobs"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, j := range sn.Jobs {
-								if a.matchesNS(j.Namespace) {
+								if smart {
+									if a.matchJob(sn, j) {
+										cnt++
+									}
+								} else if a.matchesNS(j.Namespace) {
 									cnt++
 								}
 							}
@@ -391,8 +443,13 @@ func (a *App) sidebarView() {
 						}))
 						navBtn(sectionCronJobs, a.t("nav.cronjobs"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, cj := range sn.CronJobs {
-								if a.matchesNS(cj.Namespace) {
+								if smart {
+									if a.matchCronJob(sn, cj) {
+										cnt++
+									}
+								} else if a.matchesNS(cj.Namespace) {
 									cnt++
 								}
 							}
@@ -402,8 +459,13 @@ func (a *App) sidebarView() {
 						ui.Text(a.t("nav.group.netStorage")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
 						navBtn(sectionServices, a.t("nav.services"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, sv := range sn.Services {
-								if a.matchesNS(sv.Namespace) {
+								if smart {
+									if a.matchService(sn, sv) {
+										cnt++
+									}
+								} else if a.matchesNS(sv.Namespace) {
 									cnt++
 								}
 							}
@@ -411,8 +473,13 @@ func (a *App) sidebarView() {
 						}))
 						navBtn(sectionIngresses, a.t("nav.ingresses"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, ing := range sn.Ingresses {
-								if a.matchesNS(ing.Namespace) {
+								if smart {
+									if a.matchIngress(sn, ing) {
+										cnt++
+									}
+								} else if a.matchesNS(ing.Namespace) {
 									cnt++
 								}
 							}
@@ -420,20 +487,41 @@ func (a *App) sidebarView() {
 						}))
 						navBtn(sectionGateways, a.t("nav.gateways"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, gw := range sn.Gateways {
-								if a.matchesNS(gw.Namespace) {
+								if smart {
+									if a.matchGateway(sn, gw) {
+										cnt++
+									}
+								} else if a.matchesNS(gw.Namespace) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
 						navBtn(sectionPortForwards, a.t("nav.portForwards"), func() int {
-							return len(*a.portForwards.Get())
+							pfs := *a.portForwards.Get()
+							if !hasSmart() {
+								return len(pfs)
+							}
+							sn := a.snapshot.Get()
+							cnt := 0
+							for _, pf := range pfs {
+								if a.matchPortForward(sn, pf) {
+									cnt++
+								}
+							}
+							return cnt
 						})
 						navBtn(sectionPVCs, a.t("nav.pvcs"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, pvc := range sn.PVCs {
-								if a.matchesNS(pvc.Namespace) {
+								if smart {
+									if a.matchPVC(sn, pvc) {
+										cnt++
+									}
+								} else if a.matchesNS(pvc.Namespace) {
 									cnt++
 								}
 							}
@@ -443,8 +531,13 @@ func (a *App) sidebarView() {
 						ui.Text(a.t("nav.group.config")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
 						navBtn(sectionConfigMaps, a.t("nav.configmaps"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, cm := range sn.ConfigMaps {
-								if a.matchesNS(cm.Namespace) {
+								if smart {
+									if a.matchConfigMap(sn, cm) {
+										cnt++
+									}
+								} else if a.matchesNS(cm.Namespace) {
 									cnt++
 								}
 							}
@@ -452,8 +545,13 @@ func (a *App) sidebarView() {
 						}))
 						navBtn(sectionSecrets, a.t("nav.secrets"), snapCount(func(sn *kube.ClusterSnapshot) int {
 							cnt := 0
+							smart := hasSmart()
 							for _, sec := range sn.Secrets {
-								if a.matchesNS(sec.Namespace) {
+								if smart {
+									if a.matchSecret(sn, sec) {
+										cnt++
+									}
+								} else if a.matchesNS(sec.Namespace) {
 									cnt++
 								}
 							}
@@ -462,9 +560,16 @@ func (a *App) sidebarView() {
 
 						ui.Text(a.t("nav.group.helm")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
 						navBtn(sectionHelmReleases, a.t("nav.helmReleases"), func() int {
+							rels := *a.helmReleases.Get()
+							smart := hasSmart()
+							sn := a.snapshot.Get()
 							cnt := 0
-							for _, r := range *a.helmReleases.Get() {
-								if a.matchesNS(r.Namespace) {
+							for _, r := range rels {
+								if smart {
+									if a.matchHelmRelease(sn, r) {
+										cnt++
+									}
+								} else if a.matchesNS(r.Namespace) {
 									cnt++
 								}
 							}
@@ -551,13 +656,114 @@ func (a *App) sidebarView() {
 }
 
 func (a *App) rightWorkspaceView() {
-	ui.Show(func() bool { return a.inspector.Get().Open }, func() {
-		ui.SplitVertical(a.inspectorHeight, a.mainSectionHost, a.inspectorView).
-			Second().
-			Limits(ui.SplitLimits{FirstMin: 150, SecondMin: 180}).
-			Reset(310).
-			Style(s.Width(s.Fill), s.Height(s.Fill))
-	}, a.mainSectionHost)
+	hostEl := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0))
+	hostSize := hostEl.Size()
+	clampInspector := func(h, totalH float32) float32 {
+		const (
+			minTop  float32 = 140
+			minInsp float32 = 170
+			maxInsp float32 = 700
+		)
+		maxAllowed := maxInsp
+		if totalH > minTop+minInsp+6 {
+			if avail := totalH - minTop - 6; avail < maxAllowed {
+				maxAllowed = avail
+			}
+		}
+		if h < minInsp {
+			h = minInsp
+		}
+		if h > maxAllowed {
+			h = maxAllowed
+		}
+		return h
+	}
+
+	hostEl.Children(func() {
+		// Keep mainSectionHost permanently mounted across Inspector open/close so
+		// resource tables preserve scroll offsets, column layouts, and keyboard focus.
+		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(140), s.Overflow(s.Clip)).Children(a.mainSectionHost)
+
+		ui.Show(func() bool { return a.inspector.Get().Open }, func() {
+			var (
+				dragging bool
+				startY   float32
+				startH   float32
+			)
+			hovered := ui.NewSignal(false)
+			dragActive := ui.NewSignal(false)
+
+			ui.Box().
+				Role(ui.RoleSplitter).
+				Label(a.t("a11y.inspectorDivider")).
+				Focusable().
+				Style(s.Dynamic(func() s.Attr {
+					col := s.Palette.Border
+					if hovered.Get() || dragActive.Get() {
+						col = s.Palette.Accent
+					}
+					return s.Of(
+						s.Width(s.Fill),
+						s.Height(5),
+						s.NoShrink(true),
+						s.Cursor(s.CursorResizeRow),
+						s.Background(s.Palette.Surface),
+						s.BorderWidth(1, 0, 0, 0),
+						s.BorderColor(col),
+					)
+				})).
+				OnHover(func(in bool) { hovered.Set(in) }).
+				OnPointer(func(e ui.PointerEvent) {
+					switch e.Kind {
+					case ui.PointerPress:
+						if e.Button != 0 {
+							return
+						}
+						if e.Clicks >= 2 {
+							a.inspectorHeight.Set(clampInspector(270, ui.Untrack(hostSize.Get).Height))
+							return
+						}
+						dragging = true
+						startY = e.Window.Y
+						startH = a.inspectorHeight.Peek()
+						dragActive.Set(true)
+					case ui.PointerMove:
+						if !dragging {
+							return
+						}
+						dy := startY - e.Window.Y
+						a.inspectorHeight.Set(clampInspector(startH+dy, ui.Untrack(hostSize.Get).Height))
+					case ui.PointerRelease, ui.PointerCancel:
+						dragging = false
+						dragActive.Set(false)
+					}
+				}).
+				OnKey(func(e ui.KeyEvent) bool {
+					const step float32 = 24
+					totalH := ui.Untrack(hostSize.Get).Height
+					switch e.Key {
+					case ui.KeyUp:
+						a.inspectorHeight.Set(clampInspector(a.inspectorHeight.Peek()+step, totalH))
+						return true
+					case ui.KeyDown:
+						a.inspectorHeight.Set(clampInspector(a.inspectorHeight.Peek()-step, totalH))
+						return true
+					case ui.KeyHome:
+						a.inspectorHeight.Set(clampInspector(700, totalH))
+						return true
+					case ui.KeyEnd:
+						a.inspectorHeight.Set(clampInspector(170, totalH))
+						return true
+					}
+					return false
+				})
+
+			ui.Box().Style(s.Dynamic(func() s.Attr {
+				h := clampInspector(a.inspectorHeight.Get(), hostSize.Get().Height)
+				return s.Of(s.Width(s.Fill), s.Height(h), s.NoShrink(true), s.Overflow(s.Clip))
+			})).Children(a.inspectorView)
+		})
+	})
 }
 
 func (a *App) mainSectionHost() {
@@ -590,6 +796,8 @@ func (a *App) mainSectionHost() {
 							ui.Button(a.t("common.retry")).OnClick(a.Refresh)
 						})
 					})
+
+					a.activeFilterBannerView()
 
 				ui.Show(func() bool { return a.section.Get() == sectionOverview }, a.overviewView)
 				ui.Show(func() bool { return a.section.Get() == sectionNodes }, a.nodesView)

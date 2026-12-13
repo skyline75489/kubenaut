@@ -80,11 +80,21 @@ func (a *App) currentSectionTitle() string {
 	}
 }
 
-// selectSection switches the active sidebar section and announces the change to assistive technology.
+// selectSection switches the active sidebar section, closes any open Inspector
+// panel so the detail drawer always matches the current resource view, clears
+// stale table selections, and announces the change to assistive technology.
 func (a *App) selectSection(id int) {
 	if a.section.Peek() == id {
+		if id == sectionCRDs && a.activeCRD.Peek() != nil {
+			a.closeInspector()
+			a.clearTableSelections()
+			a.activeCRD.Set(nil)
+			a.announce(ui.Untrack(a.currentSectionTitle))
+		}
 		return
 	}
+	a.closeInspector()
+	a.clearTableSelections()
 	a.section.Set(id)
 	a.announce(ui.Untrack(a.currentSectionTitle))
 }

@@ -101,6 +101,7 @@ func (a *App) SwitchToContext(ctxName string) {
 	a.helmReleases.Set(&emptyRels)
 	a.helmErr.Set("")
 	a.activeCRD.Set(nil)
+	a.drillReturn.Set(nil)
 	a.gwRouteKind.Set(a.t("gw.routes.all"))
 	if defNS := strings.TrimSpace(a.client.DefaultNamespace()); defNS != "" {
 		a.namespace.Set(defNS)
@@ -170,6 +171,7 @@ func (a *App) reloadKubeconfigSources(extraPaths []string, preferredCtx string, 
 	a.helmReleases.Set(&emptyRels)
 	a.helmErr.Set("")
 	a.activeCRD.Set(nil)
+	a.drillReturn.Set(nil)
 	a.gwRouteKind.Set(a.t("gw.routes.all"))
 	if defNS := strings.TrimSpace(newClient.DefaultNamespace()); defNS != "" {
 		a.namespace.Set(defNS)
@@ -480,10 +482,7 @@ func (a *App) contextSwitcherView() {
 
 			// Filter box when there are multiple contexts (> 3)
 			ui.Show(func() bool { return len(*a.contextsList.Get()) > 3 }, func() {
-				ui.SearchField(a.ctxPickerSearch).
-					Placeholder(a.t("ctx.filterPh")).
-					Label(a.t("a11y.filterContexts")).
-					Style(s.Width(s.Fill))
+				a.searchField(a.ctxPickerSearch, a.t("ctx.filterPh"), a.t("a11y.filterContexts"), s.Width(s.Fill))
 			})
 
 			filteredContexts := func() []kube.ContextInfo {

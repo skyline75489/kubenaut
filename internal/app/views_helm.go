@@ -25,9 +25,10 @@ func (a *App) helmReleasesView() {
 	}
 
 	itemsFn := func() []helm.ReleaseItem {
+		sn := a.snapshot.Get()
 		var out []helm.ReleaseItem
 		for _, r := range *a.helmReleases.Get() {
-			if a.matches(r.Namespace, r.Name, r.Namespace, r.Status, r.Chart, r.AppVersion, r.Description) {
+			if a.matchHelmRelease(sn, r) {
 				out = append(out, r)
 			}
 		}
@@ -62,7 +63,7 @@ func (a *App) helmReleasesView() {
 		func() int { return len(*a.helmReleases.Get()) },
 		func() {
 			ui.Button(a.t("btn.browseChartRepos")).OnClick(func() {
-				a.section.Set(sectionHelmRepos)
+				a.selectSection(sectionHelmRepos)
 			})
 			ui.PrimaryButton(a.t("btn.installChart")).OnClick(func() {
 				a.openInstallChartModal("", "", "")
@@ -89,7 +90,8 @@ func (a *App) helmReleasesView() {
 	})
 
 	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
-		ui.Table(itemsFn, func(r helm.ReleaseItem) string { return r.Namespace + "/" + r.Name }, cols, func(r helm.ReleaseItem, col int) {
+		keyFn := func(r helm.ReleaseItem) string { return r.Namespace + "/" + r.Name }
+		tb := ui.Table(itemsFn, keyFn, cols, func(r helm.ReleaseItem, col int) {
 			switch col {
 			case 0:
 				cellText(r.Namespace, stMuted)
@@ -111,8 +113,12 @@ func (a *App) helmReleasesView() {
 		}).Label(a.t("sec.helmReleases")).RowLabel(func(r helm.ReleaseItem) string {
 			return fmt.Sprintf("%s/%s, rev %d, %s, %s", r.Namespace, r.Name, r.Revision, r.Status, r.Chart)
 		}).RoundRows().Sort(a.helmSort).Select(a.helmSel).OnActivate(func(r helm.ReleaseItem) {
-			a.openInspector("HelmRelease", r.Namespace, r.Name, "", nil, 0)
+			a.drillDownFilter("helm", r.Namespace, r.Name, sectionPods)
 		}).CellMenu(func(m *ui.Menu, r helm.ReleaseItem, _ int) {
+			m.Item(a.t("menu.showReleaseRes")).OnClick(func() {
+				a.drillDownFilter("helm", r.Namespace, r.Name, sectionPods)
+			})
+			m.Separator()
 			m.Item(a.t("menu.upgradeHelm")).OnClick(func() {
 				a.toast(a.t("loading.helmValues"))
 				gen := a.contextGen.Load()
@@ -144,6 +150,7 @@ func (a *App) helmReleasesView() {
 				a.confirmUninstallHelm(r.Namespace, r.Name)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.helmSel)
 	}, func() {
 		ui.Show(a.helmListLoading.Get, func() {
 			ui.Column().Role(ui.RoleStatus).Busy(true).Style(
@@ -253,7 +260,7 @@ func (a *App) helmReposView() {
 			return opts
 		}).Label(a.t("a11y.repoFilter")).Style(s.Width(190))
 
-		ui.SearchField(a.helmChartQuery).Placeholder(a.t("helm.searchChartsPh")).Label(a.t("a11y.searchCharts")).Style(s.Width(280))
+		a.searchField(a.helmChartQuery, a.t("helm.searchChartsPh"), a.t("a11y.searchCharts"), s.Width(280))
 
 		ui.Button(a.t("helm.installSelected")).
 			Disabled(func() bool { return a.helmChartSel.Get() == "" }).
@@ -330,7 +337,8 @@ func (a *App) helmReposView() {
 	}
 
 	ui.Show(func() bool { return len(*a.helmCharts.Get()) > 0 }, func() {
-		ui.Table(chartItemsFn, func(ch helm.ChartItem) string { return ch.Ref }, cols, func(ch helm.ChartItem, col int) {
+		keyFn := func(ch helm.ChartItem) string { return ch.Ref }
+		tb := ui.Table(chartItemsFn, keyFn, cols, func(ch helm.ChartItem, col int) {
 			switch col {
 			case 0:
 				cellText(ch.Ref, s.FontWeight(s.Semibold), stMono)
@@ -353,6 +361,7 @@ func (a *App) helmReposView() {
 				a.copyText(ch.Ref, "Chart")
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
+		keepSelectedRowVisible(a, tb, chartItemsFn, keyFn, a.helmChartSel)
 	}, func() {
 		ui.Column().Style(
 			s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center),

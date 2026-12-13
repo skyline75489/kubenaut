@@ -66,7 +66,7 @@ func DefaultPreferences() UserPreferences {
 		UIDensity:          1,
 		Language:           langAuto,
 		SidebarWidth:       215,
-		InspectorHeight:    310,
+		InspectorHeight:    270,
 		EditorFontSize:     12.5,
 		TerminalFontSize:   13,
 		ExternalEditor:     "builtin",
@@ -102,7 +102,7 @@ func (p UserPreferences) Normalize() UserPreferences {
 	if p.SidebarWidth < 180 || p.SidebarWidth > 330 {
 		p.SidebarWidth = def.SidebarWidth
 	}
-	if p.InspectorHeight < 180 || p.InspectorHeight > 700 {
+	if p.InspectorHeight < 170 || p.InspectorHeight > 700 {
 		p.InspectorHeight = def.InspectorHeight
 	}
 	if p.EditorFontSize < 10 || p.EditorFontSize > 20 {

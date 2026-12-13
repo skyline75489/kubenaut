@@ -8,7 +8,62 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const EmbeddedTitleBarHeight = 46
+const (
+	EmbeddedTitleBarHeight = 46
+
+	// Minimum and default first-startup logical window dimensions (DIPs).
+	// Default size stays slightly larger than the minimum needed so the app fits
+	// comfortably even on 13-14" laptops with 125%-150% display scaling.
+	MinWindowWidth      = 880
+	MinWindowHeight     = 540
+	DefaultWindowWidth  = 1040
+	DefaultWindowHeight = 650
+)
+
+// WindowBounds holds initial and minimum logical window dimensions (DIPs).
+type WindowBounds struct {
+	Width     int
+	Height    int
+	MinWidth  int
+	MinHeight int
+}
+
+// InitialWindowBounds computes a first-startup window size slightly larger than
+// the minimum needed while clamping cleanly inside the display's visible WorkArea
+// (excluding taskbars, Dock, and menu bars).
+func InitialWindowBounds(workW, workH int) WindowBounds {
+	b := WindowBounds{
+		Width:     DefaultWindowWidth,
+		Height:    DefaultWindowHeight,
+		MinWidth:  MinWindowWidth,
+		MinHeight: MinWindowHeight,
+	}
+	if workW <= 0 || workH <= 0 {
+		return b
+	}
+	const margin = 48
+	maxW := workW - margin
+	if maxW < 480 {
+		maxW = workW
+	}
+	maxH := workH - margin
+	if maxH < 360 {
+		maxH = workH
+	}
+	if b.Width > maxW {
+		b.Width = maxW
+	}
+	if b.Height > maxH {
+		b.Height = maxH
+	}
+	if b.MinWidth > b.Width {
+		b.MinWidth = b.Width
+	}
+	if b.MinHeight > b.Height {
+		b.MinHeight = b.Height
+	}
+	return b
+}
 
 const (
 	sectionOverview = iota
@@ -51,8 +106,84 @@ var (
 	stInspSubBar = s.Of(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(4, 8), s.Radius(6), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	stIconBtn    = s.Of(s.Size(28, 28), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
 	stCodeBox    = s.Of(s.Width(s.Fill), s.Grow(1), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(10))
-	stModal     = s.Of(s.Width(640), s.MaxWidth(760), s.Padding(18, 20), s.Gap(12), s.Radius(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	stModal     = s.Of(s.Width(640), s.MaxWidth(760), s.MaxHeight(s.Percent(92)), s.Padding(18, 20), s.Gap(12), s.Radius(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 )
+
+// searchField renders a native-styled search box whose leading search icon and
+// trailing clear button live in dedicated flex slots outside the TextInput box.
+// This guarantees long or horizontally scrolled filter text clips cleanly
+// between the two icons and never paints over either icon.
+func (a *App) searchField(query *ui.Signal[string], placeholder, label string, boxAttrs ...s.Attr) ui.Element {
+	var inputEl ui.Element
+	ui.Row().
+		Style(
+			s.Align(s.Center),
+			s.MinHeight(28),
+			s.Gap(5),
+			s.Padding(0, 6, 0, 8),
+			s.Radius(6),
+			s.Overflow(s.Clip),
+			s.Background(s.Palette.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border),
+			s.Hover(s.BorderColor(s.Palette.BorderStrong)),
+			s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+			s.Of(boxAttrs...),
+		).
+		Children(func() {
+			ui.Icon(iconSearch).
+				AccessHidden(true).
+				Style(s.Size(13, 13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true)).
+				OnClick(func() { inputEl.Focus() })
+
+			inputEl = ui.TextInput(query).
+				Search().
+				Placeholder(placeholder).
+				Label(label).
+				FocusRing(false).
+				Style(
+					s.Grow(1),
+					s.MinWidth(0),
+					s.MinHeight(0),
+					s.Background(s.Palette.Surface),
+					s.BorderWidth(0),
+					s.Radius(0),
+					s.Padding(5, 2),
+				).
+				OnKey(func(e ui.KeyEvent) bool {
+					if e.Key == ui.KeyEscape && e.Mods == 0 && query.Peek() != "" {
+						query.Set("")
+						return true
+					}
+					return false
+				})
+
+			ui.Show(func() bool { return query.Get() != "" }, func() {
+				ui.Box().
+					Role(ui.RoleButton).
+					Label(a.t("insp.clear")).
+					TabStop(false).
+					Style(
+						s.Size(16, 16),
+						s.Radius(8),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.NoShrink(true),
+						s.Cursor(s.CursorPointer),
+						s.Background(s.Palette.SurfaceHover),
+						s.Hover(s.Background(s.Palette.BorderStrong)),
+					).
+					OnClick(func() {
+						query.Set("")
+						inputEl.Focus()
+					}).
+					Children(func() {
+						ui.Icon(iconClose).AccessHidden(true).Style(s.Size(10, 10), s.TextColor(s.Palette.TextMuted))
+					})
+			})
+		})
+	return inputEl
+}
 
 // cellText renders a single-line table cell that truncates with "…" instead of wrapping
 // and shows the full text in a native tooltip when truncated.
@@ -200,6 +331,61 @@ func applySortDir(cmpVal int, desc bool) int {
 		return -cmpVal
 	}
 	return cmpVal
+}
+
+// keepSelectedRowVisible scrolls tb minimally so the selected row stays visible
+// whenever selection changes, the bottom Inspector opens/resizes, or the table's
+// height shrinks — preventing the clicked item from being hidden behind the
+// detail panel.
+func keepSelectedRowVisible[T any, K comparable](
+	a *App,
+	tb *ui.TableElement[T, K],
+	itemsFn func() []T,
+	keyFn func(T) K,
+	sel *ui.Signal[K],
+) {
+	if tb == nil || tb.Rows == nil {
+		return
+	}
+	var zero K
+	scrollSelected := func() {
+		cur := sel.Peek()
+		if cur == zero || !tb.Rows.Valid() {
+			return
+		}
+		items := ui.Untrack(itemsFn)
+		for i, it := range items {
+			if keyFn(it) == cur {
+				tb.Rows.ScrollTo(i, 0)
+				return
+			}
+		}
+	}
+
+	type trigger struct {
+		sel      K
+		inspOpen bool
+		inspH    float32
+	}
+	ui.Watch(func() trigger {
+		return trigger{
+			sel:      sel.Get(),
+			inspOpen: a.inspector.Get().Open,
+			inspH:    a.inspectorHeight.Get(),
+		}
+	}, func(cur, _ trigger) {
+		if cur.sel == zero {
+			return
+		}
+		scrollSelected()
+	})
+
+	sizeReader := tb.Size()
+	ui.Watch(sizeReader.Get, func(cur, prev ui.Size) {
+		if cur.Height > 0 && prev.Height > 0 && cur.Height < prev.Height && sel.Peek() != zero {
+			scrollSelected()
+		}
+	})
 }
 
 func statusColor(status string) s.Color {

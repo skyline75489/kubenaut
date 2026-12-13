@@ -26,7 +26,7 @@ func (a *App) prefsDialogView() {
 		ui.Divider()
 
 		// Tab Body
-		ui.ScrollView().Style(s.Width(s.Fill), s.Height(430)).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(360), s.Grow(1)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(14), s.Padding(2, 4, 6, 2)).Children(func() {
 				ui.Show(func() bool { return a.prefsTab.Get() == 0 }, a.prefsAppearanceTab)
 				ui.Show(func() bool { return a.prefsTab.Get() == 1 }, a.prefsEditorTab)

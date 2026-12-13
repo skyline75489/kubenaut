@@ -45,12 +45,14 @@ func main() {
 	mygo.App.WhenReady(func() {
 		kubeApp.SetHasWindow(true)
 		trafficY := (app.EmbeddedTitleBarHeight - 14) / 2 // 16px: vertically centers 14px macOS traffic lights
+		wa := mygo.Screen.PrimaryDisplay().WorkArea
+		bounds := app.InitialWindowBounds(wa.Width, wa.Height)
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:                brand.Name,
-			Width:                1280,
-			Height:               820,
-			MinWidth:             940,
-			MinHeight:            560,
+			Width:                bounds.Width,
+			Height:               bounds.Height,
+			MinWidth:             bounds.MinWidth,
+			MinHeight:            bounds.MinHeight,
 			TitleBarStyle:        mygo.TitleBarHidden,
 			TitleBarHeight:       app.EmbeddedTitleBarHeight,
 			TrafficLightPosition: &mygo.Point{X: 16, Y: trafficY},

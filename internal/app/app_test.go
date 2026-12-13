@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1516,5 +1517,510 @@ func TestCRDInstancesHeaderResize(t *testing.T) {
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {
 		t.Fatalf("untracked signal reads in CRD header resize test: %v", untracked)
+	}
+}
+
+func TestInitialWindowBoundsAndCompactLayout(t *testing.T) {
+	// 1. Large monitor: uses compact default slightly above minimum
+	big := InitialWindowBounds(1920, 1032)
+	if big.Width != DefaultWindowWidth || big.Height != DefaultWindowHeight || big.MinWidth != MinWindowWidth || big.MinHeight != MinWindowHeight {
+		t.Fatalf("unexpected bounds for 1920x1032: %+v", big)
+	}
+
+	// 2. Common 13-14" laptop (1920x1080 @ 150% DPI -> 1280x672 work area): clamps height cleanly inside visible screen
+	laptop := InitialWindowBounds(1280, 672)
+	if laptop.Width > 1280-48 || laptop.Height > 672-48 || laptop.Height < laptop.MinHeight {
+		t.Fatalf("expected laptop bounds to fit inside 1280x672 work area with margin: %+v", laptop)
+	}
+
+	// 3. Very small screen (e.g. 900x520 work area): clamps initial and minimum bounds so Min <= Size <= WorkArea
+	small := InitialWindowBounds(900, 520)
+	if small.Width > 900-48 || small.Height > 520-48 || small.MinWidth > small.Width || small.MinHeight > small.Height {
+		t.Fatalf("expected small screen bounds to stay within work area with Min <= Size: %+v", small)
+	}
+
+	// 4. Unknown work area falls back to defaults
+	fallback := InitialWindowBounds(0, 0)
+	if fallback.Width != DefaultWindowWidth || fallback.Height != DefaultWindowHeight {
+		t.Fatalf("unexpected fallback bounds: %+v", fallback)
+	}
+
+	// 5. Verify top bar + Preferences modal fit cleanly at default (1040x650) and minimum (880x540) sizes with Windows caption inset
+	now := time.Now()
+	a := New(nil, nil)
+	a.hasClient.Set(true)
+	a.kubeContext.Set("prod-us-east-cluster")
+	a.activeServer.Set("https://very-long-api-server.example.internal:6443")
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "default"},
+		FetchedAt:  now,
+		Nodes:      []kube.NodeItem{{Name: "n1", Status: "Ready", Age: "1d", RawJSON: `{"kind":"Node"}`}},
+	})
+	pfs := []kube.PortForwardItem{{ID: "pf-1", TargetKind: "Service", Namespace: "default", TargetName: "web", LocalPort: 8080, RemotePort: 80, Status: "Active", StartedAt: now}}
+	a.portForwards.Set(&pfs)
+
+	tester := ui.NewTester(a.View, float32(DefaultWindowWidth), float32(DefaultWindowHeight))
+	defer tester.Close()
+	tester.SetTitleBar(ui.TitleBar{Height: EmbeddedTitleBarHeight, Right: 138, Bottom: EmbeddedTitleBarHeight})
+
+	for _, sz := range [][2]float32{
+		{float32(DefaultWindowWidth), float32(DefaultWindowHeight)},
+		{float32(MinWindowWidth), float32(MinWindowHeight)},
+	} {
+		tester.Resize(sz[0], sz[1])
+		tester.Frame()
+		setInfo, ok := tester.AccessByRole(ui.RoleButton, "Settings")
+		if !ok {
+			t.Fatalf("%.0fx%.0f: expected Settings button in top bar", sz[0], sz[1])
+		}
+		if setInfo.Bounds.X+setInfo.Bounds.W > sz[0]-138 {
+			t.Fatalf("%.0fx%.0f: Settings button overlaps Windows caption controls (right=%.1f, limit=%.1f)", sz[0], sz[1], setInfo.Bounds.X+setInfo.Bounds.W, sz[0]-138)
+		}
+	}
+
+	// Preferences dialog stays vertically within MinWindowHeight (540px)
+	a.prefsOpen.Set(true)
+	tester.Frame()
+	doneRect, ok := tester.Find("Done")
+	if !ok || doneRect.Y+doneRect.H > float32(MinWindowHeight) {
+		t.Fatalf("expected Preferences Done button inside %dpx min height, ok=%v rect=%+v", MinWindowHeight, ok, doneRect)
+	}
+	a.prefsOpen.Set(false)
+	tester.Frame()
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in window bounds test: %v", untracked)
+	}
+}
+
+func TestSelectedRowRemainsVisibleWhenInspectorOpens(t *testing.T) {
+	now := time.Now()
+	pods := make([]kube.PodItem, 30)
+	for i := range pods {
+		pods[i] = kube.PodItem{
+			Name:          fmt.Sprintf("worker-pod-%02d", i),
+			Namespace:     "default",
+			Status:        "Running",
+			Ready:         "1/1",
+			NodeName:      "node-1",
+			PodIP:         fmt.Sprintf("10.244.0.%d", i+10),
+			ContainersCSV: "app",
+			CreatedAt:     now.Add(-time.Duration(i) * time.Minute),
+			Age:           fmt.Sprintf("%dm", i+1),
+			RawJSON:       fmt.Sprintf(`{"kind":"Pod","metadata":{"name":"worker-pod-%02d","namespace":"default"}}`, i),
+		}
+	}
+
+	a := New(nil, nil)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "default"},
+		FetchedAt:  now,
+		Pods:       pods,
+	})
+	a.section.Set(sectionPods)
+
+	tester := ui.NewTester(a.View, float32(DefaultWindowWidth), float32(DefaultWindowHeight))
+	defer tester.Close()
+	tester.Frame()
+
+	// Pick a pod rendered in the lower half of the table (which would be covered when the 270px Inspector opens)
+	target := "worker-pod-13"
+	beforeRect, ok := tester.Find(target)
+	if !ok {
+		t.Fatalf("expected %s visible before clicking", target)
+	}
+	if beforeRect.Y < 400 {
+		t.Fatalf("expected %s in lower portion of 650px window before Inspector opens, got %+v", target, beforeRect)
+	}
+
+	// Click the row -> opens bottom Inspector and scrolls table so selected row stays visible above Inspector
+	if err := tester.Click(target); err != nil {
+		t.Fatalf("click %s: %v", target, err)
+	}
+	tester.Frame()
+	tester.Frame()
+
+	if !a.inspector.Peek().Open || a.inspector.Peek().Name != target {
+		t.Fatalf("expected Inspector open for %s, got %+v", target, a.inspector.Peek())
+	}
+
+	inspInfo, ok := tester.AccessByRole(ui.RoleComplementary, "Pod: default/"+target)
+	if !ok {
+		t.Fatalf("expected Inspector RoleComplementary landmark")
+	}
+	afterRect, ok := tester.Find(target)
+	if !ok {
+		t.Fatalf("expected selected row %s to remain visible (not hidden behind Inspector)", target)
+	}
+	if afterRect.Y+afterRect.H > inspInfo.Bounds.Y+1 {
+		t.Fatalf("selected row %s (%+v) is hidden behind Inspector (Y=%.1f)", target, afterRect, inspInfo.Bounds.Y)
+	}
+
+	// Growing the Inspector taller should keep the selected row scrolled above the divider
+	a.inspectorHeight.Set(360)
+	tester.Frame()
+	tester.Frame()
+	inspTall, ok := tester.AccessByRole(ui.RoleComplementary, "Pod: default/"+target)
+	if !ok {
+		t.Fatalf("expected Inspector landmark after resize")
+	}
+	tallRowRect, ok := tester.Find(target)
+	if !ok || tallRowRect.Y+tallRowRect.H > inspTall.Bounds.Y+1 {
+		t.Fatalf("expected %s visible above taller Inspector (row=%+v ok=%v inspY=%.1f)", target, tallRowRect, ok, inspTall.Bounds.Y)
+	}
+
+	// Closing the Inspector keeps the table mounted without resetting scroll back to row 0
+	a.closeInspector()
+	tester.Frame()
+	if _, ok := tester.Find(target); !ok {
+		t.Fatalf("expected %s to remain visible after closing Inspector", target)
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in selected-row visibility test: %v", untracked)
+	}
+}
+
+func TestInspectorClosesAndClearsSelectionOnSectionSwitch(t *testing.T) {
+	now := time.Now()
+	crd := kube.CRDItem{Name: "certificates.cert-manager.io", Group: "cert-manager.io", Version: "v1", Kind: "Certificate", Plural: "certificates", Scope: "Namespaced", CreatedAt: now, Age: "1d", RawJSON: `{"kind":"CustomResourceDefinition"}`}
+	a := New(nil, nil)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces:          []string{"All Namespaces", "default"},
+		FetchedAt:           now,
+		Pods:                []kube.PodItem{{Name: "api-0", Namespace: "default", Status: "Running", Ready: "1/1", ContainersCSV: "app", Age: "5m", RawJSON: `{"kind":"Pod"}`}},
+		Services:            []kube.ServiceItem{{Name: "api-svc", Namespace: "default", Type: "ClusterIP", ClusterIP: "10.96.0.10", Ports: "80/TCP", Age: "1h", RawJSON: `{"kind":"Service"}`}},
+		GatewayAPIInstalled: true,
+		Gateways:            []kube.GatewayItem{{Name: "edge-gw", Namespace: "default", Class: "envoy", Status: "Programmed", APIVersion: "gateway.networking.k8s.io/v1", Age: "1h", RawJSON: `{"kind":"Gateway"}`}},
+		GatewayRoutes:       []kube.GatewayRouteItem{{Key: "HTTPRoute/default/web", Kind: "HTTPRoute", Name: "web", Namespace: "default", ParentRefs: "edge-gw", Status: "Accepted", APIVersion: "gateway.networking.k8s.io/v1", Age: "1h", RawJSON: `{"kind":"HTTPRoute"}`}},
+		CRDs:                []kube.CRDItem{crd},
+	})
+	a.section.Set(sectionPods)
+
+	tester := ui.NewTester(a.View, float32(DefaultWindowWidth), float32(DefaultWindowHeight))
+	defer tester.Close()
+	tester.Frame()
+
+	// 1. Click Pod -> opens Pod Inspector
+	if err := tester.Click("api-0"); err != nil {
+		t.Fatalf("click api-0: %v", err)
+	}
+	tester.Frame()
+	if !a.inspector.Peek().Open || a.inspector.Peek().Kind != "Pod" || a.podSel.Peek() != "default/api-0" {
+		t.Fatalf("expected Pod Inspector open with podSel set, ins=%+v podSel=%q", a.inspector.Peek(), a.podSel.Peek())
+	}
+
+	// 2. Switch to Services via sidebar -> closes Inspector & clears stale podSel
+	a.selectSection(sectionServices)
+	tester.Frame()
+	if a.inspector.Peek().Open || a.podSel.Peek() != "" {
+		t.Fatalf("expected Inspector closed and podSel cleared on section switch, open=%v podSel=%q", a.inspector.Peek().Open, a.podSel.Peek())
+	}
+
+	// 3. Click Service -> opens Service Inspector, then switch back to Pods -> clears svcSel and allows clicking api-0 again immediately
+	if err := tester.Click("api-svc"); err != nil {
+		t.Fatalf("click api-svc: %v", err)
+	}
+	tester.Frame()
+	if !a.inspector.Peek().Open || a.inspector.Peek().Kind != "Service" {
+		t.Fatalf("expected Service Inspector open, got %+v", a.inspector.Peek())
+	}
+	a.selectSection(sectionPods)
+	tester.Frame()
+	if a.inspector.Peek().Open || a.svcSel.Peek() != "" || a.podSel.Peek() != "" {
+		t.Fatalf("expected clean state after switching back to Pods, open=%v svcSel=%q podSel=%q", a.inspector.Peek().Open, a.svcSel.Peek(), a.podSel.Peek())
+	}
+	if err := tester.Click("api-0"); err != nil {
+		t.Fatalf("re-click api-0: %v", err)
+	}
+	tester.Frame()
+	if !a.inspector.Peek().Open || a.inspector.Peek().Name != "api-0" {
+		t.Fatalf("expected clicking api-0 after returning to Pods to re-open Pod Inspector immediately, got %+v", a.inspector.Peek())
+	}
+
+	// 4. Switching Gateway sub-tabs closes Gateway Inspector & clears gwSel
+	a.selectSection(sectionGateways)
+	tester.Frame()
+	a.gwSel.Set("default/edge-gw")
+	tester.Frame()
+	if !a.inspector.Peek().Open || a.inspector.Peek().Kind != "Gateway" {
+		t.Fatalf("expected Gateway Inspector open, got %+v", a.inspector.Peek())
+	}
+	a.gwTab.Set(1) // Routes tab
+	tester.Frame()
+	if a.inspector.Peek().Open || a.gwSel.Peek() != "" {
+		t.Fatalf("expected Gateway Inspector closed on sub-tab switch, open=%v gwSel=%q", a.inspector.Peek().Open, a.gwSel.Peek())
+	}
+
+	// 5. Drilling into CRD instances closes CRD definition Inspector, and re-clicking Custom Resources returns to CRD list
+	a.selectSection(sectionCRDs)
+	tester.Frame()
+	a.crdSel.Set(crd.Name)
+	tester.Frame()
+	if !a.inspector.Peek().Open || a.inspector.Peek().Kind != "CRD" {
+		t.Fatalf("expected CRD Inspector open, got %+v", a.inspector.Peek())
+	}
+	a.browseCRD(crd)
+	tester.Frame()
+	if a.inspector.Peek().Open || a.crdSel.Peek() != "" || a.activeCRD.Peek() == nil {
+		t.Fatalf("expected CRD Inspector closed when entering CRD instances, open=%v crdSel=%q activeCRD=%v", a.inspector.Peek().Open, a.crdSel.Peek(), a.activeCRD.Peek())
+	}
+	a.selectSection(sectionCRDs)
+	tester.Frame()
+	if a.activeCRD.Peek() != nil {
+		t.Fatalf("expected clicking Custom Resources sidebar item from CRD instances to return to CRD list")
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in section-switch inspector test: %v", untracked)
+	}
+}
+
+func TestDoubleClickSmartFilterDrillDown(t *testing.T) {
+	now := time.Now()
+	apiSel := kube.EncodeLabelMap(map[string]string{"app": "api"})
+	canarySel := kube.EncodeLabelMap(map[string]string{"app": "api", "track": "canary"})
+	dbSel := kube.EncodeLabelMap(map[string]string{"app": "postgres"})
+
+	a := New(nil, nil)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "prod", "staging"},
+		FetchedAt:  now,
+		Nodes: []kube.NodeItem{
+			{Name: "worker-1", Status: "Ready", Roles: "worker", Age: "1d", RawJSON: `{"kind":"Node"}`},
+			{Name: "worker-2", Status: "Ready", Roles: "worker", Age: "1d", RawJSON: `{"kind":"Node"}`},
+		},
+		Pods: []kube.PodItem{
+			{Name: "api-7f8d-aaa", Namespace: "prod", Status: "Running", Ready: "1/1", NodeName: "worker-1", OwnerKind: "ReplicaSet", OwnerName: "api-7f8d", LabelsKV: apiSel, HelmRelease: "api-rel", ConfigMapsCSV: "app-cfg", SecretsCSV: "db-creds", ContainersCSV: "api", Age: "1h", RawJSON: `{"kind":"Pod"}`},
+			{Name: "api-canary-9a1b-bbb", Namespace: "prod", Status: "CrashLoopBackOff", Ready: "0/1", NodeName: "worker-2", OwnerKind: "ReplicaSet", OwnerName: "api-canary-9a1b", LabelsKV: canarySel, ContainersCSV: "api", Age: "10m", RawJSON: `{"kind":"Pod"}`},
+			{Name: "postgres-0", Namespace: "prod", Status: "Running", Ready: "1/1", NodeName: "worker-1", OwnerKind: "StatefulSet", OwnerName: "postgres", LabelsKV: dbSel, PVCsCSV: "pg-data", SecretsCSV: "db-creds", ContainersCSV: "pg", Age: "2d", RawJSON: `{"kind":"Pod"}`},
+			{Name: "staging-web-1", Namespace: "staging", Status: "Running", Ready: "1/1", NodeName: "worker-1", OwnerKind: "ReplicaSet", OwnerName: "staging-web", LabelsKV: kube.EncodeLabelMap(map[string]string{"app": "web"}), ContainersCSV: "web", Age: "3h", RawJSON: `{"kind":"Pod"}`},
+		},
+		Deployments: []kube.DeploymentItem{
+			{Name: "api", Namespace: "prod", Ready: "1/1", ReadyReplicas: 1, DesiredReplicas: 1, SelectorKV: kube.EncodeLabelMap(map[string]string{"app": "api"}), HelmRelease: "api-rel", Age: "1d", RawJSON: `{"kind":"Deployment"}`},
+			{Name: "api-canary", Namespace: "prod", Ready: "0/1", ReadyReplicas: 0, DesiredReplicas: 1, SelectorKV: canarySel, Age: "1h", RawJSON: `{"kind":"Deployment"}`},
+		},
+		StatefulSets: []kube.StatefulSetItem{
+			{Name: "postgres", Namespace: "prod", Ready: "1/1", ReadyReplicas: 1, DesiredReplicas: 1, SelectorKV: dbSel, Age: "2d", RawJSON: `{"kind":"StatefulSet"}`},
+		},
+		Jobs: []kube.JobItem{
+			{Name: "nightly-28800", Namespace: "prod", Status: "Complete", OwnerKind: "CronJob", OwnerName: "nightly", Age: "2h", RawJSON: `{"kind":"Job"}`},
+			{Name: "adhoc-seed", Namespace: "prod", Status: "Complete", Age: "1h", RawJSON: `{"kind":"Job"}`},
+		},
+		CronJobs: []kube.CronJobItem{
+			{Name: "nightly", Namespace: "prod", Schedule: "0 3 * * *", Age: "10d", RawJSON: `{"kind":"CronJob"}`},
+		},
+		Services: []kube.ServiceItem{
+			{Name: "api-svc", Namespace: "prod", Type: "ClusterIP", SelectorKV: apiSel, HelmRelease: "api-rel", Age: "1d", RawJSON: `{"kind":"Service"}`},
+			{Name: "pg-svc", Namespace: "prod", Type: "ClusterIP", SelectorKV: dbSel, Age: "2d", RawJSON: `{"kind":"Service"}`},
+		},
+		Ingresses: []kube.IngressItem{
+			{Name: "api-ing", Namespace: "prod", Hosts: "api.example.com", BackendsCSV: "api-svc", HelmRelease: "api-rel", Age: "1d", RawJSON: `{"kind":"Ingress"}`},
+		},
+		PVCs: []kube.PVCItem{
+			{Name: "pg-data", Namespace: "prod", Status: "Bound", Age: "2d", RawJSON: `{"kind":"PersistentVolumeClaim"}`},
+		},
+		ConfigMaps: []kube.ConfigMapItem{
+			{Name: "app-cfg", Namespace: "prod", KeysCount: 1, Age: "1d", RawJSON: `{"kind":"ConfigMap"}`},
+		},
+		Secrets: []kube.SecretItem{
+			{Name: "db-creds", Namespace: "prod", Type: "Opaque", KeysCount: 1, Age: "1d", RawJSON: `{"kind":"Secret"}`},
+		},
+		Events: []kube.EventItem{
+			{Key: "ev-n1", Type: "Normal", Reason: "NodeReady", Namespace: "default", Object: "Node/worker-1", InvolvedKind: "Node", InvolvedName: "worker-1", InvolvedNS: "", Message: "worker-1 ready", Timestamp: now, Age: "1m", RawJSON: `{"kind":"Event"}`},
+			{Key: "ev-p1", Type: "Normal", Reason: "Started", Namespace: "prod", Object: "Pod/api-7f8d-aaa", InvolvedKind: "Pod", InvolvedName: "api-7f8d-aaa", InvolvedNS: "prod", Message: "api pod started", Timestamp: now, Age: "1m", RawJSON: `{"kind":"Event"}`},
+			{Key: "ev-p2", Type: "Warning", Reason: "BackOff", Namespace: "prod", Object: "Pod/api-canary-9a1b-bbb", InvolvedKind: "Pod", InvolvedName: "api-canary-9a1b-bbb", InvolvedNS: "prod", Message: "canary crash", Timestamp: now, Age: "1m", RawJSON: `{"kind":"Event"}`},
+		},
+	})
+	rels := []helm.ReleaseItem{{Name: "api-rel", Namespace: "prod", Revision: 1, Status: "deployed", Chart: "api-1.0.0", UpdatedAt: now, Age: "1d"}}
+	a.helmReleases.Set(&rels)
+	a.section.Set(sectionDeployments)
+
+	tester := ui.NewTester(a.View, float32(DefaultWindowWidth), float32(DefaultWindowHeight))
+	defer tester.Close()
+	tester.UseScreenReader()
+	tester.Frame()
+
+	dblClick := func(p ui.Point) {
+		tester.ClickCount(p, 1)
+		tester.ClickCount(p, 2)
+	}
+
+	// 1. Double-click Deployment "api-canary" -> jumps to Pods in prod filtered strictly to api-canary's pods
+	depRect, ok := tester.Find("api-canary")
+	if !ok {
+		t.Fatalf("expected api-canary Deployment row")
+	}
+	dblClick(depRect.Center())
+	tester.Frame()
+	if a.section.Peek() != sectionPods || a.namespace.Peek() != "prod" || a.search.Peek() != "deployment:api-canary" {
+		t.Fatalf("expected double-click Deployment to drill into Pods, sec=%d ns=%q search=%q", a.section.Peek(), a.namespace.Peek(), a.search.Peek())
+	}
+	if a.inspector.Peek().Open {
+		t.Fatalf("expected Deployment inspector closed after drilling down to Pods")
+	}
+	if !tester.HasText("api-canary-9a1b-bbb") || tester.HasText("api-7f8d-aaa") || tester.HasText("postgres-0") {
+		t.Fatalf("expected only api-canary pods visible after Deployment drill-down")
+	}
+	if !tester.HasText("Filtered by Deployment: prod/api-canary") {
+		t.Fatalf("expected active smart-filter banner")
+	}
+
+	// Click "← Back" restores Deployments section, All Namespaces, and empty search
+	if err := tester.Click("← Back"); err != nil {
+		t.Fatalf("click Back: %v", err)
+	}
+	tester.Frame()
+	if a.section.Peek() != sectionDeployments || a.namespace.Peek() != "All Namespaces" || a.search.Peek() != "" {
+		t.Fatalf("expected Back to restore Deployments/All Namespaces/empty search, sec=%d ns=%q search=%q", a.section.Peek(), a.namespace.Peek(), a.search.Peek())
+	}
+
+	// 2. Double-click Node "worker-1" -> shows ALL pods on worker-1 across namespaces, and switches cleanly to Events/PVCs/Services on worker-1
+	a.selectSection(sectionNodes)
+	tester.Frame()
+	nodeRect, ok := tester.Find("worker-1")
+	if !ok {
+		t.Fatalf("expected worker-1 Node row")
+	}
+	dblClick(nodeRect.Center())
+	tester.Frame()
+	if a.section.Peek() != sectionPods || a.search.Peek() != "node:worker-1" || a.namespace.Peek() != "All Namespaces" {
+		t.Fatalf("expected double-click Node to filter node:worker-1 in Pods, sec=%d ns=%q search=%q nodeSel=%q ins=%+v", a.section.Peek(), a.namespace.Peek(), a.search.Peek(), a.nodeSel.Peek(), a.inspector.Peek())
+	}
+	if !tester.HasText("api-7f8d-aaa") || !tester.HasText("postgres-0") || !tester.HasText("staging-web-1") || tester.HasText("api-canary-9a1b-bbb") {
+		t.Fatalf("expected only pods scheduled on worker-1 across all namespaces")
+	}
+
+	// Switch to Events while node:worker-1 is active -> shows Node event + worker-1 Pod event, excludes worker-2 Pod event
+	a.selectSection(sectionEvents)
+	tester.Frame()
+	if !tester.HasText("worker-1 ready") || !tester.HasText("api pod started") || tester.HasText("canary crash") {
+		t.Fatalf("expected Events filtered strictly to worker-1 and its pods")
+	}
+
+	// Switch to PVCs while node:worker-1 is active -> shows pg-data mounted by postgres-0 on worker-1
+	a.selectSection(sectionPVCs)
+	tester.Frame()
+	if !tester.HasText("pg-data") {
+		t.Fatalf("expected PVC pg-data visible under node:worker-1")
+	}
+
+	// Clear Filter button resets smart filter cleanly
+	if err := tester.Click("Clear Filter"); err != nil {
+		t.Fatalf("click Clear Filter: %v", err)
+	}
+	tester.Frame()
+	if a.search.Peek() != "" || tester.HasText("Filtered by") {
+		t.Fatalf("expected Clear Filter to clear search and hide banner, search=%q", a.search.Peek())
+	}
+
+	// 3. Double-click Service, Ingress, CronJob, ConfigMap, and Helm Release
+	a.selectSection(sectionServices)
+	tester.Frame()
+	r, ok := tester.Find("pg-svc")
+	if !ok {
+		t.Fatalf("expected pg-svc row")
+	}
+	dblClick(r.Center())
+	tester.Frame()
+	if a.section.Peek() != sectionPods || !tester.HasText("postgres-0") || tester.HasText("api-7f8d-aaa") {
+		t.Fatalf("expected Service pg-svc double-click to filter to postgres-0 pod")
+	}
+
+	a.clearSmartFilter()
+	a.selectSection(sectionIngresses)
+	tester.Frame()
+	r, ok = tester.Find("api-ing")
+	if !ok {
+		t.Fatalf("expected api-ing row")
+	}
+	dblClick(r.Center())
+	tester.Frame()
+	if a.section.Peek() != sectionServices || !tester.HasText("api-svc") || tester.HasText("pg-svc") {
+		t.Fatalf("expected Ingress api-ing double-click to filter to backend service api-svc")
+	}
+
+	a.clearSmartFilter()
+	a.selectSection(sectionCronJobs)
+	tester.Frame()
+	r, ok = tester.Find("nightly")
+	if !ok {
+		t.Fatalf("expected nightly CronJob row")
+	}
+	dblClick(r.Center())
+	tester.Frame()
+	if a.section.Peek() != sectionJobs || !tester.HasText("nightly-28800") || tester.HasText("adhoc-seed") {
+		t.Fatalf("expected CronJob nightly double-click to filter to its Jobs")
+	}
+
+	a.clearSmartFilter()
+	a.selectSection(sectionConfigMaps)
+	tester.Frame()
+	r, ok = tester.Find("app-cfg")
+	if !ok {
+		t.Fatalf("expected app-cfg ConfigMap row")
+	}
+	dblClick(r.Center())
+	tester.Frame()
+	if a.section.Peek() != sectionPods || !tester.HasText("api-7f8d-aaa") || tester.HasText("postgres-0") {
+		t.Fatalf("expected ConfigMap app-cfg double-click to filter to pods referencing app-cfg")
+	}
+
+	a.clearSmartFilter()
+	a.selectSection(sectionHelmReleases)
+	tester.Frame()
+	r, ok = tester.Find("api-rel")
+	if !ok {
+		t.Fatalf("expected api-rel Helm Release row")
+	}
+	dblClick(r.Center())
+	tester.Frame()
+	if a.section.Peek() != sectionPods || !tester.HasText("api-7f8d-aaa") || tester.HasText("postgres-0") {
+		t.Fatalf("expected Helm Release api-rel double-click to filter to release pods")
+	}
+
+	// 4. Double-clicking a leaf Pod does NOT reset or refresh an already-open Inspector tab
+	a.clearSmartFilter()
+	a.selectSection(sectionPods)
+	tester.Frame()
+	podRect, ok := tester.Find("api-7f8d-aaa")
+	if !ok {
+		t.Fatalf("expected api-7f8d-aaa Pod row")
+	}
+	tester.ClickCount(podRect.Center(), 1)
+	tester.Frame()
+	a.inspTab.Set(2) // Switch to YAML tab
+	tester.Frame()
+	dblClick(podRect.Center())
+	tester.Frame()
+	if !a.inspector.Peek().Open || a.inspTab.Peek() != 2 || a.search.Peek() != "" {
+		t.Fatalf("expected double-clicking a Pod to be a no-op without resetting Inspector tab, open=%v tab=%d search=%q", a.inspector.Peek().Open, a.inspTab.Peek(), a.search.Peek())
+	}
+
+	// 5. Long filter query clips strictly between search icon and Clear button (zero overlap)
+	a.search.Set("deployment:super-long-production-api-gateway-controller")
+	tester.Frame()
+	inInfo, ok1 := tester.AccessByRole(ui.RoleTextField, "Filter resources")
+	clrInfo, ok2 := tester.AccessByRole(ui.RoleButton, "Clear")
+	if !ok1 || !ok2 {
+		t.Fatalf("expected Filter resources text field (ok=%v) and Clear button (ok=%v)", ok1, ok2)
+	}
+	if inInfo.Bounds.X+inInfo.Bounds.W > clrInfo.Bounds.X {
+		t.Fatalf("search text box (%+v) overlaps Clear button (%+v)", inInfo.Bounds, clrInfo.Bounds)
+	}
+	if err := tester.Click("Clear"); err != nil {
+		t.Fatalf("click Clear button: %v", err)
+	}
+	tester.Frame()
+	if a.search.Peek() != "" {
+		t.Fatalf("expected Clear button to empty search query, got %q", a.search.Peek())
+	}
+
+	a.closeInspector()
+	a.clearSmartFilter()
+	tester.Frame()
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in smart double-click filter test: %v", untracked)
 	}
 }

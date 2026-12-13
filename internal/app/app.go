@@ -65,6 +65,7 @@ type App struct {
 	clusterSwitching *ui.Signal[bool]
 	namespace       *ui.Signal[string]
 	search          *ui.Signal[string]
+	drillReturn     *ui.Signal[*drillReturnState]
 	autoRefresh     *ui.Signal[bool]
 	themeMode           *ui.Signal[int]    // 0 = System, 1 = Light, 2 = Dark
 	themePreset         *ui.Signal[string] // preset ID from themePresets
@@ -321,7 +322,7 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		client:           client,
 		helm:             helmClient,
 		sidebarWidth:     ui.NewSignal[float32](215),
-		inspectorHeight:  ui.NewSignal[float32](310),
+		inspectorHeight:  ui.NewSignal[float32](270),
 		section:          ui.NewSignal(sectionOverview),
 		hasClient:        ui.NewSignal(client != nil),
 		kubeContext:      ui.NewSignal(""),
@@ -334,6 +335,7 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		clusterSwitching: ui.NewSignal(false),
 		namespace:        ui.NewSignal("All Namespaces"),
 		search:          ui.NewSignal(""),
+		drillReturn:     ui.NewSignal[*drillReturnState](nil),
 		autoRefresh:     ui.NewSignal(true),
 		themeMode:           ui.NewSignal(0),
 		themePreset:         ui.NewSignal("default"),
@@ -1066,16 +1068,16 @@ func (a *App) loadCRDInstances(crd kube.CRDItem) {
 
 func (a *App) browseCRD(crd kube.CRDItem) {
 	copyCRD := crd
+	a.closeInspector()
+	a.clearTableSelections()
 	a.activeCRD.Set(&copyCRD)
-	a.crdInstSel.Set("")
 	a.section.Set(sectionCRDs)
 	a.loadCRDInstances(copyCRD)
 }
 
 func (a *App) viewGatewayRoutes(gwName string) {
 	a.gwRouteKind.Set(a.t("gw.routes.all"))
-	a.search.Set(gwName)
-	a.section.Set(sectionGateways)
+	a.drillDownFilter("gateway", "", gwName, sectionGateways)
 	a.gwTab.Set(1)
 }
 
@@ -1300,6 +1302,30 @@ func (a *App) openInspector(kind, ns, name, rawJSON string, containers []string,
 	})
 }
 
+func (a *App) clearTableSelections() {
+	a.nodeSel.Set("")
+	a.podSel.Set("")
+	a.depSel.Set("")
+	a.stsSel.Set("")
+	a.dsSel.Set("")
+	a.jobSel.Set("")
+	a.cjSel.Set("")
+	a.svcSel.Set("")
+	a.ingSel.Set("")
+	a.gwSel.Set("")
+	a.gwRouteSel.Set("")
+	a.gwClassSel.Set("")
+	a.pfSel.Set("")
+	a.pvcSel.Set("")
+	a.cmSel.Set("")
+	a.secSel.Set("")
+	a.crdSel.Set("")
+	a.crdInstSel.Set("")
+	a.evtSel.Set("")
+	a.helmSel.Set("")
+	a.helmChartSel.Set("")
+}
+
 func (a *App) closeInspector() {
 	a.stopLogStream()
 	a.stopPodExecSession()
@@ -1319,25 +1345,7 @@ func (a *App) closeInspector() {
 		a.inspEventsWarnOnly.Set(false)
 		a.inspEventsSel.Set("")
 		a.secretReveal.Set(false)
-		a.nodeSel.Set("")
-		a.podSel.Set("")
-		a.depSel.Set("")
-		a.stsSel.Set("")
-		a.dsSel.Set("")
-		a.jobSel.Set("")
-		a.cjSel.Set("")
-		a.svcSel.Set("")
-		a.ingSel.Set("")
-		a.gwSel.Set("")
-		a.gwRouteSel.Set("")
-		a.gwClassSel.Set("")
-		a.pvcSel.Set("")
-		a.cmSel.Set("")
-		a.secSel.Set("")
-		a.crdSel.Set("")
-		a.crdInstSel.Set("")
-		a.evtSel.Set("")
-		a.helmSel.Set("")
+		a.clearTableSelections()
 		a.announce(a.t("a11y.inspectorClosed"))
 	}
 }
@@ -1379,20 +1387,14 @@ func (a *App) loadInspectorEvents() {
 }
 
 func (a *App) matches(ns string, fields ...string) bool {
-	selNS := a.namespace.Get()
-	if !isAllNamespaces(selNS) && ns != "" && ns != selNS {
+	if !a.matchesNS(ns) {
 		return false
 	}
-	q := strings.ToLower(strings.TrimSpace(a.search.Get()))
-	if q == "" {
-		return true
+	q := parseSmartQuery(a.search.Get())
+	if q.HasScope() {
+		return matchesTerms(append([]string{strings.ToLower(q.ScopeValue)}, q.Terms...), fields...)
 	}
-	for _, f := range fields {
-		if strings.Contains(strings.ToLower(f), q) {
-			return true
-		}
-	}
-	return false
+	return matchesTerms(q.Terms, fields...)
 }
 
 func (a *App) matchesNS(ns string) bool {

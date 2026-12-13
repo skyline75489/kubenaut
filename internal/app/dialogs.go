@@ -489,7 +489,7 @@ func (a *App) pfModalView() {
 					a.pfPendingOpenMu.Unlock()
 				}
 				a.pfModalOpen.Set(false)
-				a.section.Set(sectionPortForwards)
+				a.selectSection(sectionPortForwards)
 				a.toast(a.tf("toast.startingPF", kind, ns, name))
 			})
 		})
@@ -583,7 +583,7 @@ func (a *App) yamlEditDialogView() {
 			})
 		})
 
-		editor.View(a.yamlEditor).Style(stEditorBox, s.Height(400)).AutoFocus()
+		editor.View(a.yamlEditor).Style(stEditorBox, s.Height(330), s.Grow(1)).AutoFocus()
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(func() string { return formatEditorStatus(a.yamlEditor, "YAML") }).Style(stSmallMute, stMono)
@@ -927,7 +927,7 @@ func (a *App) submitHelmModal() {
 				return
 			}
 			a.helmModalOpen.Set(false)
-			a.section.Set(sectionHelmReleases)
+			a.selectSection(sectionHelmReleases)
 			if res != nil {
 				if isUpg {
 					a.toast(a.tf("toast.helmUpgraded", res.Namespace, res.Name, res.Revision))

@@ -81,10 +81,7 @@ func inspIconButton(icon *ui.SVG, label, tip string, onClick func()) ui.Element 
 func (a *App) inspectorFilterBar() {
 	ui.Row().Style(stInspSubBar).Children(func() {
 		ui.Icon(iconFilter).AccessHidden(true).Style(s.Size(13, 13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-		ui.SearchField(a.inspFilter).
-			Placeholder(a.t("insp.filterLinesPh")).
-			Label(a.t("a11y.filterLines")).
-			Style(s.Grow(1), s.MaxWidth(300))
+		a.searchField(a.inspFilter, a.t("insp.filterLinesPh"), a.t("a11y.filterLines"), s.Grow(1), s.MaxWidth(300))
 		ui.Spacer()
 		inspIconButton(iconClose, a.t("common.close"), a.t("common.close"), func() {
 			a.inspFilter.Set("")
@@ -561,10 +558,7 @@ func (a *App) kubeInspectorBody() {
 			ui.Show(a.podStreamLive.Get, func() {
 				ui.Badge(a.t("insp.live"))
 			})
-			ui.SearchField(a.inspFilter).
-				Placeholder(a.t("insp.filterLinesPh")).
-				Label(a.t("a11y.filterLines")).
-				Style(s.Width(175))
+			a.searchField(a.inspFilter, a.t("insp.filterLinesPh"), a.t("a11y.filterLines"), s.Width(185))
 
 			ui.Spacer()
 
@@ -728,10 +722,7 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 			return fmt.Sprintf("%d", shown)
 		})
 		ui.Switch(a.inspEventsWarnOnly, a.t("insp.events.warningsOnly"))
-		ui.SearchField(a.inspEventsFilter).
-			Placeholder(a.t("insp.events.filterPh")).
-			Label(a.t("a11y.filterLines")).
-			Style(s.Width(200))
+		a.searchField(a.inspEventsFilter, a.t("insp.events.filterPh"), a.t("a11y.filterLines"), s.Width(205))
 		ui.Spacer()
 		ui.Button("").
 			Label(a.t("insp.events.reload")).
@@ -789,6 +780,7 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 			return fmt.Sprintf("%s %s (%dx, %s): %s", ev.Type, ev.Reason, ev.Count, ev.Age, ev.Message)
 		}).RoundRows().Sort(a.inspEventsSort).Select(a.inspEventsSel).OnActivate(func(ev kube.EventItem) {
 			if ev.RawJSON != "" {
+				a.clearTableSelections()
 				a.openInspector("Event", ev.Namespace, ev.Object, ev.RawJSON, nil, 0)
 			}
 		}).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
@@ -801,6 +793,7 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 				})
 				m.Separator()
 				m.Item(a.t("insp.events.inspect")).OnClick(func() {
+					a.clearTableSelections()
 					a.openInspector("Event", ev.Namespace, ev.Object, ev.RawJSON, nil, 0)
 				})
 			}
