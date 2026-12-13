@@ -2,6 +2,8 @@
 
 **Kubenaut** is a fast, cross-platform, native Kubernetes & Helm desktop client written in pure Go (`CGO_ENABLED=0`). It uses a native GPU-rendered UI powered by [`mygo`](https://github.com/egoist/mygo) and embeds the official Helm v3 Go SDK directly—no Electron, no browser runtime, and no `kubectl` or `helm` CLI binaries required.
 
+![Kubenaut Pods & YAML Inspector (GitHub Dark)](docs/screenshots/pods-inspector-dark.png)
+
 ## Highlights
 
 - **Multi-Cluster & Real-Time Sync**
@@ -27,6 +29,14 @@
   - Built-in syntax-highlighted YAML/JSON editor plus auto-detected and custom external editors (VS Code, Cursor, Zed, Notepad, TextEdit, etc.).
   - Live zero-restart localization (**English** and **Simplified Chinese (`zh-CN`)**).
   - Keyboard-first accessibility (`F6` / `Shift+F6` landmark cycling, arrow/Enter/Space navigation across all interactive surfaces), semantic screen-reader landmarks/labels/live regions, and live OS High Contrast & Text Scale support.
+
+## Screenshots
+
+### Cluster Overview (Tokyo Night)
+![Kubenaut Cluster Overview (Tokyo Night)](docs/screenshots/overview-dark.png)
+
+### Helm Releases & Split Revision Diff (GitHub Light)
+![Kubenaut Helm Releases & Split Revision Diff (GitHub Light)](docs/screenshots/helm-diff-light.png)
 
 ## Keyboard Shortcuts
 

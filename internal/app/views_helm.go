@@ -14,14 +14,14 @@ import (
 
 func (a *App) helmReleasesView() {
 	cols := []ui.TableColumn{
-		{Title: a.t("col.namespace"), ID: "ns", Width: 130, MinWidth: 85, Sortable: true},
-		{Title: a.t("col.release"), ID: "name", Width: 190, MinWidth: 120, Sortable: true},
-		{Title: a.t("col.revision"), ID: "rev", Width: 85, MinWidth: 65, Align: s.End, Sortable: true},
-		{Title: a.t("col.status"), ID: "status", Width: 130, MinWidth: 95, Sortable: true},
-		{Title: a.t("col.chart"), ID: "chart", Width: 190, MinWidth: 120, Sortable: true},
-		{Title: a.t("col.appVersion"), ID: "appver", Width: 110, MinWidth: 80, Sortable: true},
-		{Title: a.t("col.description"), ID: "desc", Width: 0, MinWidth: 140, Sortable: true},
-		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
+		{Title: a.t("col.namespace"), ID: "ns", Width: 115, MinWidth: 80, Sortable: true},
+		{Title: a.t("col.release"), ID: "name", Width: 170, MinWidth: 115, Sortable: true},
+		{Title: a.t("col.revision"), ID: "rev", Width: 75, MinWidth: 60, Align: s.End, Sortable: true},
+		{Title: a.t("col.status"), ID: "status", Width: 115, MinWidth: 90, Sortable: true},
+		{Title: a.t("col.chart"), ID: "chart", Width: 185, MinWidth: 120, Sortable: true},
+		{Title: a.t("col.appVersion"), ID: "appver", Width: 108, MinWidth: 80, Sortable: true},
+		{Title: a.t("col.description"), ID: "desc", Width: 0, MinWidth: 120, Sortable: true},
+		{Title: a.t("col.age"), ID: "age", Width: 65, MinWidth: 50, Align: s.End, Sortable: true},
 	}
 
 	itemsFn := func() []helm.ReleaseItem {

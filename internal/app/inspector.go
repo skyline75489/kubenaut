@@ -767,6 +767,7 @@ func (a *App) helmInspectorBody() {
 										})
 									ui.Button(a.t("insp.helm.rollback")).
 										Label(a.tf("a11y.rollbackRev", rv.Revision)).
+										Style(s.TextColor(s.Palette.Text), s.NoShrink(true)).
 										OnClick(func() {
 											ins := a.inspector.Peek()
 											a.confirmRollbackHelm(ins.Namespace, ins.Name, rv.Revision)

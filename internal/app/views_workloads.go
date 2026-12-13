@@ -136,7 +136,7 @@ func (a *App) podsView() {
 	cols := []ui.TableColumn{
 		{Title: a.t("col.namespace"), ID: "ns", Width: 130, MinWidth: 85, Sortable: true},
 		{Title: a.t("col.name"), ID: "name", Width: 0, MinWidth: 160, Sortable: true},
-		{Title: a.t("col.status"), ID: "status", Width: 145, MinWidth: 100, Sortable: true},
+		{Title: a.t("col.status"), ID: "status", Width: 160, MinWidth: 100, Sortable: true},
 		{Title: a.t("col.ready"), ID: "ready", Width: 70, MinWidth: 55, Align: s.Center, Sortable: true},
 		{Title: a.t("col.restarts"), ID: "restarts", Width: 80, MinWidth: 65, Align: s.End, Sortable: true},
 		{Title: a.t("col.node"), ID: "node", Width: 135, MinWidth: 85, Sortable: true},
