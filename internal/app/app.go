@@ -32,6 +32,7 @@ type inspectorState struct {
 	Replicas      int
 	Suspended     bool
 	Unschedulable bool
+	SecretType    string
 	CRDTarget     *kube.CRDItem
 	CRInstance    *kube.CRInstanceItem
 	FallbackEvent *kube.EventItem
@@ -1654,12 +1655,19 @@ func (a *App) loadInspectorRawJSON() {
 			if cur.RawJSON == raw {
 				return
 			}
+			prevKind := activeInspectorTabKind(cur, a.inspTab.Peek())
 			upd := *cur
 			upd.RawJSON = raw
 			if cur.Kind == "Node" {
 				upd.Unschedulable = kube.IsNodeUnschedulable(raw)
 			}
+			if cur.Kind == "Secret" && upd.SecretType == "" {
+				upd.SecretType = kube.ExtractSecretType(raw)
+			}
 			a.inspector.Set(&upd)
+			if newIdx := inspectorTabIndex(&upd, prevKind); newIdx >= 0 && newIdx != a.inspTab.Peek() {
+				a.inspTab.Set(newIdx)
+			}
 		})
 	}()
 }
@@ -1849,6 +1857,9 @@ func (a *App) openInspectorState(st inspectorState) {
 	a.helmHistLoaded = ""
 
 	st.Open = true
+	if st.Kind == "Secret" && st.SecretType == "" && st.RawJSON != "" {
+		st.SecretType = kube.ExtractSecretType(st.RawJSON)
+	}
 	if st.Title == "" {
 		st.Title = st.Kind + ": " + st.Name
 		if st.Namespace != "" {
@@ -1926,10 +1937,13 @@ func (a *App) clearTableSelections() {
 	a.nodeSel.Set("")
 	a.podSel.Set("")
 	a.depSel.Set("")
+	a.rsSel.Set("")
 	a.stsSel.Set("")
 	a.dsSel.Set("")
 	a.jobSel.Set("")
 	a.cjSel.Set("")
+	a.hpaSel.Set("")
+	a.pdbSel.Set("")
 	a.svcSel.Set("")
 	a.ingSel.Set("")
 	a.gwSel.Set("")
@@ -1937,6 +1951,8 @@ func (a *App) clearTableSelections() {
 	a.gwClassSel.Set("")
 	a.pfSel.Set("")
 	a.pvcSel.Set("")
+	a.pvSel.Set("")
+	a.scSel.Set("")
 	a.cmSel.Set("")
 	a.secSel.Set("")
 	a.crdSel.Set("")
@@ -1996,7 +2012,7 @@ func (a *App) closeInspector() {
 // shows the full recent event history even beyond the global Watch event cap.
 func (a *App) loadInspectorEvents() {
 	ins := a.inspector.Peek()
-	if !ins.Open || !hasInspectorEventsTab(ins.Kind) || a.client == nil {
+	if !ins.Open || !hasInspectorEventsTab(ins) || a.client == nil {
 		return
 	}
 	resKey := ins.Kind + "|" + ins.Namespace + "|" + ins.Name

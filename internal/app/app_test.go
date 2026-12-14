@@ -124,9 +124,9 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	if !strings.Contains(a.inspEditor.Buffer.String(), "top-secret-tok") {
 		t.Fatalf("expected decoded secret value after enabling Reveal Values, got: %s", a.inspEditor.Buffer.String())
 	}
-	a.inspTab.Set(eventsInspectorTabIndex("Secret"))
+	a.inspTab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
 	tester.Frame()
-	if !isEventsInspectorTab("Secret", 2) {
+	if activeInspectorTabKind(a.inspector.Peek(), 2) != tabKindEvents {
 		t.Fatalf("expected tab 2 to be Events tab for Secret")
 	}
 	a.closeInspector()
@@ -1402,8 +1402,8 @@ func TestInspectorResourceEventsTab(t *testing.T) {
 		t.Fatalf("click warning chip: %v", err)
 	}
 	tester.Frame()
-	if a.inspTab.Peek() != eventsInspectorTabIndex("Pod") {
-		t.Fatalf("expected clicking warning chip to jump to Events tab (%d), got %d", eventsInspectorTabIndex("Pod"), a.inspTab.Peek())
+	if want := inspectorTabIndex(a.inspector.Peek(), tabKindEvents); a.inspTab.Peek() != want {
+		t.Fatalf("expected clicking warning chip to jump to Events tab (%d), got %d", want, a.inspTab.Peek())
 	}
 	if !tester.HasText("Back-off restarting container") || !tester.HasText("Container image already present") {
 		t.Fatalf("expected both Pod events in Events tab")
@@ -1432,7 +1432,7 @@ func TestInspectorResourceEventsTab(t *testing.T) {
 
 	// 2. Deployment inspector lazily fetches targeted resource events via fieldSelector API
 	a.openInspector("Deployment", "default", "api-server", `{"kind":"Deployment"}`, nil, 2)
-	a.inspTab.Set(eventsInspectorTabIndex("Deployment"))
+	a.inspTab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tester.Frame()
@@ -1447,14 +1447,14 @@ func TestInspectorResourceEventsTab(t *testing.T) {
 
 	// 3. Cluster-scoped Node & shorthand PVC resources match their events cleanly
 	a.openInspector("Node", "", "worker-1", `{"kind":"Node"}`, nil, 0)
-	a.inspTab.Set(eventsInspectorTabIndex("Node"))
+	a.inspTab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
 	tester.Frame()
 	if !tester.HasText("Node worker-1 is Ready") {
 		t.Fatalf("expected cluster-scoped Node event in Node inspector Events tab")
 	}
 
 	a.openInspector("PVC", "default", "pg-data", `{"kind":"PersistentVolumeClaim"}`, nil, 0)
-	a.inspTab.Set(eventsInspectorTabIndex("PVC"))
+	a.inspTab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
 	tester.Frame()
 	if !tester.HasText("Successfully provisioned volume") {
 		t.Fatalf("expected PersistentVolumeClaim event in PVC inspector Events tab")
@@ -1463,7 +1463,7 @@ func TestInspectorResourceEventsTab(t *testing.T) {
 	// 4. Inspecting an Event itself does NOT show a recursive Events tab
 	a.openInspector("Event", "default", "Pod/api-0", `{"kind":"Event"}`, nil, 0)
 	tester.Frame()
-	if hasInspectorEventsTab("Event") || eventsInspectorTabIndex("Event") >= 0 {
+	if hasInspectorEventsTab(a.inspector.Peek()) || inspectorTabIndex(a.inspector.Peek(), tabKindEvents) >= 0 {
 		t.Fatalf("expected Event inspector not to expose a recursive Events tab")
 	}
 
@@ -3047,6 +3047,39 @@ func TestMetricsViewsExtraResourcesAndSaveLogs(t *testing.T) {
 	a.openInspector("Pod", "prod", "web-0", `{"kind":"Pod","metadata":{"name":"web-0","namespace":"prod"}}`, []string{"web"}, 0)
 	a.inspTab.Set(podTabLogs)
 	tester.Frame()
+	a.closeInspector()
+	tester.Frame()
+
+	// 6. Dynamic TLS Certificate tab: absent on Opaque Secret, present on kubernetes.io/tls Secret
+	a.openInspectorState(inspectorState{
+		Kind:       "Secret",
+		Namespace:  "prod",
+		Name:       "app-env",
+		SecretType: "Opaque",
+		RawJSON:    `{"apiVersion":"v1","kind":"Secret","type":"Opaque","metadata":{"name":"app-env","namespace":"prod"},"data":{"k":"dg=="}}`,
+	})
+	tester.Frame()
+	if hasText("Certificate") {
+		t.Fatalf("expected Opaque Secret NOT to show dynamic Certificate tab")
+	}
+
+	// Generate a valid self-signed PEM certificate inline for TLS Secret UI test
+	tlsRaw := makeTestTLSSecretJSON(t, "ingress.example.com")
+	a.openInspectorState(inspectorState{
+		Kind:      "Secret",
+		Namespace: "prod",
+		Name:      "ingress-tls",
+		RawJSON:   tlsRaw,
+	})
+	tester.Frame()
+	if !hasText("Certificate") {
+		t.Fatalf("expected kubernetes.io/tls Secret to dynamically show Certificate tab")
+	}
+	a.inspTab.Set(tlsCertTabIndex)
+	tester.Frame()
+	if !hasText("ingress.example.com") || !hasText("ECDSA P-256 · ECDSA-SHA256") {
+		t.Fatalf("expected Certificate tab to display parsed Subject and Key Algorithm")
+	}
 	a.closeInspector()
 	tester.Frame()
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/skyline75489/kubenaut/internal/helm"
 	"github.com/skyline75489/kubenaut/internal/kube"
@@ -15,6 +16,18 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
+type inspectorTabKind int
+
+const (
+	tabKindNone inspectorTabKind = iota
+	tabKindYAML
+	tabKindLogs
+	tabKindShell
+	tabKindData
+	tabKindCert
+	tabKindEvents
+)
+
 const (
 	// Universal YAML tab index across all Kubernetes resources.
 	inspTabYAML = 0
@@ -23,48 +36,72 @@ const (
 	podTabLogs  = 1
 	podTabShell = 2
 
-	// Secret / ConfigMap-specific tab: YAML · Data · Events
-	dataTabIndex = 1
+	// Secret / ConfigMap-specific tabs:
+	// - Regular Secret / ConfigMap: YAML · Data · Events
+	// - TLS Secret (kubernetes.io/tls): YAML · Data · Certificate · Events
+	dataTabIndex    = 1
+	tlsCertTabIndex = 2
 )
+
+func isTLSSecretInspector(ins *inspectorState) bool {
+	return ins != nil && ins.Kind == "Secret" && ins.SecretType == "kubernetes.io/tls"
+}
+
+// inspectorTabs is the single source of truth for the ordered tab list of any
+// inspected Kubernetes resource.
+func inspectorTabs(ins *inspectorState) []inspectorTabKind {
+	if ins == nil || ins.Kind == "" || ins.Kind == "HelmRelease" {
+		return nil
+	}
+	switch ins.Kind {
+	case "Pod":
+		return []inspectorTabKind{tabKindYAML, tabKindLogs, tabKindShell, tabKindEvents}
+	case "Secret":
+		if isTLSSecretInspector(ins) {
+			return []inspectorTabKind{tabKindYAML, tabKindData, tabKindCert, tabKindEvents}
+		}
+		return []inspectorTabKind{tabKindYAML, tabKindData, tabKindEvents}
+	case "ConfigMap":
+		return []inspectorTabKind{tabKindYAML, tabKindData, tabKindEvents}
+	case "Event":
+		return []inspectorTabKind{tabKindYAML}
+	default:
+		return []inspectorTabKind{tabKindYAML, tabKindEvents}
+	}
+}
+
+func activeInspectorTabKind(ins *inspectorState, idx int) inspectorTabKind {
+	tabs := inspectorTabs(ins)
+	if idx < 0 || idx >= len(tabs) {
+		return tabKindNone
+	}
+	return tabs[idx]
+}
+
+func inspectorTabIndex(ins *inspectorState, want inspectorTabKind) int {
+	for i, k := range inspectorTabs(ins) {
+		if k == want {
+			return i
+		}
+	}
+	return -1
+}
 
 func hasCustomInspectorTabs(kind string) bool {
 	return kind == "Pod" || kind == "Secret" || kind == "ConfigMap"
 }
 
-func hasInspectorEventsTab(kind string) bool {
-	return kind != "" && kind != "Event" && kind != "HelmRelease"
-}
-
-func eventsInspectorTabIndex(kind string) int {
-	switch kind {
-	case "Pod":
-		return 3
-	case "Secret", "ConfigMap":
-		return 2
-	case "", "Event", "HelmRelease":
-		return -1
-	default:
-		return 1
-	}
-}
-
-func isEventsInspectorTab(kind string, tab int) bool {
-	idx := eventsInspectorTabIndex(kind)
-	return idx >= 0 && tab == idx
+func hasInspectorEventsTab(ins *inspectorState) bool {
+	return inspectorTabIndex(ins, tabKindEvents) >= 0
 }
 
 func isYAMLInspectorTab(kind string, tab int) bool {
 	return kind != "" && kind != "HelmRelease" && tab == inspTabYAML
 }
 
-func isCodeEditorInspectorTab(kind string, tab int) bool {
-	if isEventsInspectorTab(kind, tab) {
-		return false
-	}
-	if kind == "Pod" {
-		return tab == inspTabYAML
-	}
-	return true
+func isCodeEditorTab(ins *inspectorState, tab int) bool {
+	k := activeInspectorTabKind(ins, tab)
+	return k == tabKindYAML || k == tabKindData
 }
 
 func isDeletableKind(kind string) bool {
@@ -158,7 +195,7 @@ func (a *App) kubeInspectorBody() {
 		reveal := a.secretReveal.Get()
 		query := a.inspFilter.Get()
 		wrap := a.inspWrap.Get()
-		if !ins.Open || ins.Kind == "HelmRelease" || !isCodeEditorInspectorTab(ins.Kind, tab) {
+		if !ins.Open || ins.Kind == "HelmRelease" || !isCodeEditorTab(ins, tab) {
 			a.inspFormatting.Set(false)
 			lastFmtKey = inspFmtKey{}
 			hasLastFmt = false
@@ -230,7 +267,7 @@ func (a *App) kubeInspectorBody() {
 	// user enters the Events tab for a resource (merging with live Watch events).
 	ui.Watch(func() string {
 		ins := a.inspector.Get()
-		if !ins.Open || !isEventsInspectorTab(ins.Kind, a.inspTab.Get()) {
+		if !ins.Open || activeInspectorTabKind(ins, a.inspTab.Get()) != tabKindEvents {
 			return ""
 		}
 		return ins.Kind + "|" + ins.Namespace + "|" + ins.Name
@@ -267,7 +304,7 @@ func (a *App) kubeInspectorBody() {
 			apiPtr: apiEvts,
 		}
 		return k, func() []kube.EventItem {
-			if !ins.Open || !hasInspectorEventsTab(ins.Kind) {
+			if !ins.Open || !hasInspectorEventsTab(ins) {
 				return nil
 			}
 			var live []kube.EventItem
@@ -363,8 +400,19 @@ func (a *App) kubeInspectorBody() {
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
-		ui.Show(func() bool { return a.inspector.Get().Kind == "Secret" }, func() {
+		ui.Show(func() bool {
+			ins := a.inspector.Get()
+			return ins.Kind == "Secret" && !isTLSSecretInspector(ins)
+		}, func() {
 			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.data"), a.t("insp.tab.events")).
+				Label(a.t("a11y.inspectorTabs"))
+			ui.Show(func() bool { return a.inspTab.Get() == dataTabIndex }, func() {
+				ui.Switch(a.secretReveal, a.t("insp.revealValues"))
+			})
+		})
+
+		ui.Show(func() bool { return isTLSSecretInspector(a.inspector.Get()) }, func() {
+			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.data"), a.t("insp.tab.cert"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 			ui.Show(func() bool { return a.inspTab.Get() == dataTabIndex }, func() {
 				ui.Switch(a.secretReveal, a.t("insp.revealValues"))
@@ -383,7 +431,7 @@ func (a *App) kubeInspectorBody() {
 
 		ui.Show(func() bool {
 			ins := a.inspector.Get()
-			return hasInspectorEventsTab(ins.Kind) && !isEventsInspectorTab(ins.Kind, a.inspTab.Get()) && resourceWarningCount() > 0
+			return hasInspectorEventsTab(ins) && activeInspectorTabKind(ins, a.inspTab.Get()) != tabKindEvents && resourceWarningCount() > 0
 		}, func() {
 			ui.Button(func() string {
 				return a.tf("insp.events.warnChip", resourceWarningCount())
@@ -409,7 +457,7 @@ func (a *App) kubeInspectorBody() {
 					)
 				})).
 				OnClick(func() {
-					if idx := eventsInspectorTabIndex(a.inspector.Peek().Kind); idx >= 0 {
+					if idx := inspectorTabIndex(a.inspector.Peek(), tabKindEvents); idx >= 0 {
 						a.inspTab.Set(idx)
 					}
 				})
@@ -450,7 +498,7 @@ func (a *App) kubeInspectorBody() {
 		})
 
 		ui.Show(func() bool {
-			return isCodeEditorInspectorTab(a.inspector.Get().Kind, a.inspTab.Get())
+			return isCodeEditorTab(a.inspector.Get(), a.inspTab.Get())
 		}, func() {
 			inspIconButton(iconSearch, a.t("common.find"), a.t("insp.findTip"), func() {
 				a.inspEditor.Run(editor.Find)
@@ -463,11 +511,15 @@ func (a *App) kubeInspectorBody() {
 			inspIconButton(iconCopy, a.t("common.copy"), a.t("common.copy"), func() {
 				ins := a.inspector.Peek()
 				tab := a.inspTab.Peek()
-				if ins.Kind == "Pod" && tab == podTabLogs {
+				switch activeInspectorTabKind(ins, tab) {
+				case tabKindLogs:
 					a.copyText(a.getPodLogsText(), "Pod logs")
-				} else if isEventsInspectorTab(ins.Kind, tab) {
+				case tabKindEvents:
 					a.copyText(formatEventsForCopy(ui.Untrack(filteredResourceEvents)), "Events")
-				} else {
+				case tabKindCert:
+					certs, _ := kube.ParseTLSSecretCertificates(ins.RawJSON, time.Now())
+					a.copyText(formatTLSCertsForCopy(certs), "TLS Certificate")
+				default:
 					a.copyText(a.inspEditor.Buffer.String(), "YAML")
 				}
 			})
@@ -569,7 +621,7 @@ func (a *App) kubeInspectorBody() {
 					hasTop = true
 				}
 
-				if isCodeEditorInspectorTab(ins.Kind, tab) {
+				if isCodeEditorTab(ins, tab) {
 					if hasTop {
 						m.Separator()
 					}
@@ -742,15 +794,18 @@ func (a *App) kubeInspectorBody() {
 
 	// Optional line-filter bar on code editor tabs (only visible when toggled on)
 	ui.Show(func() bool {
-		return isCodeEditorInspectorTab(a.inspector.Get().Kind, a.inspTab.Get()) &&
+		return isCodeEditorTab(a.inspector.Get(), a.inspTab.Get()) &&
 			(a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != "")
 	}, a.inspectorFilterBar)
 
 	// Main inspector content area
-	ui.Show(func() bool { return isEventsInspectorTab(a.inspector.Get().Kind, a.inspTab.Get()) }, func() {
+	ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.inspTab.Get()) == tabKindEvents }, func() {
 		a.inspectorEventsTab(resourceEventsAll, filteredResourceEvents)
 	}, func() {
-		ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell }, func() {
+		ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.inspTab.Get()) == tabKindCert }, func() {
+			a.inspectorTLSCertTab()
+		}, func() {
+			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell }, func() {
 			ui.DynamicOn(a.execSessionID.Get, func(sid int) {
 				a.execMu.Lock()
 				term := a.execTerm
@@ -809,6 +864,149 @@ func (a *App) kubeInspectorBody() {
 					})
 				}, func() {
 					editor.View(a.inspEditor).Style(stEditorBox, s.Grow(1))
+				})
+			})
+		})
+	})
+	})
+}
+
+func formatTLSCertsForCopy(certs []kube.TLSCertInfo) string {
+	if len(certs) == 0 {
+		return "(no certificates)"
+	}
+	var sb strings.Builder
+	for i, c := range certs {
+		if i > 0 {
+			sb.WriteString("\n")
+		}
+		fmt.Fprintf(&sb, "[%s #%d] %s (%s)\n", c.SourceKey, c.ChainIndex+1, c.Subject, c.Status)
+		fmt.Fprintf(&sb, "Issuer:      %s\n", c.Issuer)
+		if len(c.DNSNames) > 0 || len(c.IPAddresses) > 0 {
+			sans := append(append([]string(nil), c.DNSNames...), c.IPAddresses...)
+			fmt.Fprintf(&sb, "SANs:        %s\n", strings.Join(sans, ", "))
+		}
+		fmt.Fprintf(&sb, "Validity:    %s -> %s (%dd)\n", c.NotBefore.Format("2006-01-02 15:04 UTC"), c.NotAfter.Format("2006-01-02 15:04 UTC"), c.DaysRemaining)
+		fmt.Fprintf(&sb, "Key:         %s (%s)\n", c.KeyAlgorithm, c.SignatureAlg)
+		fmt.Fprintf(&sb, "Serial:      %s\n", c.SerialNumber)
+		fmt.Fprintf(&sb, "SHA-256:     %s\n", c.FingerprintSHA256)
+	}
+	return sb.String()
+}
+
+func (a *App) inspectorTLSCertTab() {
+	type certParseResult struct {
+		raw   string
+		certs []kube.TLSCertInfo
+		err   string
+	}
+	parsed := ui.NewMemoFunc(func() *certParseResult {
+		raw := a.inspector.Get().RawJSON
+		if strings.TrimSpace(raw) == "" {
+			return &certParseResult{}
+		}
+		certs, err := kube.ParseTLSSecretCertificates(raw, time.Now())
+		res := &certParseResult{raw: raw, certs: certs}
+		if err != nil {
+			res.err = err.Error()
+		}
+		return res
+	}, func(a, b *certParseResult) bool {
+		return a != nil && b != nil && a.raw == b.raw && a.err == b.err && len(a.certs) == len(b.certs)
+	})
+
+	ui.Show(func() bool { return a.inspRawLoading.Get() && a.inspector.Get().RawJSON == "" }, func() {
+		ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+			ui.Spinner().Label(a.t("loading.formatting")).Style(s.Size(20, 20))
+			ui.Text(a.t("loading.formatting")).Style(stMuted)
+		})
+	}, func() {
+		ui.Show(func() bool { return parsed.Get().err != "" }, func() {
+			ui.Column().Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+				ui.Icon(iconWarning).AccessHidden(true).Style(s.Size(20, 20), s.TextColor(s.Palette.Danger))
+				ui.Text(func() string { return a.tf("insp.cert.parseErr", parsed.Get().err) }).
+					Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+			})
+		}, func() {
+			ui.Show(func() bool { return len(parsed.Get().certs) > 0 }, func() {
+				ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(2, 0)).Children(func() {
+						ui.For(func() []kube.TLSCertInfo { return parsed.Get().certs },
+							func(c kube.TLSCertInfo) string { return fmt.Sprintf("%s:%d:%s", c.SourceKey, c.ChainIndex, c.FingerprintSHA256) },
+							func(c kube.TLSCertInfo) {
+								statusCol := s.Palette.Success
+								statusLabel := a.tf("insp.cert.validDays", c.DaysRemaining)
+								switch c.Status {
+								case "Expired":
+									statusCol = s.Palette.Danger
+									ago := -c.DaysRemaining
+									if ago < 0 {
+										ago = 0
+									}
+									statusLabel = a.tf("insp.cert.expiredDays", ago)
+								case "Expiring Soon":
+									statusCol = s.Palette.Warning
+									statusLabel = a.tf("insp.cert.expiringDays", c.DaysRemaining)
+								case "Not Yet Valid":
+									statusCol = s.Palette.Warning
+									statusLabel = a.t("insp.cert.notYetValid")
+								}
+
+								roleLabel := a.t("insp.cert.roleLeaf")
+								if c.IsCA {
+									if c.SelfSigned {
+										roleLabel = a.t("insp.cert.roleRootCA")
+									} else {
+										roleLabel = a.t("insp.cert.roleIntermediate")
+									}
+								} else if c.ChainIndex > 0 {
+									roleLabel = a.t("insp.cert.roleIntermediate")
+								}
+
+								metaRow := func(label, val string) {
+									ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(10)).Children(func() {
+										ui.Text(label).Style(stSmallMute, s.Width(108), s.NoShrink(true))
+										ui.Text(val).Selectable().Style(stMono, s.FontSize(11.5), s.Grow(1))
+									})
+								}
+
+								ui.Column().Style(stPanelCard, s.Gap(6)).Children(func() {
+									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+										ui.Badge(fmt.Sprintf("%s · %s", roleLabel, c.SourceKey))
+										ui.Text(c.Subject).Selectable().Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true), s.Grow(1)).TooltipTruncated()
+										statusPill(statusLabel, statusCol)
+										fp := c.FingerprintSHA256
+										inspIconButton(iconCopy, a.t("insp.cert.copyFingerprint"), a.t("insp.cert.copyFingerprint"), func() {
+											a.copyText(fp, "SHA-256 Fingerprint")
+										})
+									})
+
+									issuerVal := c.Issuer
+									if c.SelfSigned {
+										issuerVal += " (" + a.t("insp.cert.selfSigned") + ")"
+									}
+									metaRow(a.t("insp.cert.issuer"), issuerVal)
+
+									sans := append(append([]string(nil), c.DNSNames...), c.IPAddresses...)
+									if len(sans) > 0 {
+										metaRow(a.t("insp.cert.sans"), strings.Join(sans, ", "))
+									}
+									metaRow(a.t("insp.cert.validity"), fmt.Sprintf("%s  →  %s",
+										c.NotBefore.Format("2006-01-02 15:04 UTC"),
+										c.NotAfter.Format("2006-01-02 15:04 UTC"),
+									))
+									metaRow(a.t("insp.cert.keyAlg"), fmt.Sprintf("%s · %s", c.KeyAlgorithm, c.SignatureAlg))
+									metaRow(a.t("insp.cert.serial"), c.SerialNumber)
+									metaRow(a.t("insp.cert.sha256"), c.FingerprintSHA256)
+								})
+							},
+						)
+					})
+				})
+			}, func() {
+				ui.Column().Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					ui.Icon(iconSecrets).AccessHidden(true).Style(s.Size(22, 22), s.TextColor(s.Palette.TextMuted))
+					ui.Text(a.t("insp.cert.empty")).Style(stMuted)
 				})
 			})
 		})

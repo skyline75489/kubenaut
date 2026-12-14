@@ -1133,7 +1133,13 @@ func (a *App) secretsView() {
 		selNS, selName, _ := strings.Cut(sel, "/")
 		for _, sec := range a.snapshot.Peek().Secrets {
 			if sec.Namespace == selNS && sec.Name == selName {
-				a.openInspector("Secret", sec.Namespace, sec.Name, sec.RawJSON, nil, 0)
+				a.openInspectorState(inspectorState{
+					Kind:       "Secret",
+					Namespace:  sec.Namespace,
+					Name:       sec.Name,
+					RawJSON:    sec.RawJSON,
+					SecretType: sec.Type,
+				})
 				break
 			}
 		}
@@ -1166,10 +1172,28 @@ func (a *App) secretsView() {
 			})
 			m.Separator()
 			m.Item(a.t("menu.revealSecret")).OnClick(func() {
-				a.openInspector("Secret", sec.Namespace, sec.Name, sec.RawJSON, nil, 0)
+				a.openInspectorState(inspectorState{
+					Kind:       "Secret",
+					Namespace:  sec.Namespace,
+					Name:       sec.Name,
+					RawJSON:    sec.RawJSON,
+					SecretType: sec.Type,
+				})
 				a.inspTab.Set(dataTabIndex)
 				a.secretReveal.Set(true)
 			})
+			if sec.Type == "kubernetes.io/tls" {
+				m.Item(a.t("menu.inspectTLSCert")).OnClick(func() {
+					a.openInspectorState(inspectorState{
+						Kind:       "Secret",
+						Namespace:  sec.Namespace,
+						Name:       sec.Name,
+						RawJSON:    sec.RawJSON,
+						SecretType: sec.Type,
+					})
+					a.inspTab.Set(tlsCertTabIndex)
+				})
+			}
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Secret", sec.Namespace, sec.Name, sec.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copySecretName")).OnClick(func() { a.copyText(sec.Name, "Secret") })
