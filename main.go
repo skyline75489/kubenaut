@@ -25,6 +25,12 @@ var (
 func main() {
 	flag.Parse()
 
+	if brand.Version == "dev" {
+		if pv := mygo.App.Version(); pv != "" {
+			brand.Version = pv
+		}
+	}
+
 	if *flagVersion {
 		fmt.Println(brand.FullVersionString())
 		return

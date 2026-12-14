@@ -12,7 +12,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -33,38 +33,18 @@ jobs:
           CGO_ENABLED: "0"
         run: go test -count=1 -timeout 60s ./...
 
-  build:
-    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+  build-windows:
+    name: Package Windows (${{ matrix.goarch }})
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - goos: windows
-            goarch: amd64
-            ext: ".exe"
-            archive: zip
-          - goos: windows
-            goarch: arm64
-            ext: ".exe"
-            archive: zip
-          - goos: darwin
-            goarch: arm64
-            ext: ""
-            archive: tar.gz
-          - goos: darwin
-            goarch: amd64
-            ext: ""
-            archive: tar.gz
-          - goos: linux
-            goarch: amd64
-            ext: ""
-            archive: tar.gz
-          - goos: linux
-            goarch: arm64
-            ext: ""
-            archive: tar.gz
+        goarch: [amd64, arm64]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -75,14 +55,163 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build binary and bundle libghostty-vt
+      - name: Configure Windows code signing (when secrets are set)
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          WINDOWS_SIGN_COMMAND: ${{ secrets.WINDOWS_SIGN_COMMAND }}
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cfg = Get-Content -Raw mygo.json | ConvertFrom-Json
+          $signed = $false
+
+          if ($env:AZURE_TENANT_ID -and $env:AZURE_CLIENT_ID -and $env:AZURE_CLIENT_SECRET -and
+              $env:AZURE_SIGNING_ENDPOINT -and $env:AZURE_SIGNING_ACCOUNT -and $env:AZURE_SIGNING_PROFILE) {
+            Write-Host "Configuring Microsoft Artifact Signing (Azure Trusted Signing)..."
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $signtool) {
+              throw "signtool.exe not found in Windows SDK"
+            }
+
+            $acsDir = Join-Path $env:RUNNER_TEMP "acs"
+            New-Item -ItemType Directory -Force -Path $acsDir | Out-Null
+            $nupkg = Join-Path $acsDir "Microsoft.Trusted.Signing.Client.zip"
+            Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.Trusted.Signing.Client" -OutFile $nupkg
+            Expand-Archive -Path $nupkg -DestinationPath (Join-Path $acsDir "pkg") -Force
+            $dlib = Get-ChildItem -Path (Join-Path $acsDir "pkg") -Recurse -Filter "Azure.CodeSigning.Dlib.dll" |
+              Where-Object { $_.FullName -match "x64" } | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $dlib) {
+              throw "Azure.CodeSigning.Dlib.dll (x64) not found in Microsoft.Trusted.Signing.Client package"
+            }
+
+            $metaPath = Join-Path $acsDir "metadata.json"
+            @{
+              Endpoint               = $env:AZURE_SIGNING_ENDPOINT
+              CodeSigningAccountName = $env:AZURE_SIGNING_ACCOUNT
+              CertificateProfileName = $env:AZURE_SIGNING_PROFILE
+            } | ConvertTo-Json | Set-Content -Path $metaPath -Encoding UTF8
+
+            $signCmd = "`"$signtool`" sign /v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib `"$dlib`" /dmdf `"$metaPath`" %1"
+            $cfg.windows | Add-Member -NotePropertyName signCommand -NotePropertyValue $signCmd -Force
+            $signed = $true
+          } elseif ($env:WINDOWS_SIGN_COMMAND) {
+            Write-Host "Configuring custom Windows signCommand..."
+            $cfg.windows | Add-Member -NotePropertyName signCommand -NotePropertyValue $env:WINDOWS_SIGN_COMMAND -Force
+            $signed = $true
+          } elseif ($env:WINDOWS_CERT_PFX_BASE64) {
+            Write-Host "Configuring Windows PKCS#12 (.pfx) signing certificate..."
+            $pfxPath = Join-Path $env:RUNNER_TEMP "kubenaut-codesign.pfx"
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+            $cfg.windows | Add-Member -NotePropertyName certificate -NotePropertyValue $pfxPath -Force
+            $signed = $true
+          } else {
+            Write-Host "No Windows code-signing secrets configured; building unsigned NSIS installer and portable archive."
+          }
+
+          if ($signed) {
+            $cfg | ConvertTo-Json -Depth 10 | Set-Content -Path mygo.json -Encoding UTF8
+          }
+          "WINDOWS_SIGNED=$($signed.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding UTF8
+
+      - name: Build Windows NSIS installer & portable zip
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+          TARGET_ARCH: ${{ matrix.goarch }}
+          INPUT_TAG: ${{ inputs.tag }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          MYGO_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $version = if ($env:INPUT_TAG) { $env:INPUT_TAG } else { $env:GITHUB_REF_NAME }
+          $commit = (git rev-parse --short=7 HEAD).Trim()
+          $buildDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $mygoVer = (go list -m -f '{{.Version}}' github.com/egoist/mygo).Trim()
+          $pkg = "github.com/skyline75489/kubenaut/internal/brand"
+          $env:MYGO_LDFLAGS = "-X $pkg.Version=$version -X $pkg.Commit=$commit -X $pkg.BuildDate=$buildDate"
+
+          go run "github.com/egoist/mygo/cmd/mygo@$mygoVer" build -platform "windows/$env:TARGET_ARCH" -version "$version"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $outDir = "dist\windows-$env:TARGET_ARCH"
+          $exe = Join-Path $outDir "Kubenaut.exe"
+          $dll = Join-Path $outDir "ghostty-vt.dll"
+          $setup = Get-ChildItem -Path $outDir -Filter "kubenaut-setup-*-$env:TARGET_ARCH.exe" | Select-Object -First 1
+
+          if (-not (Test-Path $exe) -or -not (Test-Path $dll) -or -not $setup) {
+            throw "Expected Kubenaut.exe, ghostty-vt.dll, and NSIS setup installer in $outDir"
+          }
+
+          if ($env:WINDOWS_SIGNED -eq "true") {
+            foreach ($f in @($exe, $dll, $setup.FullName)) {
+              $sig = Get-AuthenticodeSignature -FilePath $f
+              Write-Host "Signature check [$f]: $($sig.Status) ($($sig.SignerCertificate.Subject))"
+              if ($sig.Status -ne "Valid") {
+                throw "Authenticode signature verification failed for $f (status: $($sig.Status))"
+              }
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+          Copy-Item -Path $setup.FullName -Destination "release-assets\"
+
+          # Also produce a portable .zip containing the (signed) Kubenaut.exe + ghostty-vt.dll
+          $stageName = "kubenaut_${version}_windows_$env:TARGET_ARCH"
+          $stageDir = Join-Path $env:RUNNER_TEMP $stageName
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stageDir
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+          Copy-Item -Path $exe, $dll, "LICENSE", "README.md" -Destination $stageDir
+          Compress-Archive -Path $stageDir -DestinationPath "release-assets\${stageName}.zip" -Force
+
+      - name: Generate SLSA build provenance attestation
+        uses: actions/attest@v4
+        with:
+          subject-path: "release-assets/*"
+
+      - name: Upload Windows assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-windows-${{ matrix.goarch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Package Linux (${{ matrix.goarch }})
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Linux .deb, .rpm & .tar.gz packages
         shell: bash
         env:
           CGO_ENABLED: "0"
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          BIN_EXT: ${{ matrix.ext }}
-          ARCHIVE_FMT: ${{ matrix.archive }}
+          TARGET_ARCH: ${{ matrix.goarch }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
@@ -90,62 +219,111 @@ jobs:
           VERSION="${INPUT_TAG:-${GITHUB_REF_NAME}}"
           COMMIT="$(git rev-parse --short=7 HEAD)"
           BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          MYGO_VER="$(go list -m -f '{{.Version}}' github.com/egoist/mygo)"
+          PKG="github.com/skyline75489/kubenaut/internal/brand"
+          export MYGO_LDFLAGS="-X ${PKG}.Version=${VERSION} -X ${PKG}.Commit=${COMMIT} -X ${PKG}.BuildDate=${BUILD_DATE}"
 
+          go run "github.com/egoist/mygo/cmd/mygo@${MYGO_VER}" build -platform "linux/${TARGET_ARCH}" -version "${VERSION}"
+
+          OUT_DIR="dist/linux-${TARGET_ARCH}"
+          mkdir -p release-assets
+          cp "${OUT_DIR}"/*.deb "${OUT_DIR}"/*.rpm "${OUT_DIR}"/*.tar.gz release-assets/
+          ls -lh release-assets/
+
+      - name: Generate SLSA build provenance attestation
+        uses: actions/attest@v4
+        with:
+          subject-path: "release-assets/*"
+
+      - name: Upload Linux assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-linux-${{ matrix.goarch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-macos:
+    name: Package macOS (${{ matrix.goarch }})
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [arm64, amd64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build macOS binary and bundle libghostty-vt
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOOS: darwin
+          GOARCH: ${{ matrix.goarch }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          COMMIT="$(git rev-parse --short=7 HEAD)"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           PKG="github.com/skyline75489/kubenaut/internal/brand"
           LDFLAGS="-w -s -X ${PKG}.Version=${VERSION} -X ${PKG}.Commit=${COMMIT} -X ${PKG}.BuildDate=${BUILD_DATE}"
-          if [[ "${GOOS}" == "windows" ]]; then
-            LDFLAGS="-H windowsgui ${LDFLAGS}"
-          fi
 
-          STAGE_NAME="kubenaut_${VERSION}_${GOOS}_${GOARCH}"
+          STAGE_NAME="kubenaut_${VERSION}_darwin_${GOARCH}"
           STAGE_DIR="dist/${STAGE_NAME}"
           mkdir -p "${STAGE_DIR}"
 
-          go build -trimpath -ldflags="${LDFLAGS}" -o "${STAGE_DIR}/kubenaut${BIN_EXT}" .
+          go build -trimpath -ldflags="${LDFLAGS}" -o "${STAGE_DIR}/kubenaut" .
 
-          # Bundle the exact SHA256-verified libghostty-vt matching the pinned mygo version
           MYGO_DIR="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)"
           MANIFEST="${MYGO_DIR}/plugins/terminal/mygo-plugin.json"
-          TARGET="${GOOS}-${GOARCH}"
+          TARGET="darwin-${GOARCH}"
 
           LIB_NAME="$(jq -r --arg t "${TARGET}" '.libraries[] | select(.name=="libghostty-vt") | .files[$t].name' "${MANIFEST}")"
           LIB_URL="$(jq -r --arg t "${TARGET}" '.libraries[] | select(.name=="libghostty-vt") | .files[$t].url' "${MANIFEST}")"
           LIB_SHA="$(jq -r --arg t "${TARGET}" '.libraries[] | select(.name=="libghostty-vt") | .files[$t].sha256' "${MANIFEST}")"
 
-          if [[ -z "${LIB_NAME}" || "${LIB_NAME}" == "null" ]]; then
-            echo "No libghostty-vt entry in ${MANIFEST} for ${TARGET}" >&2
-            exit 1
-          fi
-
           curl -fsSL --retry 3 -o "${STAGE_DIR}/${LIB_NAME}" "${LIB_URL}"
           echo "${LIB_SHA}  ${STAGE_DIR}/${LIB_NAME}" | sha256sum -c -
-
-          if [[ "${GOOS}" != "windows" ]]; then
-            chmod 0755 "${STAGE_DIR}/kubenaut" "${STAGE_DIR}/${LIB_NAME}"
-          fi
-
+          chmod 0755 "${STAGE_DIR}/kubenaut" "${STAGE_DIR}/${LIB_NAME}"
           cp LICENSE README.md "${STAGE_DIR}/"
 
           mkdir -p release-assets
-          if [[ "${ARCHIVE_FMT}" == "zip" ]]; then
-            (cd dist && zip -r "../release-assets/${STAGE_NAME}.zip" "${STAGE_NAME}")
-          else
-            tar -C dist -czf "release-assets/${STAGE_NAME}.tar.gz" "${STAGE_NAME}"
-          fi
+          tar -C dist -czf "release-assets/${STAGE_NAME}.tar.gz" "${STAGE_NAME}"
 
-      - name: Upload archive artifact
+      - name: Generate SLSA build provenance attestation
+        uses: actions/attest@v4
+        with:
+          subject-path: "release-assets/*"
+
+      - name: Upload macOS assets
         uses: actions/upload-artifact@v4
         with:
-          name: asset-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: asset-darwin-${{ matrix.goarch }}
           path: release-assets/*
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - name: Download all release archives
+      - name: Download all release assets
         uses: actions/download-artifact@v4
         with:
           path: release-assets
@@ -156,9 +334,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd release-assets
-          sha256sum kubenaut_* > checksums.txt
-          cat checksums.txt
+          (cd release-assets && sha256sum *) > checksums.txt
+          mv checksums.txt release-assets/checksums.txt
+          cat release-assets/checksums.txt
+
+      - name: Attest checksums.txt provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: "release-assets/checksums.txt"
 
       - name: Create or update GitHub Release
         shell: bash

@@ -1,0 +1,29 @@
+{
+  "name": "Kubenaut",
+  "slug": "kubenaut",
+  "identifier": "io.github.skyline75489.kubenaut",
+  "version": "0.1.0",
+  "publisher": "Kubenaut Contributors",
+  "copyright": "Copyright © 2026 Kubenaut Contributors",
+  "license": "Apache-2.0",
+  "icon": "assets/icon.png",
+  "main": ".",
+  "out": "dist",
+  "windows": {
+    "displayName": "Kubenaut",
+    "installDirName": "Kubenaut"
+  },
+  "linux": {
+    "maintainer": "Chester Liu <skyline75489@users.noreply.github.com>",
+    "comment": "Native cross-platform Kubernetes & Helm desktop client",
+    "categories": ["Development", "System", "Utility"],
+    "webview": false,
+    "command": "kubenaut",
+    "formats": ["deb", "rpm"]
+  },
+  "macos": {
+    "minimumSystemVersion": "13.0",
+    "dmgTitle": "Kubenaut",
+    "formats": ["dmg"]
+  }
+}

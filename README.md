@@ -93,6 +93,14 @@ CGO_ENABLED=0 KUBENAUT_LIVE_TEST=1 go test -v ./internal/app -run TestLiveK3sClu
 - `internal/helm` — Standalone Helm v3 SDK client, chart repository/index manager, and unified diff engine.
 - `internal/app` — Native `mygo/ui` desktop interface, themes, i18n, accessibility, inspector, dialogs, and headless UI test suite.
 
+## Verifying Releases
+
+Every release asset published by GitHub Actions includes SHA-256 checksums (`checksums.txt`) and a signed [SLSA build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) via Sigstore. You can verify any downloaded installer or archive with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify <downloaded-file> --repo skyline75489/kubenaut
+```
+
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).
