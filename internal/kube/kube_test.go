@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -824,5 +825,98 @@ func TestRelationshipMetadataParsing(t *testing.T) {
 	ing, ok := parseIngressItem(json.RawMessage(`{"metadata":{"name":"web-ing","namespace":"prod"},"spec":{"rules":[{"host":"example.com","http":{"paths":[{"backend":{"service":{"name":"api-svc"}}}]}}]}}`))
 	if !ok || !CSVContains(ing.BackendsCSV, "api-svc") {
 		t.Fatalf("expected Ingress BackendsCSV to contain api-svc, got %q", ing.BackendsCSV)
+	}
+}
+
+func TestWatchHubCoWGenerationsAndSmartAgeRefresh(t *testing.T) {
+	oldTS := time.Now().Add(-5 * 24 * time.Hour)
+	oldAge := FormatAge(oldTS)
+
+	pods := make([]PodItem, 500)
+	for i := range pods {
+		pods[i] = PodItem{
+			Namespace: "prod",
+			Name:      fmt.Sprintf("pod-%03d", i),
+			Status:    "Running",
+			CreatedAt: oldTS,
+			Age:       oldAge,
+		}
+	}
+	deps := []DeploymentItem{
+		{Namespace: "prod", Name: "api", CreatedAt: oldTS, Age: oldAge},
+	}
+
+	var latest *ClusterSnapshot
+	hub := NewWatchHub(nil, func(s *ClusterSnapshot) { latest = s }, nil, nil)
+	hub.SyncSnapshot(ClusterSnapshot{
+		Namespaces:  []string{"All Namespaces", "prod"},
+		Pods:        pods,
+		Deployments: deps,
+	})
+	snap1 := latest
+	if snap1 == nil || snap1.Gens.Pods == 0 || snap1.Gens.Deployments == 0 {
+		t.Fatalf("expected SyncSnapshot to initialize non-zero slice generations")
+	}
+
+	// 1. Applying an Event must NOT copy Pods or Deployments slices or bump their generations
+	hub.applyKubeEvent("ADDED", json.RawMessage(`{"metadata":{"uid":"ev-1","namespace":"prod","name":"ev-1","creationTimestamp":"2026-01-01T00:00:00Z"},"type":"Normal","reason":"Started","involvedObject":{"kind":"Pod","namespace":"prod","name":"pod-000"},"message":"started"}`))
+	hub.mu.Lock()
+	snap2, _ := hub.cloneLocked(false)
+	hub.mu.Unlock()
+
+	if snap2.Gens.Events <= snap1.Gens.Events {
+		t.Fatalf("expected Events generation to increase")
+	}
+	if snap2.Gens.Pods != snap1.Gens.Pods || snap2.Gens.Deployments != snap1.Gens.Deployments {
+		t.Fatalf("expected Pods/Deployments generations unchanged on Event watch")
+	}
+	if &snap2.Pods[0] != &snap1.Pods[0] || &snap2.Deployments[0] != &snap1.Deployments[0] {
+		t.Fatalf("expected unchanged slices to share backing arrays (CoW zero-copy)")
+	}
+
+	// 2. Modifying & deleting a Pod triggers CoW on Pods ONLY without mutating snap2.Pods
+	hub.applyPodEvent("MODIFIED", json.RawMessage(`{"metadata":{"namespace":"prod","name":"pod-000"},"status":{"phase":"Succeeded"}}`))
+	hub.applyPodEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"prod","name":"pod-001"}}`))
+	hub.mu.Lock()
+	snap3, _ := hub.cloneLocked(false)
+	hub.mu.Unlock()
+
+	if snap3.Gens.Pods <= snap2.Gens.Pods || snap3.Gens.Deployments != snap2.Gens.Deployments {
+		t.Fatalf("expected only Pods gen to increment: pods %d->%d deps %d->%d", snap2.Gens.Pods, snap3.Gens.Pods, snap2.Gens.Deployments, snap3.Gens.Deployments)
+	}
+	if &snap3.Pods[0] == &snap2.Pods[0] {
+		t.Fatalf("expected CoW clone for mutated Pods slice")
+	}
+	if len(snap2.Pods) != 500 || snap2.Pods[0].Status != "Running" {
+		t.Fatalf("expected previous published snapshot snap2.Pods to remain immutable")
+	}
+	if len(snap3.Pods) != 499 {
+		t.Fatalf("expected 499 pods after delete, got %d", len(snap3.Pods))
+	}
+	if &snap3.Deployments[0] != &snap2.Deployments[0] {
+		t.Fatalf("expected untouched Deployments slice to remain shared")
+	}
+
+	// 3. Steady-state 15s age refresh must skip copying when no formatted Age changed
+	hub.mu.Lock()
+	_, changed := hub.cloneLocked(true)
+	hub.mu.Unlock()
+	if changed {
+		t.Fatalf("expected steady-state 5d resources to report zero age changes")
+	}
+
+	// 4. Stale age on a young Pod triggers CoW ONLY on Pods, leaving Deployments untouched
+	hub.mu.Lock()
+	hub.pods.ensureWritable()
+	hub.pods.items[0].CreatedAt = time.Now().Add(-20 * time.Second)
+	hub.pods.items[0].Age = "1s"
+	hub.pods.shared = true
+	snap4, changed := hub.cloneLocked(true)
+	hub.mu.Unlock()
+	if !changed || snap4.Gens.Pods <= snap3.Gens.Pods || snap4.Gens.Deployments != snap3.Gens.Deployments {
+		t.Fatalf("expected smart age refresh to update only Pods, changed=%v", changed)
+	}
+	if &snap4.Deployments[0] != &snap3.Deployments[0] {
+		t.Fatalf("expected Deployments slice to stay shared during Pod-only age refresh")
 	}
 }

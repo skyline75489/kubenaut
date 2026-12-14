@@ -54,6 +54,110 @@ func extractObjectMeta(raw json.RawMessage) (ns, name, uid, rv string, statusCod
 	return m.Metadata.Namespace, m.Metadata.Name, m.Metadata.UID, m.Metadata.ResourceVersion, m.Code
 }
 
+// watchList maintains a copy-on-write slice with an O(1) key->index map and a
+// monotonic generation counter. Unchanged slices are shared read-only across
+// published ClusterSnapshots with zero copying, while mutations clone at most
+// once per coalesce window.
+type watchList[T any] struct {
+	items  []T
+	idx    map[string]int
+	shared bool
+	gen    uint64
+	keyFn  func(T) string
+}
+
+func newWatchList[T any](keyFn func(T) string) watchList[T] {
+	return watchList[T]{keyFn: keyFn}
+}
+
+func (l *watchList[T]) ensureWritable() {
+	if l.shared {
+		cp := make([]T, len(l.items))
+		copy(cp, l.items)
+		l.items = cp
+		l.shared = false
+	}
+}
+
+func (l *watchList[T]) rebuildIndex() {
+	l.idx = make(map[string]int, len(l.items))
+	for i := range l.items {
+		l.idx[l.keyFn(l.items[i])] = i
+	}
+}
+
+func (l *watchList[T]) reset(items []T) {
+	cp := make([]T, len(items))
+	copy(cp, items)
+	l.items = cp
+	l.shared = false
+	l.gen++
+	l.rebuildIndex()
+}
+
+func (l *watchList[T]) upsert(val T) {
+	l.ensureWritable()
+	if l.idx == nil {
+		l.rebuildIndex()
+	}
+	k := l.keyFn(val)
+	if i, ok := l.idx[k]; ok {
+		l.items[i] = val
+	} else {
+		l.idx[k] = len(l.items)
+		l.items = append(l.items, val)
+	}
+	l.gen++
+}
+
+func (l *watchList[T]) remove(key string) bool {
+	if l.idx == nil {
+		l.rebuildIndex()
+	}
+	i, ok := l.idx[key]
+	if !ok {
+		return false
+	}
+	l.ensureWritable()
+	last := len(l.items) - 1
+	if i != last {
+		moved := l.items[last]
+		l.items[i] = moved
+		l.idx[l.keyFn(moved)] = i
+	}
+	var zero T
+	l.items[last] = zero
+	l.items = l.items[:last]
+	delete(l.idx, key)
+	l.gen++
+	return true
+}
+
+func (l *watchList[T]) publish() ([]T, uint64) {
+	l.shared = true
+	return l.items, l.gen
+}
+
+// refreshAges updates Age strings (copy-on-write) only when at least one item's
+// formatted Age actually changed. Returns true when the slice was modified.
+func (l *watchList[T]) refreshAges(curAge func(T) string, createdAt func(T) time.Time, setAge func(*T, string)) bool {
+	changed := false
+	for i := range l.items {
+		next := FormatAge(createdAt(l.items[i]))
+		if next != curAge(l.items[i]) {
+			if !changed {
+				l.ensureWritable()
+				changed = true
+			}
+			setAge(&l.items[i], next)
+		}
+	}
+	if changed {
+		l.gen++
+	}
+	return changed
+}
+
 type WatchHub struct {
 	client *Client
 
@@ -61,11 +165,32 @@ type WatchHub struct {
 	onResourceChange func(kind, ns, name, rawJSON string)
 	onHelmSecret     func()
 
-	mu            sync.Mutex
-	cur           ClusterSnapshot
-	nsSet         map[string]struct{}
-	dirty         bool
-	activeWatches atomic.Int32
+	mu             sync.Mutex
+	cur            ClusterSnapshot
+	nodes          watchList[NodeItem]
+	pods           watchList[PodItem]
+	deployments    watchList[DeploymentItem]
+	statefulSets   watchList[StatefulSetItem]
+	daemonSets     watchList[DaemonSetItem]
+	jobs           watchList[JobItem]
+	cronJobs       watchList[CronJobItem]
+	services       watchList[ServiceItem]
+	ingresses      watchList[IngressItem]
+	gateways       watchList[GatewayItem]
+	gatewayRoutes  watchList[GatewayRouteItem]
+	gatewayClasses watchList[GatewayClassItem]
+	pvcs           watchList[PVCItem]
+	configMaps     watchList[ConfigMapItem]
+	secrets        watchList[SecretItem]
+	crds           watchList[CRDItem]
+	events         watchList[EventItem]
+	eventsNeedSort bool
+	nsSet          map[string]struct{}
+	nsDirty        bool
+	nsGen          uint64
+	cachedNS       []string
+	dirty          bool
+	activeWatches  atomic.Int32
 }
 
 func NewWatchHub(
@@ -79,7 +204,35 @@ func NewWatchHub(
 		onSnapshot:       onSnapshot,
 		onResourceChange: onResourceChange,
 		onHelmSecret:     onHelmSecret,
+		nodes:            newWatchList(func(x NodeItem) string { return x.Name }),
+		pods:             newWatchList(func(x PodItem) string { return x.Namespace + "/" + x.Name }),
+		deployments:      newWatchList(func(x DeploymentItem) string { return x.Namespace + "/" + x.Name }),
+		statefulSets:     newWatchList(func(x StatefulSetItem) string { return x.Namespace + "/" + x.Name }),
+		daemonSets:       newWatchList(func(x DaemonSetItem) string { return x.Namespace + "/" + x.Name }),
+		jobs:             newWatchList(func(x JobItem) string { return x.Namespace + "/" + x.Name }),
+		cronJobs:         newWatchList(func(x CronJobItem) string { return x.Namespace + "/" + x.Name }),
+		services:         newWatchList(func(x ServiceItem) string { return x.Namespace + "/" + x.Name }),
+		ingresses:        newWatchList(func(x IngressItem) string { return x.Namespace + "/" + x.Name }),
+		gateways:         newWatchList(func(x GatewayItem) string { return x.Namespace + "/" + x.Name }),
+		gatewayRoutes:    newWatchList(func(x GatewayRouteItem) string { return x.Key }),
+		gatewayClasses:   newWatchList(func(x GatewayClassItem) string { return x.Name }),
+		pvcs:             newWatchList(func(x PVCItem) string { return x.Namespace + "/" + x.Name }),
+		configMaps:       newWatchList(func(x ConfigMapItem) string { return x.Namespace + "/" + x.Name }),
+		secrets:          newWatchList(func(x SecretItem) string { return x.Namespace + "/" + x.Name }),
+		crds:             newWatchList(func(x CRDItem) string { return x.Name }),
+		events:           newWatchList(func(x EventItem) string { return x.Key }),
 		nsSet:            make(map[string]struct{}),
+		nsDirty:          true,
+	}
+}
+
+func (w *WatchHub) addNamespaceLocked(ns string) {
+	if ns == "" || ns == "All Namespaces" {
+		return
+	}
+	if _, ok := w.nsSet[ns]; !ok {
+		w.nsSet[ns] = struct{}{}
+		w.nsDirty = true
 	}
 }
 
@@ -90,13 +243,32 @@ func (w *WatchHub) SyncSnapshot(snap ClusterSnapshot) {
 		snap.ResourceVersions = make(map[string]string)
 	}
 	w.cur = snap
-	w.nsSet = make(map[string]struct{})
+	w.nodes.reset(snap.Nodes)
+	w.pods.reset(snap.Pods)
+	w.deployments.reset(snap.Deployments)
+	w.statefulSets.reset(snap.StatefulSets)
+	w.daemonSets.reset(snap.DaemonSets)
+	w.jobs.reset(snap.Jobs)
+	w.cronJobs.reset(snap.CronJobs)
+	w.services.reset(snap.Services)
+	w.ingresses.reset(snap.Ingresses)
+	w.gateways.reset(snap.Gateways)
+	w.gatewayRoutes.reset(snap.GatewayRoutes)
+	w.gatewayClasses.reset(snap.GatewayClasses)
+	w.pvcs.reset(snap.PVCs)
+	w.configMaps.reset(snap.ConfigMaps)
+	w.secrets.reset(snap.Secrets)
+	w.crds.reset(snap.CRDs)
+	w.events.reset(snap.Events)
+	w.eventsNeedSort = false
+	w.nsSet = make(map[string]struct{}, len(snap.Namespaces))
 	for _, n := range snap.Namespaces {
 		if n != "" && n != "All Namespaces" {
 			w.nsSet[n] = struct{}{}
 		}
 	}
-	cloned := w.cloneLocked(false)
+	w.nsDirty = true
+	cloned, _ := w.cloneLocked(false)
 	w.dirty = false
 	w.mu.Unlock()
 
@@ -150,7 +322,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 				}
 				w.cur.ActiveWatches = active
 				w.cur.FetchedAt = time.Now()
-				out := w.cloneLocked(false)
+				out, _ := w.cloneLocked(false)
 				w.dirty = false
 				w.mu.Unlock()
 				if w.onSnapshot != nil {
@@ -158,8 +330,14 @@ func (w *WatchHub) Run(ctx context.Context) {
 				}
 			case <-ageTicker.C:
 				w.mu.Lock()
-				w.cur.ActiveWatches = int(w.activeWatches.Load())
-				out := w.cloneLocked(true)
+				active := int(w.activeWatches.Load())
+				activeChanged := w.cur.ActiveWatches != active
+				w.cur.ActiveWatches = active
+				out, changed := w.cloneLocked(true)
+				if !changed && !w.dirty && !activeChanged {
+					w.mu.Unlock()
+					continue
+				}
 				w.dirty = false
 				w.mu.Unlock()
 				if w.onSnapshot != nil {
@@ -185,7 +363,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 				}
 				w.mu.Lock()
 				for _, n := range nss {
-					w.nsSet[n] = struct{}{}
+					w.addNamespaceLocked(n)
 				}
 				w.dirty = true
 				w.mu.Unlock()
@@ -202,7 +380,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.Nodes = items
+				w.nodes.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -218,7 +396,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.Pods = items
+				w.pods.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -234,7 +412,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.Deployments = items
+				w.deployments.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -250,7 +428,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.StatefulSets = items
+				w.statefulSets.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -266,7 +444,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.DaemonSets = items
+				w.daemonSets.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -282,7 +460,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.Jobs = items
+				w.jobs.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -298,7 +476,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.CronJobs = items
+				w.cronJobs.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -314,7 +492,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.Services = items
+				w.services.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -330,7 +508,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.Ingresses = items
+				w.ingresses.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -346,7 +524,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.PVCs = items
+				w.pvcs.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -362,7 +540,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.ConfigMaps = items
+				w.configMaps.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -378,7 +556,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.Secrets = items
+				w.secrets.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -394,7 +572,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.CRDs = items
+				w.crds.reset(items)
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -410,7 +588,8 @@ func (w *WatchHub) Run(ctx context.Context) {
 					return "", err
 				}
 				w.mu.Lock()
-				w.cur.Events = items
+				w.events.reset(items)
+				w.eventsNeedSort = false
 				w.dirty = true
 				w.mu.Unlock()
 				return rv, nil
@@ -437,7 +616,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 						return "", err
 					}
 					w.mu.Lock()
-					w.cur.GatewayClasses = items
+					w.gatewayClasses.reset(items)
 					w.dirty = true
 					w.mu.Unlock()
 					return rv, nil
@@ -464,7 +643,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 						return "", err
 					}
 					w.mu.Lock()
-					w.cur.Gateways = items
+					w.gateways.reset(items)
 					w.dirty = true
 					w.mu.Unlock()
 					return rv, nil
@@ -493,14 +672,14 @@ func (w *WatchHub) Run(ctx context.Context) {
 							return "", err
 						}
 						w.mu.Lock()
-						kept := make([]GatewayRouteItem, 0, len(w.cur.GatewayRoutes)+len(items))
-						for _, existing := range w.cur.GatewayRoutes {
+						kept := make([]GatewayRouteItem, 0, len(w.gatewayRoutes.items)+len(items))
+						for _, existing := range w.gatewayRoutes.items {
 							if existing.Kind != sp.kind {
 								kept = append(kept, existing)
 							}
 						}
 						kept = append(kept, items...)
-						w.cur.GatewayRoutes = kept
+						w.gatewayRoutes.reset(kept)
 						w.dirty = true
 						w.mu.Unlock()
 						return rv, nil
@@ -676,19 +855,27 @@ func (w *WatchHub) applyNamespaceEvent(evType string, raw json.RawMessage) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if evType == "DELETED" {
-		delete(w.nsSet, name)
+		if _, exists := w.nsSet[name]; exists {
+			delete(w.nsSet, name)
+			w.nsDirty = true
+			w.dirty = true
+		}
 	} else {
-		w.nsSet[name] = struct{}{}
+		if _, exists := w.nsSet[name]; !exists {
+			w.nsSet[name] = struct{}{}
+			w.nsDirty = true
+			w.dirty = true
+		}
 	}
-	w.dirty = true
 }
 
 func (w *WatchHub) applyNodeEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		_, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.Nodes = removeSliceBy(w.cur.Nodes, func(x NodeItem) bool { return x.Name == name })
-		w.dirty = true
+		if w.nodes.remove(name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -697,7 +884,7 @@ func (w *WatchHub) applyNodeEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	w.cur.Nodes = upsertSliceBy(w.cur.Nodes, it, func(x NodeItem) bool { return x.Name == it.Name })
+	w.nodes.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -709,8 +896,9 @@ func (w *WatchHub) applyPodEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.Pods = removeSliceBy(w.cur.Pods, func(x PodItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.pods.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -719,10 +907,8 @@ func (w *WatchHub) applyPodEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.Pods = upsertSliceBy(w.cur.Pods, it, func(x PodItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.pods.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -734,8 +920,9 @@ func (w *WatchHub) applyDeploymentEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.Deployments = removeSliceBy(w.cur.Deployments, func(x DeploymentItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.deployments.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -744,10 +931,8 @@ func (w *WatchHub) applyDeploymentEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.Deployments = upsertSliceBy(w.cur.Deployments, it, func(x DeploymentItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.deployments.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -759,8 +944,9 @@ func (w *WatchHub) applyStatefulSetEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.StatefulSets = removeSliceBy(w.cur.StatefulSets, func(x StatefulSetItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.statefulSets.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -769,10 +955,8 @@ func (w *WatchHub) applyStatefulSetEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.StatefulSets = upsertSliceBy(w.cur.StatefulSets, it, func(x StatefulSetItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.statefulSets.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -784,8 +968,9 @@ func (w *WatchHub) applyDaemonSetEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.DaemonSets = removeSliceBy(w.cur.DaemonSets, func(x DaemonSetItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.daemonSets.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -794,10 +979,8 @@ func (w *WatchHub) applyDaemonSetEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.DaemonSets = upsertSliceBy(w.cur.DaemonSets, it, func(x DaemonSetItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.daemonSets.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -809,8 +992,9 @@ func (w *WatchHub) applyJobEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.Jobs = removeSliceBy(w.cur.Jobs, func(x JobItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.jobs.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -819,10 +1003,8 @@ func (w *WatchHub) applyJobEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.Jobs = upsertSliceBy(w.cur.Jobs, it, func(x JobItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.jobs.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -834,8 +1016,9 @@ func (w *WatchHub) applyCronJobEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.CronJobs = removeSliceBy(w.cur.CronJobs, func(x CronJobItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.cronJobs.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -844,10 +1027,8 @@ func (w *WatchHub) applyCronJobEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.CronJobs = upsertSliceBy(w.cur.CronJobs, it, func(x CronJobItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.cronJobs.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -859,8 +1040,9 @@ func (w *WatchHub) applyServiceEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.Services = removeSliceBy(w.cur.Services, func(x ServiceItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.services.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -869,10 +1051,8 @@ func (w *WatchHub) applyServiceEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.Services = upsertSliceBy(w.cur.Services, it, func(x ServiceItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.services.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -884,8 +1064,9 @@ func (w *WatchHub) applyIngressEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.Ingresses = removeSliceBy(w.cur.Ingresses, func(x IngressItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.ingresses.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -894,10 +1075,8 @@ func (w *WatchHub) applyIngressEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.Ingresses = upsertSliceBy(w.cur.Ingresses, it, func(x IngressItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.ingresses.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -909,8 +1088,9 @@ func (w *WatchHub) applyGatewayClassEvent(defaultAPIVersion, evType string, raw 
 	if evType == "DELETED" {
 		_, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.GatewayClasses = removeSliceBy(w.cur.GatewayClasses, func(x GatewayClassItem) bool { return x.Name == name })
-		w.dirty = true
+		if w.gatewayClasses.remove(name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -919,7 +1099,7 @@ func (w *WatchHub) applyGatewayClassEvent(defaultAPIVersion, evType string, raw 
 		return
 	}
 	w.mu.Lock()
-	w.cur.GatewayClasses = upsertSliceBy(w.cur.GatewayClasses, it, func(x GatewayClassItem) bool { return x.Name == it.Name })
+	w.gatewayClasses.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -931,8 +1111,9 @@ func (w *WatchHub) applyGatewayEvent(defaultAPIVersion, evType string, raw json.
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.Gateways = removeSliceBy(w.cur.Gateways, func(x GatewayItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.gateways.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -941,10 +1122,8 @@ func (w *WatchHub) applyGatewayEvent(defaultAPIVersion, evType string, raw json.
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.Gateways = upsertSliceBy(w.cur.Gateways, it, func(x GatewayItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.gateways.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -957,8 +1136,9 @@ func (w *WatchHub) applyGatewayRouteEvent(defaultKind, defaultAPIVersion, evType
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		key := defaultKind + "/" + ns + "/" + name
 		w.mu.Lock()
-		w.cur.GatewayRoutes = removeSliceBy(w.cur.GatewayRoutes, func(x GatewayRouteItem) bool { return x.Key == key })
-		w.dirty = true
+		if w.gatewayRoutes.remove(key) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -967,10 +1147,8 @@ func (w *WatchHub) applyGatewayRouteEvent(defaultKind, defaultAPIVersion, evType
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.GatewayRoutes = upsertSliceBy(w.cur.GatewayRoutes, it, func(x GatewayRouteItem) bool { return x.Key == it.Key })
+	w.addNamespaceLocked(it.Namespace)
+	w.gatewayRoutes.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -982,8 +1160,9 @@ func (w *WatchHub) applyPVCEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.PVCs = removeSliceBy(w.cur.PVCs, func(x PVCItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.pvcs.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -992,10 +1171,8 @@ func (w *WatchHub) applyPVCEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.PVCs = upsertSliceBy(w.cur.PVCs, it, func(x PVCItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.pvcs.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -1007,8 +1184,9 @@ func (w *WatchHub) applyConfigMapEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		ns, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.ConfigMaps = removeSliceBy(w.cur.ConfigMaps, func(x ConfigMapItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.configMaps.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -1017,10 +1195,8 @@ func (w *WatchHub) applyConfigMapEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.ConfigMaps = upsertSliceBy(w.cur.ConfigMaps, it, func(x ConfigMapItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.configMaps.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -1035,8 +1211,9 @@ func (w *WatchHub) applySecretEvent(evType string, raw json.RawMessage) {
 			w.onHelmSecret()
 		}
 		w.mu.Lock()
-		w.cur.Secrets = removeSliceBy(w.cur.Secrets, func(x SecretItem) bool { return x.Namespace == ns && x.Name == name })
-		w.dirty = true
+		if w.secrets.remove(ns + "/" + name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -1048,10 +1225,8 @@ func (w *WatchHub) applySecretEvent(evType string, raw json.RawMessage) {
 		w.onHelmSecret()
 	}
 	w.mu.Lock()
-	if it.Namespace != "" {
-		w.nsSet[it.Namespace] = struct{}{}
-	}
-	w.cur.Secrets = upsertSliceBy(w.cur.Secrets, it, func(x SecretItem) bool { return x.Namespace == it.Namespace && x.Name == it.Name })
+	w.addNamespaceLocked(it.Namespace)
+	w.secrets.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -1063,8 +1238,9 @@ func (w *WatchHub) applyCRDEvent(evType string, raw json.RawMessage) {
 	if evType == "DELETED" {
 		_, name, _, _, _ := extractObjectMeta(raw)
 		w.mu.Lock()
-		w.cur.CRDs = removeSliceBy(w.cur.CRDs, func(x CRDItem) bool { return x.Name == name })
-		w.dirty = true
+		if w.crds.remove(name) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -1073,7 +1249,7 @@ func (w *WatchHub) applyCRDEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	w.cur.CRDs = upsertSliceBy(w.cur.CRDs, it, func(x CRDItem) bool { return x.Name == it.Name })
+	w.crds.upsert(it)
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
@@ -1089,8 +1265,9 @@ func (w *WatchHub) applyKubeEvent(evType string, raw json.RawMessage) {
 			key = ns + "/" + name
 		}
 		w.mu.Lock()
-		w.cur.Events = removeSliceBy(w.cur.Events, func(x EventItem) bool { return x.Key == key })
-		w.dirty = true
+		if w.events.remove(key) {
+			w.dirty = true
+		}
 		w.mu.Unlock()
 		return
 	}
@@ -1099,122 +1276,116 @@ func (w *WatchHub) applyKubeEvent(evType string, raw json.RawMessage) {
 		return
 	}
 	w.mu.Lock()
-	w.cur.Events = upsertSliceBy(w.cur.Events, it, func(x EventItem) bool { return x.Key == it.Key })
-	sort.Slice(w.cur.Events, func(i, j int) bool {
-		return w.cur.Events[i].Timestamp.After(w.cur.Events[j].Timestamp)
-	})
-	if len(w.cur.Events) > 250 {
-		w.cur.Events = w.cur.Events[:250]
-	}
+	w.events.upsert(it)
+	w.eventsNeedSort = true
 	w.dirty = true
 	w.mu.Unlock()
 }
 
-func upsertSliceBy[T any](items []T, val T, match func(T) bool) []T {
-	for i := range items {
-		if match(items[i]) {
-			items[i] = val
-			return items
+func (w *WatchHub) cloneLocked(recomputeAges bool) (ClusterSnapshot, bool) {
+	anyAgeChanged := false
+	if recomputeAges {
+		if w.nodes.refreshAges(func(x NodeItem) string { return x.Age }, func(x NodeItem) time.Time { return x.CreatedAt }, func(x *NodeItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.pods.refreshAges(func(x PodItem) string { return x.Age }, func(x PodItem) time.Time { return x.CreatedAt }, func(x *PodItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.deployments.refreshAges(func(x DeploymentItem) string { return x.Age }, func(x DeploymentItem) time.Time { return x.CreatedAt }, func(x *DeploymentItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.statefulSets.refreshAges(func(x StatefulSetItem) string { return x.Age }, func(x StatefulSetItem) time.Time { return x.CreatedAt }, func(x *StatefulSetItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.daemonSets.refreshAges(func(x DaemonSetItem) string { return x.Age }, func(x DaemonSetItem) time.Time { return x.CreatedAt }, func(x *DaemonSetItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.jobs.refreshAges(func(x JobItem) string { return x.Age }, func(x JobItem) time.Time { return x.CreatedAt }, func(x *JobItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.cronJobs.refreshAges(func(x CronJobItem) string { return x.Age }, func(x CronJobItem) time.Time { return x.CreatedAt }, func(x *CronJobItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.services.refreshAges(func(x ServiceItem) string { return x.Age }, func(x ServiceItem) time.Time { return x.CreatedAt }, func(x *ServiceItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.ingresses.refreshAges(func(x IngressItem) string { return x.Age }, func(x IngressItem) time.Time { return x.CreatedAt }, func(x *IngressItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.gateways.refreshAges(func(x GatewayItem) string { return x.Age }, func(x GatewayItem) time.Time { return x.CreatedAt }, func(x *GatewayItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.gatewayRoutes.refreshAges(func(x GatewayRouteItem) string { return x.Age }, func(x GatewayRouteItem) time.Time { return x.CreatedAt }, func(x *GatewayRouteItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.gatewayClasses.refreshAges(func(x GatewayClassItem) string { return x.Age }, func(x GatewayClassItem) time.Time { return x.CreatedAt }, func(x *GatewayClassItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.pvcs.refreshAges(func(x PVCItem) string { return x.Age }, func(x PVCItem) time.Time { return x.CreatedAt }, func(x *PVCItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.configMaps.refreshAges(func(x ConfigMapItem) string { return x.Age }, func(x ConfigMapItem) time.Time { return x.CreatedAt }, func(x *ConfigMapItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.secrets.refreshAges(func(x SecretItem) string { return x.Age }, func(x SecretItem) time.Time { return x.CreatedAt }, func(x *SecretItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.crds.refreshAges(func(x CRDItem) string { return x.Age }, func(x CRDItem) time.Time { return x.CreatedAt }, func(x *CRDItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.events.refreshAges(func(x EventItem) string { return x.Age }, func(x EventItem) time.Time { return x.Timestamp }, func(x *EventItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
 		}
 	}
-	return append(items, val)
-}
 
-func removeSliceBy[T any](items []T, match func(T) bool) []T {
-	for i := range items {
-		if match(items[i]) {
-			return append(items[:i], items[i+1:]...)
+	if w.eventsNeedSort {
+		w.events.ensureWritable()
+		sort.Slice(w.events.items, func(i, j int) bool {
+			return w.events.items[i].Timestamp.After(w.events.items[j].Timestamp)
+		})
+		if len(w.events.items) > 250 {
+			w.events.items = w.events.items[:250]
 		}
+		w.events.rebuildIndex()
+		w.eventsNeedSort = false
 	}
-	return items
-}
 
-func (w *WatchHub) cloneLocked(recomputeAges bool) ClusterSnapshot {
+	if w.nsDirty || w.cachedNS == nil {
+		nss := make([]string, 0, len(w.nsSet))
+		for k := range w.nsSet {
+			nss = append(nss, k)
+		}
+		sort.Strings(nss)
+		w.cachedNS = append([]string{"All Namespaces"}, nss...)
+		w.nsDirty = false
+		w.nsGen++
+	}
+
 	clone := w.cur
-
-	clone.Nodes = append([]NodeItem(nil), w.cur.Nodes...)
-	clone.Pods = append([]PodItem(nil), w.cur.Pods...)
-	clone.Deployments = append([]DeploymentItem(nil), w.cur.Deployments...)
-	clone.StatefulSets = append([]StatefulSetItem(nil), w.cur.StatefulSets...)
-	clone.DaemonSets = append([]DaemonSetItem(nil), w.cur.DaemonSets...)
-	clone.Jobs = append([]JobItem(nil), w.cur.Jobs...)
-	clone.CronJobs = append([]CronJobItem(nil), w.cur.CronJobs...)
-	clone.Services = append([]ServiceItem(nil), w.cur.Services...)
-	clone.Ingresses = append([]IngressItem(nil), w.cur.Ingresses...)
-	clone.Gateways = append([]GatewayItem(nil), w.cur.Gateways...)
-	clone.GatewayRoutes = append([]GatewayRouteItem(nil), w.cur.GatewayRoutes...)
-	clone.GatewayClasses = append([]GatewayClassItem(nil), w.cur.GatewayClasses...)
+	clone.Nodes, clone.Gens.Nodes = w.nodes.publish()
+	clone.Pods, clone.Gens.Pods = w.pods.publish()
+	clone.Deployments, clone.Gens.Deployments = w.deployments.publish()
+	clone.StatefulSets, clone.Gens.StatefulSets = w.statefulSets.publish()
+	clone.DaemonSets, clone.Gens.DaemonSets = w.daemonSets.publish()
+	clone.Jobs, clone.Gens.Jobs = w.jobs.publish()
+	clone.CronJobs, clone.Gens.CronJobs = w.cronJobs.publish()
+	clone.Services, clone.Gens.Services = w.services.publish()
+	clone.Ingresses, clone.Gens.Ingresses = w.ingresses.publish()
+	clone.Gateways, clone.Gens.Gateways = w.gateways.publish()
+	clone.GatewayRoutes, clone.Gens.GatewayRoutes = w.gatewayRoutes.publish()
+	clone.GatewayClasses, clone.Gens.GatewayClasses = w.gatewayClasses.publish()
+	clone.PVCs, clone.Gens.PVCs = w.pvcs.publish()
+	clone.ConfigMaps, clone.Gens.ConfigMaps = w.configMaps.publish()
+	clone.Secrets, clone.Gens.Secrets = w.secrets.publish()
+	clone.CRDs, clone.Gens.CRDs = w.crds.publish()
+	clone.Events, clone.Gens.Events = w.events.publish()
+	clone.Namespaces = w.cachedNS
+	clone.Gens.Namespaces = w.nsGen
 	if w.cur.GatewayAPIVersions != nil {
 		clone.GatewayAPIVersions = make(map[string]string, len(w.cur.GatewayAPIVersions))
 		for k, v := range w.cur.GatewayAPIVersions {
 			clone.GatewayAPIVersions[k] = v
 		}
 	}
-	clone.PVCs = append([]PVCItem(nil), w.cur.PVCs...)
-	clone.ConfigMaps = append([]ConfigMapItem(nil), w.cur.ConfigMaps...)
-	clone.Secrets = append([]SecretItem(nil), w.cur.Secrets...)
-	clone.CRDs = append([]CRDItem(nil), w.cur.CRDs...)
-	clone.Events = append([]EventItem(nil), w.cur.Events...)
-
-	if recomputeAges {
-		for i := range clone.Nodes {
-			clone.Nodes[i].Age = FormatAge(clone.Nodes[i].CreatedAt)
-		}
-		for i := range clone.Pods {
-			clone.Pods[i].Age = FormatAge(clone.Pods[i].CreatedAt)
-		}
-		for i := range clone.Deployments {
-			clone.Deployments[i].Age = FormatAge(clone.Deployments[i].CreatedAt)
-		}
-		for i := range clone.StatefulSets {
-			clone.StatefulSets[i].Age = FormatAge(clone.StatefulSets[i].CreatedAt)
-		}
-		for i := range clone.DaemonSets {
-			clone.DaemonSets[i].Age = FormatAge(clone.DaemonSets[i].CreatedAt)
-		}
-		for i := range clone.Jobs {
-			clone.Jobs[i].Age = FormatAge(clone.Jobs[i].CreatedAt)
-		}
-		for i := range clone.CronJobs {
-			clone.CronJobs[i].Age = FormatAge(clone.CronJobs[i].CreatedAt)
-		}
-		for i := range clone.Services {
-			clone.Services[i].Age = FormatAge(clone.Services[i].CreatedAt)
-		}
-		for i := range clone.Ingresses {
-			clone.Ingresses[i].Age = FormatAge(clone.Ingresses[i].CreatedAt)
-		}
-		for i := range clone.Gateways {
-			clone.Gateways[i].Age = FormatAge(clone.Gateways[i].CreatedAt)
-		}
-		for i := range clone.GatewayRoutes {
-			clone.GatewayRoutes[i].Age = FormatAge(clone.GatewayRoutes[i].CreatedAt)
-		}
-		for i := range clone.GatewayClasses {
-			clone.GatewayClasses[i].Age = FormatAge(clone.GatewayClasses[i].CreatedAt)
-		}
-		for i := range clone.PVCs {
-			clone.PVCs[i].Age = FormatAge(clone.PVCs[i].CreatedAt)
-		}
-		for i := range clone.ConfigMaps {
-			clone.ConfigMaps[i].Age = FormatAge(clone.ConfigMaps[i].CreatedAt)
-		}
-		for i := range clone.Secrets {
-			clone.Secrets[i].Age = FormatAge(clone.Secrets[i].CreatedAt)
-		}
-		for i := range clone.CRDs {
-			clone.CRDs[i].Age = FormatAge(clone.CRDs[i].CreatedAt)
-		}
-		for i := range clone.Events {
-			clone.Events[i].Age = FormatAge(clone.Events[i].Timestamp)
-		}
-	}
-
-	nss := make([]string, 0, len(w.nsSet)+1)
-	for k := range w.nsSet {
-		nss = append(nss, k)
-	}
-	sort.Strings(nss)
-	clone.Namespaces = append([]string{"All Namespaces"}, nss...)
-	return clone
+	return clone, anyAgeChanged
 }

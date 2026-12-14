@@ -286,14 +286,38 @@ type EventItem struct {
 	RawJSON      string
 }
 
+// SnapshotGens tracks per-resource monotonic change generations populated by WatchHub.
+// UI memos use these generations to skip filtering, sorting, and Table diffing for
+// resource slices that did not change on a Watch tick.
+type SnapshotGens struct {
+	Nodes          uint64
+	Pods           uint64
+	Deployments    uint64
+	StatefulSets   uint64
+	DaemonSets     uint64
+	Jobs           uint64
+	CronJobs       uint64
+	Services       uint64
+	Ingresses      uint64
+	Gateways       uint64
+	GatewayRoutes  uint64
+	GatewayClasses uint64
+	PVCs           uint64
+	ConfigMaps     uint64
+	Secrets        uint64
+	CRDs           uint64
+	Events         uint64
+	Namespaces     uint64
+}
+
 type ClusterSnapshot struct {
-	Nodes            []NodeItem
-	Pods             []PodItem
-	Deployments      []DeploymentItem
-	StatefulSets     []StatefulSetItem
-	DaemonSets       []DaemonSetItem
-	Jobs             []JobItem
-	CronJobs         []CronJobItem
+	Nodes               []NodeItem
+	Pods                []PodItem
+	Deployments         []DeploymentItem
+	StatefulSets        []StatefulSetItem
+	DaemonSets          []DaemonSetItem
+	Jobs                []JobItem
+	CronJobs            []CronJobItem
 	Services            []ServiceItem
 	Ingresses           []IngressItem
 	Gateways            []GatewayItem
@@ -302,18 +326,19 @@ type ClusterSnapshot struct {
 	GatewayAPIInstalled bool
 	GatewayAPIVersions  map[string]string
 	PVCs                []PVCItem
-	ConfigMaps       []ConfigMapItem
-	Secrets          []SecretItem
-	CRDs             []CRDItem
-	Events           []EventItem
-	Namespaces       []string
-	ResourceVersions map[string]string
-	ActiveWatches    int
-	SyncDone         int
-	SyncTotal        int
-	Syncing          bool
-	FetchedAt        time.Time
-	Err              string
+	ConfigMaps          []ConfigMapItem
+	Secrets             []SecretItem
+	CRDs                []CRDItem
+	Events              []EventItem
+	Namespaces          []string
+	Gens                SnapshotGens
+	ResourceVersions    map[string]string
+	ActiveWatches       int
+	SyncDone            int
+	SyncTotal           int
+	Syncing             bool
+	FetchedAt           time.Time
+	Err                 string
 }
 
 func FormatAge(t time.Time) string {
