@@ -3087,3 +3087,46 @@ func TestMetricsViewsExtraResourcesAndSaveLogs(t *testing.T) {
 		t.Fatalf("untracked signal reads: %v", untracked)
 	}
 }
+
+func TestAutoDetectedProviderBadge(t *testing.T) {
+	a := New(nil, nil)
+	a.hasClient.Set(true)
+	a.kubeContext.Set("default")
+	a.activeServer.Set("https://127.0.0.1:6443")
+	ctxs := []kube.ContextInfo{
+		{Name: "default", Cluster: "default", Server: "https://127.0.0.1:6443"},
+		{Name: "prod-aks", Cluster: "prod-aks", Server: "https://prod-1234.hcp.eastus.azmk8s.io:443"},
+	}
+	a.contextsList.Set(&ctxs)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Nodes: []kube.NodeItem{{Name: "n1", Status: "Ready", Version: "v1.31.4+k3s1"}},
+	})
+
+	tester := ui.NewTester(a.View, 1280, 800)
+	tester.Frame()
+
+	if !tester.HasText("k3s") {
+		t.Fatalf("expected auto-detected k3s provider pill in titlebar")
+	}
+
+	// Open context switcher popover and verify AKS badge appears on the inactive AKS context row
+	a.ctxPickerOpen.Set(true)
+	tester.Frame()
+	if !tester.HasText("AKS") {
+		t.Fatalf("expected auto-detected AKS provider pill in context switcher popover")
+	}
+	a.ctxPickerOpen.Set(false)
+
+	// Switch to generic vanilla node -> provider pill should disappear
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Nodes: []kube.NodeItem{{Name: "n1", Status: "Ready", Version: "v1.31.0", OSImage: "Ubuntu 24.04"}},
+	})
+	tester.Frame()
+	if tester.HasText("k3s") || tester.HasText("AKS") {
+		t.Fatalf("expected no provider pill for generic vanilla cluster")
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}

@@ -21,6 +21,7 @@ type NodeItem struct {
 	Unschedulable bool
 	Roles         string
 	Version       string
+	ProviderID    string
 	InternalIP    string
 	CPU           string
 	Memory        string

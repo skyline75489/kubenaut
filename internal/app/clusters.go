@@ -410,6 +410,38 @@ func (a *App) ImportKubeconfigYAMLToDir(dir, name, rawYAML string) error {
 	return nil
 }
 
+func (a *App) activeClusterProvider() string {
+	if !a.hasClient.Get() {
+		return ""
+	}
+	curName := a.kubeContext.Get()
+	ctxInfo := kube.ContextInfo{Name: curName, Server: a.activeServer.Get()}
+	for _, cx := range *a.contextsList.Get() {
+		if cx.Name == curName {
+			ctxInfo = cx
+			break
+		}
+	}
+	return kube.DetectClusterProvider(ctxInfo, a.snapshot.Get().Nodes)
+}
+
+func providerTipPill(labelFn func() string, invertedFn func() bool) {
+	ui.Text(labelFn).Style(s.Dynamic(func() s.Attr {
+		base := s.Of(
+			s.Padding(1, 6),
+			s.Radius(999),
+			s.FontSize(10),
+			s.FontWeight(s.Medium),
+			s.SingleLine(true),
+			s.NoShrink(true),
+		)
+		if invertedFn != nil && invertedFn() {
+			return s.Of(base, s.TextColor(s.Palette.AccentText), s.BorderWidth(1), s.BorderColor(s.Palette.AccentText))
+		}
+		return s.Of(base, s.TextColor(s.Palette.TextMuted), s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	}))
+}
+
 // contextSwitcherView renders the compact top-bar cluster context button and its rich multi-context popover.
 func (a *App) contextSwitcherView() {
 	statusColorFn := func() s.Color {
@@ -460,6 +492,9 @@ func (a *App) contextSwitcherView() {
 					}
 					return "default"
 				}).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(175)).TooltipTruncated()
+				ui.Show(func() bool { return a.activeClusterProvider() != "" }, func() {
+					providerTipPill(a.activeClusterProvider, nil)
+				})
 				ui.Show(func() bool { return len(*a.contextsList.Get()) > 1 }, func() {
 					ui.Badge(func() string { return fmt.Sprintf("%d", len(*a.contextsList.Get())) })
 				})
@@ -547,7 +582,17 @@ func (a *App) contextSwitcherView() {
 									Children(func() {
 										ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
 											ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-												ui.Text(cx.Name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true), s.Grow(1)).TooltipTruncated()
+												ui.Text(cx.Name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+												rowProvider := func() string {
+													if isCur() {
+														return a.activeClusterProvider()
+													}
+													return kube.DetectContextProvider(cx)
+												}
+												ui.Show(func() bool { return rowProvider() != "" }, func() {
+													providerTipPill(rowProvider, isCur)
+												})
+												ui.Spacer()
 												if cx.Namespace != "" {
 													ui.Text(a.tf("ctx.defaultNS", cx.Namespace)).Style(s.FontSize(10), s.SingleLine(true), s.Dynamic(func() s.Attr {
 														if isCur() {

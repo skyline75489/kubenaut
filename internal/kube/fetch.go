@@ -772,7 +772,8 @@ func decodeNodeItem(dec *json.Decoder, intern stringInterner) (NodeItem, bool, e
 			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
-			Unschedulable bool `json:"unschedulable"`
+			Unschedulable bool   `json:"unschedulable"`
+			ProviderID    string `json:"providerID"`
 		} `json:"spec"`
 		Status struct {
 			Capacity struct {
@@ -835,6 +836,7 @@ func decodeNodeItem(dec *json.Decoder, intern stringInterner) (NodeItem, bool, e
 		Unschedulable: n.Spec.Unschedulable,
 		Roles:         intern.get(strings.Join(roles, ",")),
 		Version:       intern.get(n.Status.NodeInfo.KubeletVersion),
+		ProviderID:    intern.get(n.Spec.ProviderID),
 		InternalIP:    ip,
 		CPU:           intern.get(n.Status.Capacity.CPU),
 		Memory:        intern.get(formatKubeMemory(n.Status.Capacity.Memory)),
