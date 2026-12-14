@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -3125,6 +3126,88 @@ func TestAutoDetectedProviderBadge(t *testing.T) {
 	if tester.HasText("k3s") || tester.HasText("AKS") {
 		t.Fatalf("expected no provider pill for generic vanilla cluster")
 	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}
+
+func TestConfigMapDataKeySelectorSyntaxAndCerts(t *testing.T) {
+	a := New(nil, nil)
+	certPEM := makeTestCertPEMString(t, "cm-ca.internal")
+	cmObj, err := json.Marshal(map[string]any{
+		"apiVersion": "v1",
+		"kind":       "ConfigMap",
+		"metadata":   map[string]any{"name": "app-config", "namespace": "prod"},
+		"data": map[string]string{
+			"app.json":       `{"port":8080,"debug":true}`,
+			"ca.crt":         certPEM,
+			"config.yaml":    "server:\n  host: 0.0.0.0\n",
+			"not-a-cert.pem": "plain text, not a certificate",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tester := ui.NewTester(a.View, 1280, 800)
+	a.openInspector("ConfigMap", "prod", "app-config", string(cmObj), nil, 0)
+	a.inspTab.Set(dataTabIndex)
+	tester.Frame()
+
+	// 1. First key alphabetically ("app.json") is auto-selected with JSON syntax highlighting
+	if got := a.cmSelectedKey.Peek(); got != "app.json" {
+		t.Fatalf("expected initial key app.json, got %q", got)
+	}
+	if !strings.Contains(a.inspEditor.Buffer.String(), `"port":8080`) {
+		t.Fatalf("expected app.json content in editor, got %q", a.inspEditor.Buffer.String())
+	}
+	if a.inspEditor.Buffer.Language() == nil {
+		t.Fatalf("expected JSON syntax highlighting language for app.json")
+	}
+
+	// 2. Switch to config.yaml -> YAML syntax highlighting
+	a.cmSelectedKey.Set("config.yaml")
+	tester.Frame()
+	if a.inspEditor.Buffer.Language() != langYAML {
+		t.Fatalf("expected YAML language for config.yaml")
+	}
+	if !strings.Contains(a.inspEditor.Buffer.String(), "host: 0.0.0.0") {
+		t.Fatalf("expected config.yaml content in editor")
+	}
+
+	// 3. Switch to ca.crt -> best-effort X.509 certificate cards rendered by default
+	a.cmSelectedKey.Set("ca.crt")
+	a.cmCertViewMode.Set(0)
+	tester.Frame()
+	if !tester.HasText("cm-ca.internal") {
+		t.Fatalf("expected best-effort parsed X.509 certificate card for ca.crt")
+	}
+
+	// Toggle to Raw PEM -> shows raw PEM text in code editor
+	a.cmCertViewMode.Set(1)
+	tester.Frame()
+	if !strings.Contains(a.inspEditor.Buffer.String(), "BEGIN CERTIFICATE") {
+		t.Fatalf("expected raw PEM in editor when Raw PEM mode is selected")
+	}
+
+	// 4. Switch to not-a-cert.pem -> best-effort falls back silently to raw editor
+	a.cmSelectedKey.Set("not-a-cert.pem")
+	a.cmCertViewMode.Set(0)
+	tester.Frame()
+	if !strings.Contains(a.inspEditor.Buffer.String(), "plain text, not a certificate") {
+		t.Fatalf("expected silent fallback to raw editor for non-cert .pem key")
+	}
+
+	// 5. Switch to "All keys (4)" -> shows combined formatted ConfigMap data
+	a.cmSelectedKey.Set("All keys (4)")
+	tester.Frame()
+	if !strings.Contains(a.inspEditor.Buffer.String(), "app.json") || !strings.Contains(a.inspEditor.Buffer.String(), "config.yaml") {
+		t.Fatalf("expected All keys view to include multiple keys")
+	}
+
+	a.closeInspector()
+	tester.Frame()
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {
 		t.Fatalf("untracked signal reads: %v", untracked)

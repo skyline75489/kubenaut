@@ -49,6 +49,47 @@ func ExtractSecretType(rawJSON string) string {
 	return obj.Type
 }
 
+// IsCertificateKeyName reports whether a ConfigMap/Secret key name looks like a
+// PEM/X.509 certificate file (.pem, .crt, .cer, .cert).
+func IsCertificateKeyName(key string) bool {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	return strings.HasSuffix(lower, ".pem") ||
+		strings.HasSuffix(lower, ".crt") ||
+		strings.HasSuffix(lower, ".cer") ||
+		strings.HasSuffix(lower, ".cert")
+}
+
+// ParsePEMCertificates decodes all X.509 CERTIFICATE PEM blocks in pemBytes.
+// Non-certificate PEM blocks (e.g. private keys or CSRs) are skipped.
+func ParsePEMCertificates(sourceKey string, pemBytes []byte, now time.Time) ([]TLSCertInfo, error) {
+	if len(pemBytes) == 0 {
+		return nil, nil
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	var out []TLSCertInfo
+	idx := 0
+	rest := pemBytes
+	for len(rest) > 0 {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s cert #%d: %w", sourceKey, idx, err)
+		}
+		out = append(out, buildTLSCertInfo(sourceKey, idx, cert, now))
+		idx++
+	}
+	return out, nil
+}
+
 // ParseTLSSecretCertificates parses all X.509 certificates stored in a Secret's
 // data["tls.crt"] (and data["ca.crt"] if present). Designed to run lazily on-demand
 // when inspecting a TLS Secret so List/Watch memory stays unaffected.
@@ -83,24 +124,11 @@ func ParseTLSSecretCertificates(rawJSON string, now time.Time) ([]TLSCertInfo, e
 			return nil
 		}
 
-		idx := 0
-		rest := pemBytes
-		for len(rest) > 0 {
-			var block *pem.Block
-			block, rest = pem.Decode(rest)
-			if block == nil {
-				break
-			}
-			if block.Type != "CERTIFICATE" {
-				continue
-			}
-			cert, err := x509.ParseCertificate(block.Bytes)
-			if err != nil {
-				return fmt.Errorf("parse %s cert #%d: %w", key, idx, err)
-			}
-			out = append(out, buildTLSCertInfo(key, idx, cert, now))
-			idx++
+		certs, err := ParsePEMCertificates(key, pemBytes, now)
+		if err != nil {
+			return err
 		}
+		out = append(out, certs...)
 		return nil
 	}
 

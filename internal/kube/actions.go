@@ -643,6 +643,58 @@ func JSONToYAML(rawJSON string, stripManagedFields bool) string {
 	return buf.String()
 }
 
+// ConfigMapEntry represents one key-value pair extracted from a ConfigMap's data or binaryData.
+type ConfigMapEntry struct {
+	Key    string
+	Value  string // text value for data; base64 string for binaryData
+	Binary bool
+	Size   int
+}
+
+// ExtractConfigMapEntries extracts all data and binaryData entries from a ConfigMap JSON
+// document, sorted alphabetically by key.
+func ExtractConfigMapEntries(rawJSON string) []ConfigMapEntry {
+	if strings.TrimSpace(rawJSON) == "" {
+		return nil
+	}
+	var cm struct {
+		Data       map[string]string `json:"data"`
+		BinaryData map[string]string `json:"binaryData"`
+	}
+	if err := json.Unmarshal([]byte(rawJSON), &cm); err != nil {
+		return nil
+	}
+	out := make([]ConfigMapEntry, 0, len(cm.Data)+len(cm.BinaryData))
+	for k, v := range cm.Data {
+		out = append(out, ConfigMapEntry{
+			Key:    k,
+			Value:  v,
+			Binary: false,
+			Size:   len(v),
+		})
+	}
+	for k, b64 := range cm.BinaryData {
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+		sz := len(raw)
+		if err != nil {
+			sz = len(b64)
+		}
+		out = append(out, ConfigMapEntry{
+			Key:    k,
+			Value:  b64,
+			Binary: true,
+			Size:   sz,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Key != out[j].Key {
+			return out[i].Key < out[j].Key
+		}
+		return !out[i].Binary && out[j].Binary
+	})
+	return out
+}
+
 func FormatConfigMapData(rawJSON string) string {
 	var cm struct {
 		Data       map[string]string `json:"data"`

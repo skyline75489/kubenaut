@@ -1,7 +1,10 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui/editor"
@@ -180,5 +183,98 @@ func clearDiffBuffers(d *editor.DiffState) {
 	}
 	if changed {
 		d.Refresh()
+	}
+}
+
+// detectDataLanguage resolves a syntax-highlighting language and concise display badge
+// (e.g. "JSON", "YAML", "TOML", "Shell") for a ConfigMap/Secret data key based on its
+// file extension, falling back to lightweight JSON content sniffing when extensionless.
+func detectDataLanguage(key, value string) (*editor.Language, string) {
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(key)))
+	switch ext {
+	case ".json", ".jsonc":
+		if l := editor.LanguageFor("data.json"); l != nil {
+			return l, "JSON"
+		}
+	case ".yaml", ".yml":
+		if langYAML != nil {
+			return langYAML, "YAML"
+		}
+	case ".toml":
+		if l := editor.LanguageFor("data.toml"); l != nil {
+			return l, "TOML"
+		}
+	case ".xml", ".svg":
+		if l := editor.LanguageFor("data.xml"); l != nil {
+			return l, "XML"
+		}
+	case ".html", ".htm":
+		if l := editor.LanguageFor("data.html"); l != nil {
+			return l, "HTML"
+		}
+	case ".css":
+		if l := editor.LanguageFor("data.css"); l != nil {
+			return l, "CSS"
+		}
+	case ".sh", ".bash", ".zsh":
+		if l := editor.LanguageFor("data.sh"); l != nil {
+			return l, "Shell"
+		}
+	case ".py":
+		if l := editor.LanguageFor("data.py"); l != nil {
+			return l, "Python"
+		}
+	case ".js", ".mjs", ".cjs":
+		if l := editor.LanguageFor("data.js"); l != nil {
+			return l, "JavaScript"
+		}
+	case ".ts", ".mts":
+		if l := editor.LanguageFor("data.ts"); l != nil {
+			return l, "TypeScript"
+		}
+	case ".go":
+		if l := editor.LanguageFor("data.go"); l != nil {
+			return l, "Go"
+		}
+	case ".sql":
+		if l := editor.LanguageFor("data.sql"); l != nil {
+			return l, "SQL"
+		}
+	case ".md", ".markdown":
+		if l := editor.LanguageFor("data.md"); l != nil {
+			return l, "Markdown"
+		}
+	case ".ini", ".conf", ".cfg", ".properties", ".env":
+		if l := editor.LanguageFor(key); l != nil {
+			return l, strings.ToUpper(strings.TrimPrefix(ext, "."))
+		}
+		if l := editor.LanguageFor("data.ini"); l != nil {
+			return l, "INI"
+		}
+	}
+
+	if l := editor.LanguageFor(key); l != nil {
+		label := strings.ToUpper(strings.TrimPrefix(ext, "."))
+		return l, label
+	}
+
+	// Lightweight JSON content sniff for extensionless keys (e.g. "config").
+	trimmed := strings.TrimSpace(value)
+	if len(trimmed) >= 2 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid([]byte(trimmed)) {
+		if l := editor.LanguageFor("data.json"); l != nil {
+			return l, "JSON"
+		}
+	}
+	return nil, ""
+}
+
+func formatByteSize(n int) string {
+	switch {
+	case n < 1024:
+		return fmt.Sprintf("%d B", n)
+	case n < 1024*1024:
+		return fmt.Sprintf("%.1f KB", float64(n)/1024)
+	default:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
 	}
 }

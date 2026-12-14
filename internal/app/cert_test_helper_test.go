@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func makeTestTLSSecretJSON(t *testing.T, cn string) string {
+func makeTestCertPEMString(t *testing.T, cn string) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -33,7 +33,12 @@ func makeTestTLSSecretJSON(t *testing.T, cn string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func makeTestTLSSecretJSON(t *testing.T, cn string) string {
+	t.Helper()
+	pemBytes := []byte(makeTestCertPEMString(t, cn))
 	b, err := json.Marshal(map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Secret",
