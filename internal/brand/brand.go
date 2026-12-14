@@ -41,6 +41,39 @@ var (
 	BuildDate = ""
 )
 
+// isGoPseudoVersion reports whether v looks like an auto-generated Go module
+// VCS pseudo-version (e.g. "v0.1.1-0.20261214040038-ed2de5004c2c+dirty") rather
+// than a real release tag.
+func isGoPseudoVersion(v string) bool {
+	if strings.HasSuffix(v, "+dirty") {
+		return true
+	}
+	base, _, _ := strings.Cut(v, "+")
+	// Pseudo-versions end with "-<14-digit timestamp>-<12+ hex chars>" (or ".<14-digit>-<hex>").
+	dash := strings.LastIndexByte(base, '-')
+	if dash < 15 {
+		return false
+	}
+	hash := base[dash+1:]
+	if len(hash) < 12 {
+		return false
+	}
+	for i := 0; i < len(hash); i++ {
+		c := hash[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	ts := base[dash-14 : dash]
+	for i := 0; i < len(ts); i++ {
+		if ts[i] < '0' || ts[i] > '9' {
+			return false
+		}
+	}
+	sep := base[dash-15]
+	return sep == '.' || sep == '-'
+}
+
 // ShortVersion returns the concise release version (e.g. "v0.1.0") or "dev".
 func ShortVersion() string {
 	v := strings.TrimSpace(Version)
@@ -52,7 +85,7 @@ func ShortVersion() string {
 	}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		mv := strings.TrimSpace(info.Main.Version)
-		if mv != "" && mv != "(devel)" {
+		if mv != "" && mv != "(devel)" && !isGoPseudoVersion(mv) {
 			return mv
 		}
 	}

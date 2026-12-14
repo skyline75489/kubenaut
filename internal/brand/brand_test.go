@@ -37,4 +37,13 @@ func TestVersionFormatting(t *testing.T) {
 	if got := DisplayVersion(); got != "dev (abcdef1)" {
 		t.Fatalf("DisplayVersion() for dev = %q, want dev (abcdef1)", got)
 	}
+
+	if !isGoPseudoVersion("v0.1.1-0.20261214040038-ed2de5004c2c+dirty") ||
+		!isGoPseudoVersion("v0.0.0-20261214040038-ed2de5004c2c") ||
+		!isGoPseudoVersion("v0.1.0+dirty") {
+		t.Fatalf("expected Go VCS pseudo-versions to be detected")
+	}
+	if isGoPseudoVersion("v0.1.0") || isGoPseudoVersion("v0.1.0-beta.1") || isGoPseudoVersion("v1.2.3-rc.1") {
+		t.Fatalf("expected normal semver tags not to be flagged as pseudo-versions")
+	}
 }

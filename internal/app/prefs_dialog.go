@@ -93,12 +93,6 @@ func (a *App) prefsDialogView() {
 								})
 						}
 					})
-
-				ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8, 0, 8), s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Badge(brand.ShortVersion()).AccessHidden(true)
-					ui.Spacer()
-					ui.Text(ui.ShortcutText(ui.Cmd, ui.KeyComma)).AccessHidden(true).Style(stSmallMute, stMono)
-				})
 			})
 
 			// Right Section Pane
