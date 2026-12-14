@@ -55,12 +55,35 @@ func (c *Client) FetchPodLogsWithOpts(ctx context.Context, namespace, pod, conta
 	}
 	defer body.Close()
 
-	var acc string
+	// O(N) circular byte ring buffer capped at MaxFetchLogBytes (avoids O(N^2) string copying).
+	ring := make([]byte, MaxFetchLogBytes)
+	writePos := 0
+	wrapped := false
 	buf := make([]byte, 32*1024)
 	for {
 		n, rerr := body.Read(buf)
 		if n > 0 {
-			acc = AppendRollingLog(acc, string(buf[:n]), MaxFetchLogBytes)
+			chunk := buf[:n]
+			if len(chunk) >= MaxFetchLogBytes {
+				copy(ring, chunk[len(chunk)-MaxFetchLogBytes:])
+				writePos = 0
+				wrapped = true
+			} else {
+				rem := MaxFetchLogBytes - writePos
+				if len(chunk) <= rem {
+					copy(ring[writePos:], chunk)
+					writePos += len(chunk)
+					if writePos == MaxFetchLogBytes {
+						writePos = 0
+						wrapped = true
+					}
+				} else {
+					copy(ring[writePos:], chunk[:rem])
+					copy(ring, chunk[rem:])
+					writePos = len(chunk) - rem
+					wrapped = true
+				}
+			}
 		}
 		if rerr != nil {
 			if errors.Is(rerr, io.EOF) {
@@ -69,7 +92,17 @@ func (c *Client) FetchPodLogsWithOpts(ctx context.Context, namespace, pod, conta
 			return "", rerr
 		}
 	}
-	return acc, nil
+	if !wrapped {
+		return string(ring[:writePos]), nil
+	}
+	// Linearize from oldest byte, trimming any partial leading line.
+	out := make([]byte, MaxFetchLogBytes)
+	n1 := copy(out, ring[writePos:])
+	copy(out[n1:], ring[:writePos])
+	if nl := bytes.IndexByte(out, '\n'); nl >= 0 && nl+1 < len(out) {
+		out = out[nl+1:]
+	}
+	return string(out), nil
 }
 
 // StreamPodLogs streams live pod logs (follow=true) and invokes onBatch with coalesced log chunks

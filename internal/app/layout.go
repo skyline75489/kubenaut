@@ -165,7 +165,7 @@ func (a *App) View() {
 	// active Watch streams, Pod Exec shells, or Port Forwards.
 	ui.DynamicOn(a.activeLangKey, func(_ string) {
 		ui.ToastViewport(func(v ui.Element) {
-			v.Style(s.Margin(0, 16, 16, 0))
+			v.Style(s.Position(s.Absolute), s.Right(16), s.Bottom(16), s.Align(s.End))
 		})
 
 		// Confirmation Dialog

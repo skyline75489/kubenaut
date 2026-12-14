@@ -1008,3 +1008,219 @@ func TestStartPodExecRejectsNonRunningPods(t *testing.T) {
 		}
 	}
 }
+
+func TestPodLogFetchRingBufferAndStreaming(t *testing.T) {
+	// 1. Verify buildPodLogsPath options
+	p := buildPodLogsPath("prod", "web-0", "app", 200, false, true, true)
+	if !strings.Contains(p, "/api/v1/namespaces/prod/pods/web-0/log?") ||
+		!strings.Contains(p, "container=app") ||
+		!strings.Contains(p, "tailLines=200") ||
+		!strings.Contains(p, "timestamps=true") ||
+		!strings.Contains(p, "follow=true") {
+		t.Fatalf("unexpected pod log path: %s", p)
+	}
+	pPrev := buildPodLogsPath("prod", "web-0", "", 50, true, false, false)
+	if !strings.Contains(pPrev, "previous=true") || strings.Contains(pPrev, "follow=true") {
+		t.Fatalf("unexpected previous pod log path: %s", pPrev)
+	}
+
+	// 2. FetchPodLogsWithOpts circular ring buffer (> MaxFetchLogBytes)
+	bigLine := "2026-12-14 INFO payload=" + strings.Repeat("a", 990) + "\n" // ~1015 bytes
+	tailMarker := "FINAL-TAIL-LINE-OK\n"
+	bigBody := strings.Repeat(bigLine, (MaxFetchLogBytes/len(bigLine))+80) + tailMarker
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/namespaces/prod/pods/big-0/log":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(bigBody))
+		case "/api/v1/namespaces/prod/pods/stream-0/log":
+			w.Header().Set("Content-Type", "text/plain")
+			fl, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte("chunk-1\n"))
+			if fl != nil {
+				fl.Flush()
+			}
+			time.Sleep(80 * time.Millisecond)
+			_, _ = w.Write([]byte("chunk-2\n"))
+			if fl != nil {
+				fl.Flush()
+			}
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{Server: srv.URL, httpClient: srv.Client(), ContextName: "test"}
+
+	gotBig, err := client.FetchPodLogsWithOpts(context.Background(), "prod", "big-0", "app", 5000, false, false)
+	if err != nil {
+		t.Fatalf("FetchPodLogsWithOpts(big): %v", err)
+	}
+	if len(gotBig) > MaxFetchLogBytes {
+		t.Fatalf("expected ring-capped logs <= %d bytes, got %d", MaxFetchLogBytes, len(gotBig))
+	}
+	if !strings.HasSuffix(gotBig, tailMarker) {
+		t.Fatalf("expected ring-capped logs to preserve tail marker")
+	}
+	if !strings.HasPrefix(gotBig, "2026-12-14 INFO payload=") {
+		t.Fatalf("expected partial leading line to be trimmed, got prefix %q", gotBig[:min(40, len(gotBig))])
+	}
+
+	// 3. StreamPodLogs coalesced delivery + clean cancellation
+	ctx, cancel := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	var streamed strings.Builder
+	done := make(chan error, 1)
+	go func() {
+		done <- client.StreamPodLogs(ctx, "prod", "stream-0", "app", 100, false, false, func(chunk string) {
+			mu.Lock()
+			streamed.WriteString(chunk)
+			s := streamed.String()
+			mu.Unlock()
+			if strings.Contains(s, "chunk-2") {
+				cancel()
+			}
+		})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("StreamPodLogs returned error on cancel: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatalf("StreamPodLogs did not exit promptly after context cancel")
+	}
+	mu.Lock()
+	gotStream := streamed.String()
+	mu.Unlock()
+	if !strings.Contains(gotStream, "chunk-1") || !strings.Contains(gotStream, "chunk-2") {
+		t.Fatalf("expected both streamed chunks, got %q", gotStream)
+	}
+}
+
+func TestOnDemandJSONFormattersAndExecHelpers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/cert-manager.io/v1/namespaces/prod/certificates/tls-cert":
+			_, _ = w.Write([]byte(`{"apiVersion":"cert-manager.io/v1","kind":"Certificate","metadata":{"name":"tls-cert","namespace":"prod"}}`))
+		case "/apis/example.io/v1/clusterthings/global-1":
+			_, _ = w.Write([]byte(`{"apiVersion":"example.io/v1","kind":"ClusterThing","metadata":{"name":"global-1"}}`))
+		case "/api/v1/namespaces/prod/pods/ok-pod":
+			_, _ = w.Write([]byte(`{"metadata":{"name":"ok-pod","namespace":"prod"},"status":{"phase":"Running","containerStatuses":[{"name":"app","state":{"running":{}}}]}}`))
+		case "/api/v1/namespaces/prod/pods/rbac-pod":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"forbidden"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := &Client{Server: srv.URL, httpClient: srv.Client(), ContextName: "test"}
+
+	nsJSON, err := client.FetchCRInstanceJSON(context.Background(), CRInstanceItem{
+		Group: "cert-manager.io", Version: "v1", Plural: "certificates", Scope: "Namespaced", Namespace: "prod", Name: "tls-cert",
+	})
+	if err != nil || !strings.Contains(nsJSON, "tls-cert") {
+		t.Fatalf("FetchCRInstanceJSON(namespaced) failed: %v %q", err, nsJSON)
+	}
+	clJSON, err := client.FetchCRInstanceJSON(context.Background(), CRInstanceItem{
+		Group: "example.io", Version: "v1", Plural: "clusterthings", Scope: "Cluster", Name: "global-1",
+	})
+	if err != nil || !strings.Contains(clJSON, "global-1") {
+		t.Fatalf("FetchCRInstanceJSON(cluster) failed: %v %q", err, clJSON)
+	}
+
+	evJSON := SynthesizeEventJSON(EventItem{
+		Name: "ev-1", Namespace: "prod", Type: "Warning", Reason: "OOMKilled",
+		Object: "Pod/api-0", InvolvedKind: "Pod", InvolvedName: "api-0", InvolvedNS: "prod",
+		Source: "kubelet", Count: 3, Message: "Container killed", Timestamp: time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
+	})
+	if !strings.Contains(evJSON, `"reason":"OOMKilled"`) || !strings.Contains(evJSON, `"kind":"Event"`) {
+		t.Fatalf("unexpected SynthesizeEventJSON: %s", evJSON)
+	}
+
+	cmText := FormatConfigMapData(`{"data":{"APP_ENV":"prod"},"binaryData":{"cert.der":"AQID"}}`)
+	if !strings.Contains(cmText, "APP_ENV") || !strings.Contains(cmText, "prod") || !strings.Contains(cmText, "cert.der") {
+		t.Fatalf("unexpected FormatConfigMapData: %s", cmText)
+	}
+
+	// Exec helper coverage
+	for _, prof := range []string{"Auto (bash/sh)", "/bin/bash", "/bin/sh", "/bin/ash", "pwsh", "cmd.exe"} {
+		if args := shellCommandArgs(prof); len(args) == 0 {
+			t.Fatalf("shellCommandArgs(%q) returned empty", prof)
+		}
+	}
+	execURL, err := buildExecURL("https://127.0.0.1:6443/", "prod", "web-0", "app", []string{"/bin/sh"})
+	if err != nil || !strings.Contains(execURL.String(), "/pods/web-0/exec?") || !strings.Contains(execURL.String(), "container=app") {
+		t.Fatalf("unexpected buildExecURL: %v %v", execURL, err)
+	}
+	doneCh := make(chan struct{})
+	sq := newTermSizeQueue(doneCh)
+	sq.Push(120, 40)
+	if sz := sq.Next(); sz == nil || sz.Width != 120 || sz.Height != 40 {
+		t.Fatalf("unexpected termSizeQueue Next: %+v", sz)
+	}
+	close(doneCh)
+	if sz := sq.Next(); sz != nil {
+		t.Fatalf("expected nil after doneCh close, got %+v", sz)
+	}
+
+	if err := validatePodRunningForExec(context.Background(), client, "prod", "ok-pod", "app"); err != nil {
+		t.Fatalf("expected ok-pod to pass validation, got %v", err)
+	}
+	if err := validatePodRunningForExec(context.Background(), client, "prod", "rbac-pod", "app"); err != nil {
+		t.Fatalf("expected HTTP 403 to fall through to apiserver, got %v", err)
+	}
+	if err := validatePodRunningForExec(context.Background(), client, "prod", "missing-pod", "app"); err == nil {
+		t.Fatalf("expected 404 missing-pod to fail validation")
+	}
+}
+
+func TestWatchHubApplyAllResourceEvents(t *testing.T) {
+	hub := NewWatchHub(nil, nil, nil, nil)
+	hub.SyncSnapshot(ClusterSnapshot{Namespaces: []string{"All Namespaces", "default"}})
+
+	hub.applyNamespaceEvent("ADDED", json.RawMessage(`{"metadata":{"name":"staging"}}`))
+	hub.applyNamespaceEvent("DELETED", json.RawMessage(`{"metadata":{"name":"staging"}}`))
+	hub.applyNodeEvent("ADDED", json.RawMessage(`{"metadata":{"name":"n1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}`))
+	hub.applyNodeEvent("DELETED", json.RawMessage(`{"metadata":{"name":"n1"}}`))
+	hub.applyDeploymentEvent("ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"d1"},"spec":{"replicas":2}}`))
+	hub.applyDeploymentEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"d1"}}`))
+	hub.applyStatefulSetEvent("ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"s1"},"spec":{"replicas":1}}`))
+	hub.applyStatefulSetEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"s1"}}`))
+	hub.applyDaemonSetEvent("ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"ds1"}}`))
+	hub.applyDaemonSetEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"ds1"}}`))
+	hub.applyJobEvent("ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"j1"}}`))
+	hub.applyJobEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"j1"}}`))
+	hub.applyCronJobEvent("ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"cj1"},"spec":{"schedule":"* * * * *"}}`))
+	hub.applyCronJobEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"cj1"}}`))
+	hub.applyServiceEvent("ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"svc1"},"spec":{"type":"ClusterIP"}}`))
+	hub.applyServiceEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"svc1"}}`))
+	hub.applyIngressEvent("ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"ing1"}}`))
+	hub.applyIngressEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"ing1"}}`))
+	hub.applyGatewayClassEvent("v1", "ADDED", json.RawMessage(`{"metadata":{"name":"envoy"},"spec":{"controllerName":"envoy.io/gw"}}`))
+	hub.applyGatewayClassEvent("v1", "DELETED", json.RawMessage(`{"metadata":{"name":"envoy"}}`))
+	hub.applyGatewayRouteEvent("HTTPRoute", "v1", "ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"r1"}}`))
+	hub.applyGatewayRouteEvent("HTTPRoute", "v1", "DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"r1"}}`))
+	hub.applyPVCEvent("ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"pvc1"}}`))
+	hub.applyPVCEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"pvc1"}}`))
+	hub.applyConfigMapEvent("ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"cm1"},"data":{"k":"v"}}`))
+	hub.applyConfigMapEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"cm1"}}`))
+	hub.applySecretEvent("ADDED", json.RawMessage(`{"metadata":{"namespace":"default","name":"sec1"},"type":"Opaque","data":{"k":"dg=="}}`))
+	hub.applySecretEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"default","name":"sec1"}}`))
+	hub.applyCRDEvent("ADDED", json.RawMessage(`{"metadata":{"name":"foos.example.io"},"spec":{"group":"example.io","names":{"kind":"Foo","plural":"foos"},"scope":"Namespaced","versions":[{"name":"v1","served":true}]}}`))
+	hub.applyCRDEvent("DELETED", json.RawMessage(`{"metadata":{"name":"foos.example.io"}}`))
+
+	hub.mu.Lock()
+	snap, _ := hub.cloneLocked(false)
+	hub.mu.Unlock()
+	if snap.Gens.Nodes < 2 || snap.Gens.Deployments < 2 || snap.Gens.Secrets < 2 || snap.Gens.CRDs < 2 || snap.Gens.GatewayRoutes < 2 {
+		t.Fatalf("expected CoW generations to advance for all watched resource types: %+v", snap.Gens)
+	}
+}

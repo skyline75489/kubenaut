@@ -212,7 +212,14 @@ type App struct {
 	podFollow        *ui.Signal[bool]
 	podStreamLive    *ui.Signal[bool]
 	podLogsLoading   *ui.Signal[bool]
+	podLogsLoaded    string
 	podLogs          *ui.Signal[string]
+	podLogFind       *ui.Signal[string]
+	podLogFindStatus *ui.Signal[terminal.SearchStatus]
+	logTermMu        sync.Mutex
+	logTerm          *terminal.Terminal
+	logTermConn      *readOnlyLogConn
+	logTermID        *ui.Signal[int]
 	logStreamMu     sync.Mutex
 	logStreamCancel context.CancelFunc
 	logStreamSeq    uint64
@@ -453,6 +460,9 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		podStreamLive:    ui.NewSignal(false),
 		podLogsLoading:   ui.NewSignal(false),
 		podLogs:          ui.NewSignal(""),
+		podLogFind:       ui.NewSignal(""),
+		podLogFindStatus: ui.NewSignal(terminal.SearchStatus{}),
+		logTermID:        ui.NewSignal(0),
 
 		execSessionID: ui.NewSignal(0),
 		execShell:     ui.NewSignal("Auto (bash/sh)"),
@@ -694,9 +704,12 @@ func (a *App) applyActiveTheme() {
 	a.syncEditorThemesOnly(effectiveDark)
 
 	a.execMu.Lock()
-	term := a.execTerm
+	execTerm := a.execTerm
 	a.execMu.Unlock()
-	if term != nil {
+	a.logTermMu.Lock()
+	logTerm := a.logTerm
+	a.logTermMu.Unlock()
+	if execTerm != nil || logTerm != nil {
 		termLight, termDark := bundle.lightTerm, bundle.darkTerm
 		switch mode {
 		case 1:
@@ -704,11 +717,18 @@ func (a *App) applyActiveTheme() {
 		case 2:
 			termLight = bundle.darkTerm
 		}
-		term.SetTheme(termLight, termDark)
-		term.SetFont(terminal.Font{
+		font := terminal.Font{
 			Family: "SF Mono, Menlo, Cascadia Mono, Consolas, JetBrains Mono, monospace",
 			Size:   float32(a.termFontSize.Peek()),
-		})
+		}
+		if execTerm != nil {
+			execTerm.SetTheme(termLight, termDark)
+			execTerm.SetFont(font)
+		}
+		if logTerm != nil {
+			logTerm.SetTheme(termLight, termDark)
+			logTerm.SetFont(font)
+		}
 	}
 }
 
@@ -1274,9 +1294,31 @@ func (a *App) loadPodLogs() {
 		a.podLogsLoading.Set(true)
 		a.podStreamLive.Set(true)
 		go func() {
+			logTerm := a.resetLogTerminal()
+			if !isCurrentSeq() {
+				if logTerm != nil {
+					a.postUI(a.closeLogTerminal)
+				}
+				return
+			}
 			firstChunk := true
+			prevCR := false
 			err := client.StreamPodLogs(streamCtx, ins.Namespace, ins.Name, container, tail, false, timestamps, func(chunk string) {
 				if !isCurrentSeq() {
+					return
+				}
+				if logTerm != nil {
+					if norm := normalizeLogChunkForVT([]byte(chunk), &prevCR); len(norm) > 0 {
+						logTerm.Feed(norm)
+					}
+					if firstChunk {
+						firstChunk = false
+						a.postUI(func() {
+							if isCurrentSeq() {
+								a.podLogsLoading.Set(false)
+							}
+						})
+					}
 					return
 				}
 				a.postUI(func() {
@@ -1292,20 +1334,33 @@ func (a *App) loadPodLogs() {
 					a.podLogs.Set(kube.AppendRollingLog(a.podLogs.Peek(), chunk, kube.MaxStreamingLogBytes))
 				})
 			})
+			if logTerm != nil && isCurrentSeq() {
+				if err != nil {
+					if firstChunk {
+						logTerm.Feed(normalizeLogChunkForVT([]byte("Error streaming logs: "+err.Error()+"\n"), &prevCR))
+					} else {
+						logTerm.Feed(normalizeLogChunkForVT([]byte("\n[stream ended: "+err.Error()+"]\n"), &prevCR))
+					}
+				} else if firstChunk {
+					logTerm.Feed([]byte("(no log output)\r\n"))
+				}
+			}
 			a.postUI(func() {
 				if !isCurrentSeq() {
 					return
 				}
 				a.podLogsLoading.Set(false)
 				a.podStreamLive.Set(false)
-				if err != nil {
-					if firstChunk {
-						a.podLogs.Set("Error streaming logs: " + err.Error())
-					} else {
-						a.podLogs.Set(kube.AppendRollingLog(a.podLogs.Peek(), "\n[stream ended: "+err.Error()+"]\n", kube.MaxStreamingLogBytes))
+				if logTerm == nil {
+					if err != nil {
+						if firstChunk {
+							a.podLogs.Set("Error streaming logs: " + err.Error())
+						} else {
+							a.podLogs.Set(kube.AppendRollingLog(a.podLogs.Peek(), "\n[stream ended: "+err.Error()+"]\n", kube.MaxStreamingLogBytes))
+						}
+					} else if firstChunk {
+						a.podLogs.Set("(no log output)")
 					}
-				} else if firstChunk {
-					a.podLogs.Set("(no log output)")
 				}
 			})
 		}()
@@ -1315,6 +1370,13 @@ func (a *App) loadPodLogs() {
 	a.podLogs.Set("")
 	a.podLogsLoading.Set(true)
 	go func() {
+		logTerm := a.resetLogTerminal()
+		if !isCurrentSeq() {
+			if logTerm != nil {
+				a.postUI(a.closeLogTerminal)
+			}
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		logs, err := client.FetchPodLogsWithOpts(ctx, ins.Namespace, ins.Name, container, tail, prev, timestamps)
@@ -1326,6 +1388,16 @@ func (a *App) loadPodLogs() {
 			text = "Error fetching logs: " + err.Error()
 		} else if strings.TrimSpace(logs) == "" {
 			text = "(no log output)"
+		}
+		if logTerm != nil {
+			prevCR := false
+			logTerm.Feed(normalizeLogChunkForVT([]byte(text), &prevCR))
+			a.postUI(func() {
+				if isCurrentSeq() {
+					a.podLogsLoading.Set(false)
+				}
+			})
+			return
 		}
 		a.postUI(func() {
 			if isCurrentSeq() {
@@ -1718,6 +1790,9 @@ func (a *App) openInspectorState(st inspectorState) {
 	a.inspDiffOptsOpen.Set(false)
 	a.inspEventsSeq.Add(1)
 	a.inspEventsLoaded = ""
+	a.podLogsLoaded = ""
+	a.podLogFind.Set("")
+	a.closeLogTerminal()
 	emptyEvts := []kube.EventItem{}
 	a.inspEvents.Set(&emptyEvts)
 	a.inspEventsLoading.Set(false)
@@ -1739,9 +1814,7 @@ func (a *App) openInspectorState(st inspectorState) {
 	a.inspector.Set(&st)
 	a.announce(a.tf("a11y.inspectorOpened", st.Title))
 
-	if st.Kind == "Pod" {
-		a.loadPodLogs()
-	} else if st.Kind == "HelmRelease" {
+	if st.Kind == "HelmRelease" {
 		a.helmInspTab.Set(0)
 		a.loadHelmDetail(st.Namespace, st.Name)
 	} else if st.RawJSON == "" {
@@ -1803,6 +1876,9 @@ func (a *App) closeInspector() {
 	a.helmHistLoading.Set(false)
 	a.helmHistLoaded = ""
 	a.podLogs.Set("")
+	a.podLogsLoaded = ""
+	a.podLogFind.Set("")
+	a.closeLogTerminal()
 	a.helmDetail.Set(nil)
 	clearEditorBuffer(a.inspEditor, nil)
 	clearEditorBuffer(a.helmEditor, nil)

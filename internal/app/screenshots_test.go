@@ -219,7 +219,7 @@ func TestGenerateReadmeScreenshots(t *testing.T) {
 		tt.SetScale(1.5)
 		tt.SetTitleBar(ui.TitleBar{Height: EmbeddedTitleBarHeight})
 		a.openInspector("Pod", "production", "api-gateway-7c9f8b4d6-x4k2m", apiPodRaw, []string{"gateway", "envoy-sidecar"}, 0)
-		a.inspTab.Set(2) // YAML syntax-highlighted view
+		a.inspTab.Set(inspTabYAML) // YAML syntax-highlighted view
 		saveShot("pods-inspector-dark.png", tt)
 		tt.Close()
 	}

@@ -1167,6 +1167,7 @@ func (a *App) secretsView() {
 			m.Separator()
 			m.Item(a.t("menu.revealSecret")).OnClick(func() {
 				a.openInspector("Secret", sec.Namespace, sec.Name, sec.RawJSON, nil, 0)
+				a.inspTab.Set(dataTabIndex)
 				a.secretReveal.Set(true)
 			})
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Secret", sec.Namespace, sec.Name, sec.RawJSON) })

@@ -108,8 +108,13 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 		}
 	}
 
-	// Secret mask & reveal (rendered inside syntax-highlighted ui/editor)
+	// Secret Inspector: YAML first (tab 0), Data tab (tab 1) with mask & reveal, Events (tab 2)
 	a.openInspector("Secret", "default", "app-secret", secRaw, nil, 0)
+	tester.Frame()
+	if a.inspEditor.Buffer.Language() != langYAML {
+		t.Fatalf("expected YAML syntax language on Secret default YAML tab, got %v", a.inspEditor.Buffer.Language())
+	}
+	a.inspTab.Set(dataTabIndex)
 	tester.Frame()
 	if strings.Contains(a.inspEditor.Buffer.String(), "top-secret-tok") {
 		t.Fatalf("secret value must be masked by default, got: %s", a.inspEditor.Buffer.String())
@@ -119,13 +124,7 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	if !strings.Contains(a.inspEditor.Buffer.String(), "top-secret-tok") {
 		t.Fatalf("expected decoded secret value after enabling Reveal Values, got: %s", a.inspEditor.Buffer.String())
 	}
-	// Switch Secret inspector to YAML and Events tabs (JSON tab removed; available via Copy JSON)
-	a.inspTab.Set(1)
-	tester.Frame()
-	if a.inspEditor.Buffer.Language() != langYAML {
-		t.Fatalf("expected YAML syntax language on Secret YAML tab, got %v", a.inspEditor.Buffer.Language())
-	}
-	a.inspTab.Set(2)
+	a.inspTab.Set(eventsInspectorTabIndex("Secret"))
 	tester.Frame()
 	if !isEventsInspectorTab("Secret", 2) {
 		t.Fatalf("expected tab 2 to be Events tab for Secret")
@@ -211,13 +210,14 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 
 	// Pod Inspector live streaming controls, Shell tab, and Port Forward modal
 	a.openInspector("Pod", "monitoring", "broken-job-0", `{"kind":"Pod"}`, []string{"worker"}, 0)
+	a.inspTab.Set(podTabLogs)
 	a.podLogs.Set("line 1\nline 2\n")
 	a.podStreamLive.Set(true)
 	tester.Frame()
 	if !tester.HasText("LIVE") || !tester.HasText("Follow") {
 		t.Fatalf("expected Pod streaming controls and LIVE badge")
 	}
-	a.inspTab.Set(1)
+	a.inspTab.Set(podTabShell)
 	tester.Frame()
 	if !tester.HasText("Connect Shell") {
 		t.Fatalf("expected Pod Shell tab prompt")
@@ -286,7 +286,7 @@ func TestGhosttyTerminalPluginWithCustomConn(t *testing.T) {
 
 	a := New(nil, nil)
 	a.openInspector("Pod", "default", "demo-pod", `{"kind":"Pod"}`, []string{"app"}, 0)
-	a.inspTab.Set(1)
+	a.inspTab.Set(podTabShell)
 	a.execMu.Lock()
 	a.execTerm = term
 	a.execMu.Unlock()
@@ -787,6 +787,7 @@ func TestGatewayAPIViewsAndInteractions(t *testing.T) {
 
 	// Exercise collapsed Pod Log Options menu and optional Line Filter toggle
 	a.openInspector("Pod", "default", "demo-pod", `{"kind":"Pod"}`, []string{"app"}, 0)
+	a.inspTab.Set(podTabLogs)
 	tester.Frame()
 	a.inspLogOptsOpen.Set(true)
 	tester.Frame()
@@ -794,7 +795,7 @@ func TestGatewayAPIViewsAndInteractions(t *testing.T) {
 		t.Fatalf("expected Timestamps, Previous, and Clear inside collapsed Pod Log Options menu")
 	}
 	a.inspLogOptsOpen.Set(false)
-	a.inspTab.Set(2) // YAML tab
+	a.inspTab.Set(inspTabYAML) // YAML tab
 	a.inspFilterOpen.Set(true)
 	tester.Frame()
 	a.inspFilterOpen.Set(false)
@@ -968,7 +969,7 @@ func TestNoContextOnboardingMultiContextSwitcherAndSlowLoading(t *testing.T) {
 	bigVal := strings.Repeat("x", 40*1024)
 	bigJSON := `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"giant-cm","namespace":"default"},"data":{"blob":"` + bigVal + `"}}`
 	a.openInspector("ConfigMap", "default", "giant-cm", bigJSON, nil, 0)
-	a.inspTab.Set(1) // YAML tab
+	a.inspTab.Set(inspTabYAML) // YAML tab
 	tester.Frame()
 	if !a.inspFormatting.Peek() {
 		// It may have already completed if fast; poll briefly for formatted result
@@ -1162,6 +1163,7 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 	// 4. Pod Table + Pod Logs Inspector (RoleComplementary, RoleLog, labeled selects & search)
 	a.section.Set(sectionPods)
 	a.openInspector("Pod", "default", "crash-pod", `{"kind":"Pod"}`, []string{"app", "sidecar"}, 0)
+	a.inspTab.Set(podTabLogs)
 	a.podLogs.Set("hello pod log\n")
 	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RoleTable, "Pods"); !ok {
@@ -2430,9 +2432,11 @@ func TestSmartFilterLargeClusterNoFreeze(t *testing.T) {
 
 func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
 	var podJSONFetches atomic.Int32
+	var podLogFetches atomic.Int32
 	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/namespaces/prod/pods/web-0/log":
+			podLogFetches.Add(1)
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = w.Write([]byte("ready on :8080\n"))
 		case "/api/v1/namespaces/prod/pods/web-0":
@@ -2469,21 +2473,8 @@ func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
 	defer tester.Close()
 	tester.Frame()
 
-	// 1. Opening Pod on Tab 0 (Logs) must NOT fetch Pod RawJSON yet
+	// 1. Opening Pod on default Tab 0 (YAML) lazily fetches Pod RawJSON once and does NOT fetch logs yet
 	a.openInspector("Pod", "prod", "web-0", "", []string{"web"}, 0)
-	for range 20 {
-		tester.Frame()
-		if strings.Contains(a.podLogs.Peek(), "ready on :8080") {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if got := podJSONFetches.Load(); got != 0 {
-		t.Fatalf("expected 0 Pod JSON fetches while viewing Logs tab, got %d", got)
-	}
-
-	// 2. Switching to Tab 2 (YAML) lazily fetches Pod RawJSON once and formats it
-	a.inspTab.Set(2)
 	for range 30 {
 		tester.Frame()
 		if strings.Contains(a.inspEditor.Buffer.String(), "nginx:1.27") {
@@ -2492,13 +2483,32 @@ func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	if got := podJSONFetches.Load(); got != 1 {
-		t.Fatalf("expected 1 lazy Pod JSON fetch on YAML tab, got %d", got)
+		t.Fatalf("expected 1 lazy Pod JSON fetch on default YAML tab, got %d", got)
+	}
+	if got := podLogFetches.Load(); got != 0 {
+		t.Fatalf("expected 0 Pod log fetches while viewing YAML tab, got %d", got)
 	}
 	if !strings.Contains(a.inspEditor.Buffer.String(), "nginx:1.27") {
 		t.Fatalf("expected YAML editor to show fetched Pod manifest, got %q", a.inspEditor.Buffer.String())
 	}
 
-	// 3. closeInspector must release editor buffers, podLogs, and helmDetail
+	// 2. Switching to Pod Logs tab lazily loads Pod logs once into Ghostty logTerm
+	a.inspTab.Set(podTabLogs)
+	for range 30 {
+		tester.Frame()
+		if strings.Contains(a.getPodLogsText(), "ready on :8080") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if got := podLogFetches.Load(); got != 1 {
+		t.Fatalf("expected 1 lazy Pod log fetch on Logs tab, got %d", got)
+	}
+	if !strings.Contains(a.getPodLogsText(), "ready on :8080") {
+		t.Fatalf("expected Ghostty log viewer to contain fetched Pod log, got %q", a.getPodLogsText())
+	}
+
+	// 3. closeInspector must release editor buffers, logTerm, podLogs, and helmDetail
 	a.helmDetail.Set(&helm.ReleaseDetail{Name: "demo", Namespace: "prod", ManifestYAML: "kind: Service\n"})
 	a.helmEditor.Buffer.Reset("kind: Service\n")
 	a.helmDiffEditor.Old.Reset("old: 1\n")
@@ -2508,7 +2518,7 @@ func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
 
 	if a.inspEditor.Buffer.String() != "" || a.helmEditor.Buffer.String() != "" ||
 		a.helmDiffEditor.Old.String() != "" || a.helmDiffEditor.New.String() != "" ||
-		a.podLogs.Peek() != "" || a.helmDetail.Peek() != nil {
+		a.podLogs.Peek() != "" || a.logTermID.Peek() != 0 || a.helmDetail.Peek() != nil {
 		t.Fatalf("expected closeInspector to clear retained buffers and state")
 	}
 
@@ -2567,7 +2577,7 @@ func TestPodShellRejectedWhenNotRunning(t *testing.T) {
 
 	// 1. Non-running pod: Shell tab shows unavailable warning & startPodExecSession rejects immediately
 	a.openInspector("Pod", "prod", "db-migrate-0", "", []string{"migrate"}, 0)
-	a.inspTab.Set(1)
+	a.inspTab.Set(podTabShell)
 	tester.Frame()
 	if !tester.HasText("Unavailable") || !tester.HasText("pod is not running (status: Completed)") {
 		t.Fatalf("expected Pod Shell tab to show unavailable rejection for Completed pod")
@@ -2583,7 +2593,7 @@ func TestPodShellRejectedWhenNotRunning(t *testing.T) {
 
 	// 2. Running pod: Shell tab shows normal connect hint
 	a.openInspector("Pod", "prod", "web-0", "", []string{"web"}, 0)
-	a.inspTab.Set(1)
+	a.inspTab.Set(podTabShell)
 	tester.Frame()
 	if !tester.HasText("Choose container & shell profile above, then click Connect Shell.") {
 		t.Fatalf("expected Running pod Shell tab to show normal connect hint")
@@ -2689,6 +2699,242 @@ func TestTableVimKeybindings(t *testing.T) {
 	}
 	if a.podSel.Peek() != "prod/pod-00" {
 		t.Fatalf("expected typing 'j' in search bar not to change podSel, got %q", a.podSel.Peek())
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}
+
+func TestGhosttyPodLogsNormalizerAndSearch(t *testing.T) {
+	// 1. LF -> CRLF normalization across chunk boundaries & destructive CSI stripping while keeping ANSI SGR colors
+	prevCR := false
+	in1 := []byte("\x1b[32mINFO\x1b[0m line1\n\x1b[?1049h\x1b[2J\x1bcline2\r")
+	out1 := string(normalizeLogChunkForVT(in1, &prevCR))
+	if out1 != "\x1b[32mINFO\x1b[0m line1\r\nline2\r" || !prevCR {
+		t.Fatalf("unexpected chunk1 normalized output: %q (prevCR=%v)", out1, prevCR)
+	}
+	in2 := []byte("\nline3\x1b[?25h\n")
+	out2 := string(normalizeLogChunkForVT(in2, &prevCR))
+	if out2 != "\nline3\r\n" || prevCR {
+		t.Fatalf("unexpected chunk2 normalized output: %q (prevCR=%v)", out2, prevCR)
+	}
+
+	// 2. Ghostty log viewer renders colored logs, supports Find, Clear, and Close
+	a := New(nil, nil)
+	a.autoRefresh.Set(false)
+	a.openInspector("Pod", "prod", "busy-0", `{"kind":"Pod"}`, []string{"app"}, 0)
+	a.inspTab.Set(podTabLogs)
+
+	tester := ui.NewTester(a.View, 1280, 720)
+	defer tester.Close()
+	tester.Frame()
+
+	term := a.resetLogTerminal()
+	if term == nil {
+		t.Skip("libghostty-vt unavailable in this environment")
+	}
+	cr := false
+	term.Feed(normalizeLogChunkForVT([]byte("\x1b[32mINFO\x1b[0m started\n\x1b[31mERROR\x1b[0m timeout\n\x1b[31mERROR\x1b[0m retry\n"), &cr))
+	tester.Frame()
+
+	got := a.getPodLogsText()
+	if !strings.Contains(got, "INFO started") || !strings.Contains(got, "ERROR timeout") {
+		t.Fatalf("expected Ghostty log text to contain rendered log lines, got %q", got)
+	}
+
+	a.podLogFind.Set("ERROR")
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Previous match"); !ok {
+		t.Fatalf("expected Previous match button when Find query is non-empty")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, "Next match"); !ok {
+		t.Fatalf("expected Next match button when Find query is non-empty")
+	}
+
+	a.clearPodLogs()
+	tester.Frame()
+	if strings.Contains(a.getPodLogsText(), "ERROR timeout") {
+		t.Fatalf("expected clearPodLogs to wipe Ghostty scrollback, got %q", a.getPodLogsText())
+	}
+	a.closeInspector()
+	tester.Frame()
+	if a.logTermID.Peek() != 0 {
+		t.Fatalf("expected closeInspector to close logTerm")
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}
+
+func TestResourceMutationsConfirmDialogsAndCopyHelpers(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		requests []string
+	)
+	record := func(r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+	}
+	hasReq := func(want string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, r := range requests {
+			if r == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/prod/services/web-svc":
+			_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Service","metadata":{"name":"web-svc","namespace":"prod"},"spec":{"ports":[{"port":8080}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/example.io/v1/namespaces/prod/widgets/w1":
+			_, _ = w.Write([]byte(`{"apiVersion":"example.io/v1","kind":"Widget","metadata":{"name":"w1","namespace":"prod"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/batch/v1/namespaces/prod/cronjobs/nightly":
+			_, _ = w.Write([]byte(`{"apiVersion":"batch/v1","kind":"CronJob","metadata":{"name":"nightly","namespace":"prod"},"spec":{"jobTemplate":{"spec":{"template":{"spec":{"containers":[{"name":"c","image":"busybox"}]}}}}}}`))
+		default:
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"1"},"items":[]}`))
+		}
+	}))
+	defer apiSrv.Close()
+
+	kcPath := filepath.Join(t.TempDir(), "kubeconfig")
+	kcYAML := "apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: " + apiSrv.URL + "\ncontexts:\n- name: test\n  context:\n    cluster: test\n    user: test\ncurrent-context: test\nusers:\n- name: test\n  user:\n    token: dummy\n"
+	if err := os.WriteFile(kcPath, []byte(kcYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli, err := kube.NewClient(kcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := New(cli, nil)
+	a.autoRefresh.Set(false)
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+
+	waitForReq := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			tester.Frame()
+			if hasReq(want) {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		mu.Lock()
+		got := append([]string(nil), requests...)
+		mu.Unlock()
+		t.Fatalf("timed out waiting for %q; saw %v", want, got)
+	}
+
+	// 1. Confirm Delete Resource, Cordon/Uncordon, Restart Workload, Delete CRD Instance
+	a.confirmDeleteResource("Pod", "prod", "web-0")
+	tester.Frame()
+	if !a.confirmOpen.Peek() || a.confirmData.OnConfirm == nil {
+		t.Fatalf("expected confirm dialog for Delete Pod")
+	}
+	a.confirmData.OnConfirm()
+	waitForReq("DELETE /api/v1/namespaces/prod/pods/web-0")
+
+	a.confirmCordonNode("worker-1")
+	a.confirmData.OnConfirm()
+	waitForReq("PATCH /api/v1/nodes/worker-1")
+
+	a.confirmUncordonNode("worker-1")
+	a.confirmData.OnConfirm()
+
+	a.confirmRestartWorkload("Deployment", "prod", "api")
+	a.confirmData.OnConfirm()
+	waitForReq("PATCH /apis/apps/v1/namespaces/prod/deployments/api")
+
+	crInst := kube.CRInstanceItem{
+		Key: "prod/w1", Group: "example.io", Version: "v1", Plural: "widgets",
+		Kind: "Widget", Scope: "Namespaced", Namespace: "prod", Name: "w1",
+	}
+	a.confirmDeleteCRDInstance(crInst)
+	a.confirmData.OnConfirm()
+	waitForReq("DELETE /apis/example.io/v1/namespaces/prod/widgets/w1")
+
+	// 2. CronJob trigger & suspend
+	a.triggerCronJobAction("prod", "nightly")
+	waitForReq("POST /apis/batch/v1/namespaces/prod/jobs")
+
+	a.toggleCronJobSuspend("prod", "nightly", true)
+	waitForReq("PATCH /apis/batch/v1/namespaces/prod/cronjobs/nightly")
+
+	// 3. Lazy Edit YAML modal + Server-Side Apply
+	a.openEditYAMLForResource("", "Service", "prod", "web-svc", "")
+	waitForReq("GET /api/v1/namespaces/prod/services/web-svc")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tester.Frame()
+		if a.yamlEditOpen.Peek() && strings.Contains(a.yamlEditor.Buffer.String(), "web-svc") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !a.yamlEditOpen.Peek() {
+		t.Fatalf("expected Edit YAML modal to open after lazy fetch")
+	}
+	a.applyEditedYAML("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: applied-cm\n  namespace: prod\n")
+	waitForReq("PATCH /api/v1/namespaces/prod/configmaps/applied-cm")
+	a.yamlEditOpen.Set(false)
+	tester.Frame()
+
+	// 4. Lazy Port Forward modal
+	a.openPortForwardForResource("Service", "prod", "web-svc", "")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tester.Frame()
+		if a.pfModalOpen.Peek() {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !a.pfModalOpen.Peek() {
+		t.Fatalf("expected Port Forward modal to open after lazy fetch")
+	}
+	a.pfModalOpen.Set(false)
+	tester.Frame()
+
+	// 5. Copy YAML / JSON helpers (preloaded + lazy) & Event Inspector
+	a.copyResourceYAML("", "Service", "prod", "web-svc", `{"kind":"Service"}`)
+	a.copyResourceJSON("", "Service", "prod", "web-svc", `{"kind":"Service"}`)
+	a.copyResourceJSON("", "Service", "prod", "web-svc", "")
+	a.copyCRInstanceJSON(crInst)
+	waitForReq("GET /apis/example.io/v1/namespaces/prod/widgets/w1")
+
+	ev := kube.EventItem{Key: "ev-1", Name: "ev-1", Namespace: "prod", Type: "Warning", Reason: "BackOff", Object: "Pod/web-0", Message: "crash"}
+	a.copyEventYAML(ev, true)
+	a.copyEventJSON(ev)
+	a.openEventInspector(ev)
+	tester.Frame()
+	a.copyInspectorJSON()
+	a.closeInspector()
+	tester.Frame()
+
+	// 6. External editor pure helpers
+	if got := sanitizeFileHint("prod/web:0"); got != "prod-web-0" {
+		t.Fatalf("unexpected sanitizeFileHint: %q", got)
+	}
+	if got := normalizeLineEndings("a\r\nb\r\nc\n"); got != "a\nb\nc\n" {
+		t.Fatalf("unexpected normalizeLineEndings: %q", got)
+	}
+	if label, slug := extractResourceHintFromJSON(`{"kind":"Pod","metadata":{"name":"web-0","namespace":"prod"}}`); label != "Pod prod/web-0" || slug != "Pod-prod-web-0" {
+		t.Fatalf("unexpected extractResourceHintFromJSON: %q %q", label, slug)
+	}
+	if prev := formatEditorPreview(ExternalEditorOption{ID: "vscode", Command: "code", Args: []string{"--wait"}}, ""); !strings.Contains(prev, "code") || !strings.Contains(prev, "--wait") {
+		t.Fatalf("unexpected formatEditorPreview: %q", prev)
 	}
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {

@@ -189,3 +189,88 @@ func TestStreamingHelmReleaseList(t *testing.T) {
 		t.Fatalf("unexpected second release (expected v2 winner): %+v", rels[1])
 	}
 }
+
+func TestHelmValuesFormattingDetailAndRepoUpdates(t *testing.T) {
+	// 1. parseYAMLValues & encodeYAMLMap
+	vals, err := parseYAMLValues("")
+	if err != nil || len(vals) != 0 {
+		t.Fatalf("expected empty map for blank YAML, got %v err=%v", vals, err)
+	}
+	vals, err = parseYAMLValues("replicaCount: 3\nimage:\n  tag: \"1.27\"\n")
+	if err != nil || vals["replicaCount"] != 3 {
+		t.Fatalf("parseYAMLValues failed: %v err=%v", vals, err)
+	}
+	if _, err := parseYAMLValues(":\n  - [unclosed"); err == nil {
+		t.Fatalf("expected error on invalid YAML")
+	}
+	if got := encodeYAMLMap(nil); got != "{}\n" {
+		t.Fatalf("expected empty map YAML '{}\\n', got %q", got)
+	}
+	if got := encodeYAMLMap(vals); !strings.Contains(got, "replicaCount: 3") {
+		t.Fatalf("unexpected encodeYAMLMap output: %q", got)
+	}
+
+	// 2. formatReleaseSummary, FormatAges, buildReleaseDetailFromRelease
+	now := helmtime.Time{Time: time.Now().Add(-2 * time.Hour)}
+	rel := &release.Release{
+		Name:      "web",
+		Namespace: "prod",
+		Version:   4,
+		Info:      &release.Info{Status: release.StatusDeployed, Description: "Upgrade complete", Notes: "Visit http://web", LastDeployed: now},
+		Chart: &chart.Chart{
+			Metadata: &chart.Metadata{Name: "nginx", Version: "18.2.0", AppVersion: "1.27.2"},
+			Values:   map[string]any{"replicaCount": 1, "service": map[string]any{"port": 80}},
+		},
+		Config:   map[string]any{"replicaCount": 3},
+		Manifest: "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\n",
+	}
+	item := formatReleaseSummary(rel)
+	if item.Name != "web" || item.Revision != 4 || item.Chart != "nginx-18.2.0" || item.Age == "" {
+		t.Fatalf("unexpected formatReleaseSummary: %+v", item)
+	}
+	items := FormatAges([]ReleaseItem{{Name: "web", UpdatedAt: time.Now().Add(-90 * time.Minute)}})
+	if items[0].Age != "1h" {
+		t.Fatalf("expected FormatAges to compute 1h, got %q", items[0].Age)
+	}
+	det := buildReleaseDetailFromRelease(rel)
+	if det.Notes != "Visit http://web" || !strings.Contains(det.UserValuesYAML, "replicaCount: 3") ||
+		!strings.Contains(det.ComputedValuesYAML, "port: 80") || !strings.Contains(det.ManifestYAML, "kind: Service") {
+		t.Fatalf("unexpected buildReleaseDetailFromRelease: %+v", det)
+	}
+
+	// 3. UnifiedDiff edge cases
+	if d := UnifiedDiff("a", "b", "same: 1\n", "same: 1\n"); !strings.Contains(strings.ToLower(d), "no differences") {
+		t.Fatalf("expected no differences message, got %q", d)
+	}
+	if d := UnifiedDiff("a", "b", "", "added: true\n"); !strings.Contains(d, "+added: true") {
+		t.Fatalf("expected addition diff, got %q", d)
+	}
+
+	// 4. UpdateAllRepos, SearchRepoCharts & SetContext
+	repoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/index.yaml" {
+			w.Header().Set("Content-Type", "application/x-yaml")
+			_, _ = w.Write([]byte("apiVersion: v1\nentries:\n  myapp:\n    - name: myapp\n      version: 1.0.0\n      appVersion: \"1.0.0\"\n      description: Demo chart\n      urls:\n        - https://example.com/myapp-1.0.0.tgz\n"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer repoSrv.Close()
+
+	tmp := t.TempDir()
+	hc := NewClientWithPaths("memory", filepath.Join(tmp, "repositories.yaml"), filepath.Join(tmp, "cache"))
+	if err := hc.AddOrUpdateRepo("demo", repoSrv.URL); err != nil {
+		t.Fatalf("AddOrUpdateRepo: %v", err)
+	}
+	if err := hc.UpdateAllRepos(); err != nil {
+		t.Fatalf("UpdateAllRepos: %v", err)
+	}
+	charts, err := hc.SearchRepoCharts("demo", "myapp", 10)
+	if err != nil || len(charts) != 1 || charts[0].Ref != "demo/myapp" {
+		t.Fatalf("SearchRepoCharts unexpected: %+v err=%v", charts, err)
+	}
+	hc.SetContext("", "prod-ctx")
+	if hc.kubeContext != "prod-ctx" {
+		t.Fatalf("expected SetContext to update kubeContext, got %q", hc.kubeContext)
+	}
+}

@@ -15,6 +15,18 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
+const (
+	// Universal YAML tab index across all Kubernetes resources.
+	inspTabYAML = 0
+
+	// Pod-specific tabs: YAML · Logs · Shell · Events
+	podTabLogs  = 1
+	podTabShell = 2
+
+	// Secret / ConfigMap-specific tab: YAML · Data · Events
+	dataTabIndex = 1
+)
+
 func hasCustomInspectorTabs(kind string) bool {
 	return kind == "Pod" || kind == "Secret" || kind == "ConfigMap"
 }
@@ -42,14 +54,7 @@ func isEventsInspectorTab(kind string, tab int) bool {
 }
 
 func isYAMLInspectorTab(kind string, tab int) bool {
-	switch kind {
-	case "Pod":
-		return tab == 2
-	case "Secret", "ConfigMap":
-		return tab == 1
-	default:
-		return tab == 0
-	}
+	return kind != "" && kind != "HelmRelease" && tab == inspTabYAML
 }
 
 func isCodeEditorInspectorTab(kind string, tab int) bool {
@@ -57,7 +62,7 @@ func isCodeEditorInspectorTab(kind string, tab int) bool {
 		return false
 	}
 	if kind == "Pod" {
-		return tab == 2
+		return tab == inspTabYAML
 	}
 	return true
 }
@@ -110,34 +115,16 @@ func formatInspectorDoc(kind string, tab int, rawJSON string, clean, reveal bool
 		raw  string
 		lang *editor.Language
 	)
-	switch kind {
-	case "Pod":
-		switch tab {
-		case 2:
-			raw = kube.JSONToYAML(rawJSON, clean)
-			lang = langYAML
-		default:
-			return "", nil
-		}
-	case "Secret":
-		switch tab {
-		case 0:
-			raw = kube.FormatSecretData(rawJSON, reveal)
-		default:
-			raw = kube.JSONToYAML(rawJSON, clean)
-			lang = langYAML
-		}
-	case "ConfigMap":
-		switch tab {
-		case 0:
-			raw = kube.FormatConfigMapData(rawJSON)
-		default:
-			raw = kube.JSONToYAML(rawJSON, clean)
-			lang = langYAML
-		}
-	default:
+	switch {
+	case tab == inspTabYAML:
 		raw = kube.JSONToYAML(rawJSON, clean)
 		lang = langYAML
+	case kind == "Secret" && tab == dataTabIndex:
+		raw = kube.FormatSecretData(rawJSON, reveal)
+	case kind == "ConfigMap" && tab == dataTabIndex:
+		raw = kube.FormatConfigMapData(rawJSON)
+	default:
+		return "", nil
 	}
 	if strings.TrimSpace(query) != "" {
 		return filterLines(raw, query), nil
@@ -146,9 +133,9 @@ func formatInspectorDoc(kind string, tab int, rawJSON string, clean, reveal bool
 }
 
 func (a *App) kubeInspectorBody() {
-	activePodLogText := func() string {
-		return filterLines(a.podLogs.Get(), a.inspFilter.Get())
-	}
+	ui.Watch(a.podLogFind.Get, func(q, _ string) {
+		a.searchPodLogs(q)
+	})
 
 	type inspFmtKey struct {
 		kind    string
@@ -222,17 +209,17 @@ func (a *App) kubeInspectorBody() {
 		a.inspEditor.ScrollTo(0)
 	})
 
-	// Lazily fetch single-object RawJSON when entering a YAML/JSON/Data tab for a
-	// resource whose manifest was not preloaded (e.g. switching a Pod from Logs to YAML).
+	// Lazily load/stream Pod logs only when entering the Pod Logs tab.
 	ui.Watch(func() string {
 		ins := a.inspector.Get()
-		if !ins.Open || ins.Kind == "HelmRelease" || ins.RawJSON != "" || !isCodeEditorInspectorTab(ins.Kind, a.inspTab.Get()) {
+		if !ins.Open || ins.Kind != "Pod" || a.inspTab.Get() != podTabLogs {
 			return ""
 		}
-		return ins.Kind + "|" + ins.Namespace + "|" + ins.Name
-	}, func(resKey, _ string) {
-		if resKey != "" {
-			a.loadInspectorRawJSON()
+		return ins.Namespace + "|" + ins.Name
+	}, func(podKey, _ string) {
+		if podKey != "" && a.podLogsLoaded != podKey {
+			a.podLogsLoaded = podKey
+			a.loadPodLogs()
 		}
 	})
 
@@ -369,20 +356,20 @@ func (a *App) kubeInspectorBody() {
 			TooltipTruncated()
 
 		ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.logs"), a.t("insp.tab.shell"), a.t("insp.tab.yaml"), a.t("insp.tab.events")).
+			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.logs"), a.t("insp.tab.shell"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
 		ui.Show(func() bool { return a.inspector.Get().Kind == "Secret" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.data"), a.t("insp.tab.yaml"), a.t("insp.tab.events")).
+			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.data"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
-			ui.Show(func() bool { return a.inspTab.Get() == 0 }, func() {
+			ui.Show(func() bool { return a.inspTab.Get() == dataTabIndex }, func() {
 				ui.Switch(a.secretReveal, a.t("insp.revealValues"))
 			})
 		})
 
 		ui.Show(func() bool { return a.inspector.Get().Kind == "ConfigMap" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.data"), a.t("insp.tab.yaml"), a.t("insp.tab.events")).
+			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.data"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
@@ -468,13 +455,13 @@ func (a *App) kubeInspectorBody() {
 		})
 
 		ui.Show(func() bool {
-			return !(a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 1)
+			return !(a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell)
 		}, func() {
 			inspIconButton(iconCopy, a.t("common.copy"), a.t("common.copy"), func() {
 				ins := a.inspector.Peek()
 				tab := a.inspTab.Peek()
-				if ins.Kind == "Pod" && tab == 0 {
-					a.copyText(filterLines(a.podLogs.Peek(), a.inspFilter.Peek()), "Pod logs")
+				if ins.Kind == "Pod" && tab == podTabLogs {
+					a.copyText(a.getPodLogsText(), "Pod logs")
 				} else if isEventsInspectorTab(ins.Kind, tab) {
 					a.copyText(formatEventsForCopy(ui.Untrack(filteredResourceEvents)), "Events")
 				} else {
@@ -622,7 +609,7 @@ func (a *App) kubeInspectorBody() {
 	})
 
 	// Contextual slim sub-bar for Pod Logs
-	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 0 }, func() {
+	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabLogs }, func() {
 		ui.Row().Style(stInspSubBar).Children(func() {
 			ui.Show(func() bool { return len(a.inspector.Get().Containers) > 1 }, func() {
 				ui.Select(a.podContainer, func() []string {
@@ -642,7 +629,18 @@ func (a *App) kubeInspectorBody() {
 			ui.Show(a.podStreamLive.Get, func() {
 				ui.Badge(a.t("insp.live"))
 			})
-			a.searchField(a.inspFilter, a.t("insp.filterLinesPh"), a.t("a11y.filterLines"), s.Width(185))
+			a.searchField(a.podLogFind, a.t("insp.findLogsPh"), a.t("insp.findLogsPh"), s.Width(185))
+			ui.Show(func() bool { return a.podLogFind.Get() != "" }, func() {
+				ui.Badge(func() string {
+					st := a.podLogFindStatus.Get()
+					if st.Total == 0 {
+						return "0 / 0"
+					}
+					return fmt.Sprintf("%d / %d", st.Selected, st.Total)
+				})
+				inspIconButton(iconChevronUp, a.t("insp.findPrev"), a.t("insp.findPrev"), a.searchPodLogsPrev)
+				inspIconButton(iconChevronDown, a.t("insp.findNext"), a.t("insp.findNext"), a.searchPodLogsNext)
+			})
 
 			ui.Spacer()
 
@@ -684,7 +682,7 @@ func (a *App) kubeInspectorBody() {
 						})
 					m.Separator()
 					m.Item(a.t("insp.reload")).OnClick(a.loadPodLogs)
-					m.Item(a.t("insp.clear")).OnClick(func() { a.podLogs.Set("") })
+					m.Item(a.t("insp.clear")).OnClick(a.clearPodLogs)
 				}, ui.PopoverMenuButtonOptions{
 					Placement: ui.Placement{Align: s.End},
 					Open:      a.inspLogOptsOpen,
@@ -700,7 +698,7 @@ func (a *App) kubeInspectorBody() {
 	}
 
 	// Contextual slim sub-bar for Pod Shell
-	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 1 }, func() {
+	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell }, func() {
 		ui.Row().Style(stInspSubBar).Children(func() {
 			ui.Show(func() bool { return len(a.inspector.Get().Containers) > 1 }, func() {
 				ui.Select(a.podContainer, func() []string {
@@ -741,7 +739,7 @@ func (a *App) kubeInspectorBody() {
 	ui.Show(func() bool { return isEventsInspectorTab(a.inspector.Get().Kind, a.inspTab.Get()) }, func() {
 		a.inspectorEventsTab(resourceEventsAll, filteredResourceEvents)
 	}, func() {
-		ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 1 }, func() {
+		ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell }, func() {
 			ui.DynamicOn(a.execSessionID.Get, func(sid int) {
 				a.execMu.Lock()
 				term := a.execTerm
@@ -769,15 +767,27 @@ func (a *App) kubeInspectorBody() {
 				})
 			})
 		}, func() {
-			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 0 }, func() {
+			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabLogs }, func() {
 				ui.Show(a.podLogsLoading.Get, func() {
 					ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 						ui.Spinner().Label(a.t("loading.podLogs")).Style(s.Size(20, 20))
 						ui.Text(a.t("loading.podLogs")).Style(stMuted)
 					})
 				}, func() {
-					ui.ScrollView().Role(ui.RoleLog).Label(a.t("a11y.podLogs")).FollowEnd().Style(stCodeBox).Children(func() {
-						ui.Text(activePodLogText).Style(stMono).Selectable().PreserveSpaces()
+					ui.Box().Role(ui.RoleLog).Label(a.t("a11y.podLogs")).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+						ui.DynamicOn(a.logTermID.Get, func(lid int) {
+							a.logTermMu.Lock()
+							logTerm := a.logTerm
+							a.logTermMu.Unlock()
+							if lid > 0 && logTerm != nil {
+								terminal.View(logTerm).
+									Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+								return
+							}
+							ui.ScrollView().FollowEnd().Style(stCodeBox).Children(func() {
+								ui.Text(a.podLogs).Style(stMono).Selectable().PreserveSpaces()
+							})
+						})
 					})
 				})
 			}, func() {

@@ -252,7 +252,7 @@ func (a *App) podsView() {
 		}).RoundRows().Sort(a.podSort).Select(a.podSel).CellMenu(func(m *ui.Menu, p kube.PodItem, _ int) {
 			m.Item(a.t("menu.viewLogs")).OnClick(func() {
 				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
-				a.inspTab.Set(0)
+				a.inspTab.Set(podTabLogs)
 			})
 			openShellItem := m.Item(a.t("menu.openShell"))
 			if !p.CanExec() {
@@ -264,7 +264,7 @@ func (a *App) podsView() {
 			} else {
 				openShellItem.OnClick(func() {
 					a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
-					a.inspTab.Set(1)
+					a.inspTab.Set(podTabShell)
 					a.startPodExecSession()
 				})
 			}
@@ -273,7 +273,7 @@ func (a *App) podsView() {
 			})
 			m.Item(a.t("menu.viewYAML")).OnClick(func() {
 				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
-				a.inspTab.Set(2)
+				a.inspTab.Set(inspTabYAML)
 			})
 			m.Item(a.t("common.editApply")).OnClick(func() {
 				a.openEditYAMLForResource("", "Pod", p.Namespace, p.Name, p.RawJSON)
