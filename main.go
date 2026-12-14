@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"runtime"
 	"time"
@@ -16,10 +17,18 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var flagKubeconfig = flag.String("kubeconfig", "", "Path to kubeconfig file")
+var (
+	flagKubeconfig = flag.String("kubeconfig", "", "Path to kubeconfig file")
+	flagVersion    = flag.Bool("version", false, "Print version information and exit")
+)
 
 func main() {
 	flag.Parse()
+
+	if *flagVersion {
+		fmt.Println(brand.FullVersionString())
+		return
+	}
 
 	client, err := kube.NewClient(*flagKubeconfig)
 	if err != nil {
@@ -35,6 +44,7 @@ func main() {
 	}
 
 	mygo.App.SetName(brand.Name)
+	mygo.App.SetVersion(brand.ShortVersion())
 	mygo.App.SetLanguages("en", "zh-Hans")
 
 	kubeApp := app.New(client, helmClient)

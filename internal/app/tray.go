@@ -127,7 +127,7 @@ func (a *App) buildTrayMenu() *mygo.Menu {
 	}
 
 	items := []*mygo.MenuItem{
-		{Label: brand.Name, Disabled: true},
+		{Label: fmt.Sprintf("%s %s", brand.Name, brand.ShortVersion()), Disabled: true},
 		{Label: ctxLabel, Disabled: true},
 	}
 
