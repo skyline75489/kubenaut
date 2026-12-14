@@ -405,17 +405,17 @@ func TestPreferencesPersistenceAndThemes(t *testing.T) {
 		t.Fatalf("expected restored UIScale=115 to apply 1.15x zoom, got %.4f", z)
 	}
 
-	// 4. Open Preferences dialog and exercise all 3 tabs + live theme switching
+	// 4. Open Preferences dialog and exercise all 5 left-sidebar sections (General, Appearance, Cluster & Logs, Editor & Terminal, About)
 	a.prefsOpen.Set(true)
-	for tab := range 3 {
+	for tab := range prefsTabCount {
 		a.prefsTab.Set(tab)
 		tester.Frame()
 		if untracked := tester.Untracked(); len(untracked) > 0 {
 			t.Fatalf("untracked signal reads in Preferences tab %d: %v", tab, untracked)
 		}
 	}
-	if !tester.HasText("Preferences") {
-		t.Fatalf("expected Preferences dialog heading")
+	if !tester.HasText("Preferences") || !tester.HasText(brand.ShortVersion()) || !tester.HasText(brand.License) {
+		t.Fatalf("expected Preferences dialog heading, version %q, and license %q on About tab", brand.ShortVersion(), brand.License)
 	}
 
 	// Switch to Nord Light live and verify UI + Editor themes update
@@ -583,7 +583,7 @@ func TestExternalEditorDetectionAndCommandBuilder(t *testing.T) {
 	defer tester.Close()
 
 	a.prefsOpen.Set(true)
-	a.prefsTab.Set(1) // Editor & Terminal tab
+	a.prefsTab.Set(prefsTabEditor) // Editor & Terminal tab
 	tester.Frame()
 	if !tester.HasText("Preferred YAML Editor") || !tester.HasText("Re-scan") {
 		t.Fatalf("expected YAML Editor section in Preferences")
@@ -676,22 +676,15 @@ func TestI18nZhCNParityAndLiveSwitching(t *testing.T) {
 
 	// Exercise Preferences dialog + Nodes/Pods views + Tray menu in zh-CN
 	a.prefsOpen.Set(true)
-	a.prefsTab.Set(0)
+	a.prefsTab.Set(prefsTabGeneral)
 	tester.Frame()
-	if !tester.HasText("偏好设置") || !tester.HasText("显示语言") {
-		t.Fatalf("expected localized Preferences dialog in zh-CN")
+	if !tester.HasText("偏好设置") || !tester.HasText("显示语言") || !tester.HasText("关闭窗口时最小化到系统托盘") {
+		t.Fatalf("expected localized General Preferences tab in zh-CN")
 	}
-	// Verify Appearance Mode and UI Density cards sit side-by-side at the same Y and equal half widths in zh-CN
-	modeRect, ok1 := tester.Find("外观模式")
-	densRect, ok2 := tester.Find("界面密度")
-	if !ok1 || !ok2 {
-		t.Fatalf("expected 外观模式 and 界面密度 headers in zh-CN Preferences")
-	}
-	if modeRect.Y != densRect.Y {
-		t.Fatalf("expected 外观模式 (y=%v) and 界面密度 (y=%v) side-by-side on the same row", modeRect.Y, densRect.Y)
-	}
-	if diff := (densRect.X - modeRect.X); diff < 280 || diff > 360 {
-		t.Fatalf("expected equal 50/50 split between 外观模式 (x=%v) and 界面密度 (x=%v), delta=%v", modeRect.X, densRect.X, diff)
+	a.prefsTab.Set(prefsTabAppearance)
+	tester.Frame()
+	if !tester.HasText("外观模式") || !tester.HasText("界面密度") || !tester.HasText("配色主题") {
+		t.Fatalf("expected localized Appearance Preferences tab in zh-CN")
 	}
 	a.prefsOpen.Set(false)
 	a.section.Set(sectionNodes)
@@ -991,12 +984,17 @@ func TestNoContextOnboardingMultiContextSwitcherAndSlowLoading(t *testing.T) {
 		t.Fatalf("expected async large YAML formatting to complete cleanly, formatting=%v len=%d", a.inspFormatting.Peek(), len(a.inspEditor.Buffer.String()))
 	}
 
-	// Verify Preferences Cluster tab renders Kubeconfig Sources & Minimize to Tray option
+	// Verify Preferences General tab renders Minimize to Tray, and Cluster tab renders Kubeconfig Sources
 	a.prefsOpen.Set(true)
-	a.prefsTab.Set(2)
+	a.prefsTab.Set(prefsTabGeneral)
 	tester.Frame()
-	if !tester.HasText("KUBECONFIG SOURCES") || !tester.HasText("Minimize to system tray when closing window") {
-		t.Fatalf("expected KUBECONFIG SOURCES and Minimize to tray option in Preferences Cluster tab")
+	if !tester.HasText("Minimize to system tray when closing window") {
+		t.Fatalf("expected Minimize to tray option in Preferences General tab")
+	}
+	a.prefsTab.Set(prefsTabCluster)
+	tester.Frame()
+	if !tester.HasText("KUBECONFIG SOURCES") {
+		t.Fatalf("expected KUBECONFIG SOURCES in Preferences Cluster tab")
 	}
 	// Verify default close quits, opt-in hides only while tray is attached, and MarkQuitting overrides hide
 	if a.minimizeToTray.Peek() || a.ShouldHideOnClose() {
@@ -1239,9 +1237,13 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 	}
 	assertNoUnlabeledControls("GatewaysRoutes")
 
-	// 7. Preferences Dialog: all 3 tabs have zero unlabeled controls + keyboard radio selection for Theme & Accent
+	// 7. Preferences Dialog: all 5 sidebar tabs have zero unlabeled controls + keyboard radio selection for Theme & Accent
 	a.prefsOpen.Set(true)
-	a.prefsTab.Set(0)
+	a.prefsTab.Set(prefsTabGeneral)
+	tester.Frame()
+	assertNoUnlabeledControls("Preferences-General")
+
+	a.prefsTab.Set(prefsTabAppearance)
 	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RoleRadioGroup, "COLOR THEME"); !ok {
 		t.Fatalf("expected COLOR THEME RoleRadioGroup in Preferences")
@@ -1273,13 +1275,17 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 		t.Fatalf("expected Right+Enter on Accent Color radio group to select blue, got %q", a.accentColor.Peek())
 	}
 
-	a.prefsTab.Set(1)
+	a.prefsTab.Set(prefsTabCluster)
+	tester.Frame()
+	assertNoUnlabeledControls("Preferences-Cluster")
+
+	a.prefsTab.Set(prefsTabEditor)
 	tester.Frame()
 	assertNoUnlabeledControls("Preferences-Editor")
 
-	a.prefsTab.Set(2)
+	a.prefsTab.Set(prefsTabAbout)
 	tester.Frame()
-	assertNoUnlabeledControls("Preferences-Cluster")
+	assertNoUnlabeledControls("Preferences-About")
 	a.prefsOpen.Set(false)
 	tester.Frame()
 
@@ -2083,9 +2089,9 @@ func TestUIScaleZoomShortcutsAndResponsiveBounds(t *testing.T) {
 		t.Fatalf("Settings button overflows right window edge at 150%% zoom: %+v (windowW=%d)", prefsBtn.Bounds, DefaultWindowWidth)
 	}
 
-	// Open Preferences dialog at 150% zoom: modal + Done button must stay completely on-screen
+	// Open Preferences dialog at 150% zoom: modal + Done button + Appearance scale Reset stay completely on-screen
 	a.prefsOpen.Set(true)
-	a.prefsTab.Set(0)
+	a.prefsTab.Set(prefsTabAppearance)
 	tester.Frame()
 	if !tester.HasText("Interface & Font Scale") || !tester.HasText("150%") {
 		t.Fatalf("expected Interface & Font Scale card and 150%% readout in Preferences")

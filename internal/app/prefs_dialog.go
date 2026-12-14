@@ -9,38 +9,145 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	prefsTabGeneral = iota
+	prefsTabAppearance
+	prefsTabCluster
+	prefsTabEditor
+	prefsTabAbout
+	prefsTabCount
+)
+
+type prefsNavSection struct {
+	id    int
+	key   string
+	icon  *ui.SVG
+	label string
+}
+
+func (a *App) prefsSections() []prefsNavSection {
+	return []prefsNavSection{
+		{id: prefsTabGeneral, key: "general", icon: iconSettings, label: a.t("prefs.tab.general")},
+		{id: prefsTabAppearance, key: "appearance", icon: iconPalette, label: a.t("prefs.tab.appearance")},
+		{id: prefsTabCluster, key: "cluster", icon: iconNodes, label: a.t("prefs.tab.cluster")},
+		{id: prefsTabEditor, key: "editor", icon: iconTerminal, label: a.t("prefs.tab.editor")},
+		{id: prefsTabAbout, key: "about", icon: iconInfo, label: a.t("prefs.tab.about")},
+	}
+}
+
 func (a *App) prefsDialogView() {
 	ui.Dialog(a.prefsOpen, func(panel ui.Element) {
-		panel.Style(stModal, s.Width(700))
+		panel.Style(stModal, s.Width(760), s.Padding(0), s.Gap(0), s.Overflow(s.Clip))
 
-		// Header
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			titleEl := ui.Text(a.t("prefs.title")).Role(ui.RoleHeading).Level(1).Style(stTitle)
-			panel.LabelledBy(titleEl)
-			ui.Badge(ui.ShortcutText(ui.Cmd, ui.KeyComma)).AccessHidden(true)
-			ui.Spacer()
-			ui.Segmented(a.prefsTab, a.t("prefs.tab.appearance"), a.t("prefs.tab.editor"), a.t("prefs.tab.cluster")).
-				Label(a.t("a11y.prefsSections"))
-		})
+		sections := a.prefsSections()
 
-		ui.Divider()
+		// Main split: left navigation sidebar + right scrollable section content
+		ui.Row().Style(s.Width(s.Fill), s.Basis(440), s.MinHeight(220), s.Grow(1), s.Shrink(1)).Children(func() {
+			// Left Sidebar Navigation
+			ui.Column().Style(
+				s.Width(174),
+				s.Height(s.Fill),
+				s.NoShrink(true),
+				s.Padding(14, 10, 12, 10),
+				s.Gap(10),
+				s.Background(s.Palette.Background),
+				s.BorderWidth(0, 1, 0, 0),
+				s.BorderColor(s.Palette.Border),
+			).Children(func() {
+				titleEl := ui.Text(a.t("prefs.title")).
+					Role(ui.RoleHeading).
+					Level(1).
+					Style(stTitle, s.Padding(0, 8), s.SingleLine(true))
+				panel.LabelledBy(titleEl)
 
-		// Tab Body
-		ui.ScrollView().Style(s.Width(s.Fill), s.Basis(360), s.MinHeight(120), s.Grow(1), s.Shrink(1)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(14), s.Padding(2, 4, 6, 2)).Children(func() {
-				ui.Show(func() bool { return a.prefsTab.Get() == 0 }, a.prefsAppearanceTab)
-				ui.Show(func() bool { return a.prefsTab.Get() == 1 }, a.prefsEditorTab)
-				ui.Show(func() bool { return a.prefsTab.Get() == 2 }, a.prefsClusterTab)
+				ui.Column().
+					Role(ui.RoleListBox).
+					Label(a.t("a11y.prefsSections")).
+					FocusGroup(ui.Vertical).
+					Style(s.Width(s.Fill), s.Grow(1), s.Gap(3)).
+					Children(func() {
+						for _, sec := range sections {
+							item := sec
+							isActive := func() bool { return a.prefsTab.Get() == item.id }
+							choose := func() { a.prefsTab.Set(item.id) }
+							ui.Row().
+								Role(ui.RoleOption).
+								Focusable().
+								Selected(isActive).
+								Style(s.Dynamic(func() s.Attr {
+									if isActive() {
+										return stNavAct
+									}
+									return stNavItem
+								})).
+								OnClick(choose).
+								OnKey(onActivateKey(choose)).
+								Children(func() {
+									ui.Icon(item.icon).AccessHidden(true).Style(s.Size(15, 15), s.NoShrink(true), s.Dynamic(func() s.Attr {
+										if isActive() {
+											return s.TextColor(s.Palette.AccentText)
+										}
+										return s.TextColor(s.Palette.TextMuted)
+									}))
+									ui.Text(item.label).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true))
+								})
+						}
+					})
+
+				ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8, 0, 8), s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Badge(brand.ShortVersion()).AccessHidden(true)
+					ui.Spacer()
+					ui.Text(ui.ShortcutText(ui.Cmd, ui.KeyComma)).AccessHidden(true).Style(stSmallMute, stMono)
+				})
+			})
+
+			// Right Section Pane
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+				// Active Section Header
+				ui.Row().Style(
+					s.Width(s.Fill),
+					s.Align(s.Center),
+					s.Gap(8),
+					s.Padding(13, 20, 11, 20),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(s.Palette.Border),
+					s.NoShrink(true),
+				).Children(func() {
+					ui.Text(func() string {
+						idx := a.prefsTab.Get()
+						if idx >= 0 && idx < len(sections) {
+							return sections[idx].label
+						}
+						return sections[0].label
+					}).Role(ui.RoleHeading).Level(2).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true))
+				})
+
+				// Scrollable Section Body
+				ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(14, 18, 16, 20)).Children(func() {
+						ui.Show(func() bool { return a.prefsTab.Get() == prefsTabGeneral }, a.prefsGeneralTab)
+						ui.Show(func() bool { return a.prefsTab.Get() == prefsTabAppearance }, a.prefsAppearanceTab)
+						ui.Show(func() bool { return a.prefsTab.Get() == prefsTabCluster }, a.prefsClusterTab)
+						ui.Show(func() bool { return a.prefsTab.Get() == prefsTabEditor }, a.prefsEditorTab)
+						ui.Show(func() bool { return a.prefsTab.Get() == prefsTabAbout }, a.prefsAboutTab)
+					})
+				})
 			})
 		})
 
-		ui.Divider()
-
-		// Footer
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+		// Bottom Footer Bar
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Align(s.Center),
+			s.Gap(10),
+			s.Padding(12, 18),
+			s.BorderWidth(1, 0, 0, 0),
+			s.BorderColor(s.Palette.Border),
+			s.NoShrink(true),
+		).Children(func() {
 			ui.Button(a.t("prefs.resetDefaults")).OnClick(a.ResetPreferences)
 			ui.Spacer()
-			ui.Text(a.t("prefs.autoSaveHint")).Style(stSmallMute)
+			ui.Text(a.t("prefs.autoSaveHint")).Style(stSmallMute, s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 			ui.PrimaryButton(a.t("common.done")).OnClick(func() {
 				a.FlushPreferences()
 				a.prefsOpen.Set(false)
@@ -49,13 +156,13 @@ func (a *App) prefsDialogView() {
 	})
 }
 
-func (a *App) prefsAppearanceTab() {
+func (a *App) prefsGeneralTab() {
 	// Language selector
 	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Text(a.t("prefs.languageHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
+		ui.Text(a.t("prefs.languageHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			var langLbl, langSub ui.Element
-			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				langLbl = ui.Text(a.t("prefs.languageLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				langSub = ui.Text(a.t("prefs.languageSub")).Style(stSmallMute)
 			})
@@ -66,16 +173,51 @@ func (a *App) prefsAppearanceTab() {
 			ui.Select(a.languageLabel, langLabels).
 				LabelledBy(langLbl).
 				DescribedBy(langSub).
-				Style(s.Width(220)).
+				Style(s.Width(205), s.NoShrink(true)).
 				OnChange(func() {
 					a.language.Set(languageIDForLabel(a.languageLabel.Peek()))
 				})
 		})
 	})
 
+	// Window & System Tray lifecycle
+	ui.Column().Style(stPanelCard).Children(func() {
+		ui.Text(a.t("prefs.windowTrayHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			minCb := ui.Checkbox(a.minimizeToTray, a.t("prefs.minimizeToTray"))
+			minSub := ui.Text(a.tf("prefs.minimizeToTraySub", brand.Name)).Style(stSmallMute, s.Padding(0, 0, 0, 24))
+			minCb.DescribedBy(minSub)
+		})
+	})
+
+	// Startup & Session restore
+	ui.Column().Style(stPanelCard).Children(func() {
+		ui.Text(a.t("prefs.startupSessionHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
+		ui.Checkbox(a.restoreLastCtx, a.t("prefs.restoreLastCtx"))
+	})
+
+	// Configuration storage path
+	ui.Column().Style(stPanelCard).Children(func() {
+		ui.Text(a.t("prefs.storageHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			loc := "(persistence disabled)"
+			a.prefMu.Lock()
+			if a.prefStore != nil {
+				loc = a.prefStore.Location()
+			}
+			a.prefMu.Unlock()
+			ui.Text(loc).Style(stSmallMute, stMono, s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
+			ui.Button(a.t("common.copyPath")).Style(s.NoShrink(true)).OnClick(func() {
+				a.copyText(loc, "preferences path")
+			})
+		})
+	})
+}
+
+func (a *App) prefsAppearanceTab() {
 	// Interface & Font Scale (native GPU-sharp UI zoom)
 	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Text(a.t("prefs.scaleHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
+		ui.Text(a.t("prefs.scaleHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 			var scaleLbl, scaleSub ui.Element
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -101,29 +243,42 @@ func (a *App) prefsAppearanceTab() {
 		})
 	})
 
-	// Mode & Density row (strictly equal 50/50 split across all locales)
-	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
-		halfCard := s.Of(stPanelCard, s.Width(s.Auto), s.Basis(0), s.Grow(1), s.MinWidth(0))
-		ui.Column().Style(halfCard).Children(func() {
-			modeHead := ui.Text(a.t("prefs.modeHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
-			modeSeg := ui.Segmented(a.themeMode, a.t("prefs.modeAuto"), a.t("prefs.modeLight"), a.t("prefs.modeDark")).FillEqually()
-			modeSub := ui.Text(a.t("prefs.modeSub")).Style(stSmallMute)
-			modeSeg.LabelledBy(modeHead).DescribedBy(modeSub)
+	// Appearance Mode & UI Density (full-width rows so segmented labels never truncate)
+	ui.Column().Style(stPanelCard, s.Gap(10)).Children(func() {
+		ui.Text(a.t("prefs.modeDensityHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			var modeLbl, modeSub ui.Element
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				modeLbl = ui.Text(a.t("prefs.modeLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+				modeSub = ui.Text(a.t("prefs.modeSub")).Style(stSmallMute)
+			})
+			ui.Segmented(a.themeMode, a.t("prefs.modeAuto"), a.t("prefs.modeLight"), a.t("prefs.modeDark")).
+				LabelledBy(modeLbl).
+				DescribedBy(modeSub).
+				Style(s.NoShrink(true))
 		})
 
-		ui.Column().Style(halfCard).Children(func() {
-			densHead := ui.Text(a.t("prefs.densityHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
-			densSeg := ui.Segmented(a.uiDensity, a.t("prefs.densityCompact"), a.t("prefs.densityComfortable"), a.t("prefs.densitySpacious")).FillEqually()
-			densSub := ui.Text(a.t("prefs.densitySub")).Style(stSmallMute)
-			densSeg.LabelledBy(densHead).DescribedBy(densSub)
+		ui.Divider()
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			var densLbl, densSub ui.Element
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				densLbl = ui.Text(a.t("prefs.densityLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+				densSub = ui.Text(a.t("prefs.densitySub")).Style(stSmallMute)
+			})
+			ui.Segmented(a.uiDensity, a.t("prefs.densityCompact"), a.t("prefs.densityComfortable"), a.t("prefs.densitySpacious")).
+				LabelledBy(densLbl).
+				DescribedBy(densSub).
+				Style(s.NoShrink(true))
 		})
 	})
 
 	// Color Theme Swatch Grid (2 columns)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 		var themeHead, themeSub ui.Element
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			themeHead = ui.Text(a.t("prefs.colorThemeHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			themeHead = ui.Text(a.t("prefs.colorThemeHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 			themeSub = ui.Text(a.t("prefs.colorThemeSub")).Style(stSmallMute)
 		})
 
@@ -155,7 +310,7 @@ func (a *App) prefsAppearanceTab() {
 
 	// Accent Color Override
 	ui.Column().Style(stPanelCard).Children(func() {
-		accentHead := ui.Text(a.t("prefs.accentHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
+		accentHead := ui.Text(a.t("prefs.accentHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 		ui.Row().
 			Role(ui.RoleRadioGroup).
 			LabelledBy(accentHead).
@@ -245,8 +400,8 @@ func (a *App) themePresetCard(preset ThemePreset) {
 				s.Basis(0),
 				s.Grow(1),
 				s.MinWidth(0),
-				s.Padding(10, 12),
-				s.Gap(10),
+				s.Padding(9, 10),
+				s.Gap(9),
 				s.Align(s.Center),
 				s.Radius(8),
 				s.Background(bg),
@@ -263,10 +418,10 @@ func (a *App) themePresetCard(preset ThemePreset) {
 			ui.Row().AccessHidden(true).Style(s.Dynamic(func() s.Attr {
 				sp := activeSpec()
 				return s.Of(
-					s.Padding(5, 6),
-					s.Gap(4),
+					s.Padding(4, 5),
+					s.Gap(3),
 					s.Align(s.Center),
-					s.Radius(6),
+					s.Radius(5),
 					s.Background(s.Hex(sp.bg)),
 					s.BorderWidth(1),
 					s.BorderColor(s.Hex(sp.border)),
@@ -275,7 +430,7 @@ func (a *App) themePresetCard(preset ThemePreset) {
 			})).Children(func() {
 				swatch := func(colorFn func(uiPaletteSpec) string) {
 					ui.Box().Style(s.Dynamic(func() s.Attr {
-						return s.Of(s.Size(11, 18), s.Radius(3), s.Background(s.Hex(colorFn(activeSpec()))))
+						return s.Of(s.Size(9, 16), s.Radius(2), s.Background(s.Hex(colorFn(activeSpec()))))
 					}))
 				}
 				swatch(func(sp uiPaletteSpec) string { return sp.surface })
@@ -285,8 +440,8 @@ func (a *App) themePresetCard(preset ThemePreset) {
 				swatch(func(sp uiPaletteSpec) string { return sp.danger })
 			})
 
-			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-				ui.Text(preset.Name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(preset.Name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true)).TooltipTruncated()
 				ui.Text(preset.Subtitle).Style(stSmallMute, s.SingleLine(true)).TooltipTruncated()
 			})
 
@@ -294,6 +449,63 @@ func (a *App) themePresetCard(preset ThemePreset) {
 				ui.Badge(a.t("prefs.active"))
 			})
 		})
+}
+
+func (a *App) prefsClusterTab() {
+	// Kubeconfig sources
+	ui.Column().Style(stPanelCard).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(a.t("prefs.kubeconfigsHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
+				ui.Text(a.t("prefs.kubeconfigsSub")).Style(stSmallMute)
+			})
+			ui.Button(a.t("ctx.reloadShort")).Style(s.NoShrink(true)).OnClick(a.RescanKubeconfigs)
+			ui.Button(a.t("prefs.addKubeconfig")).Style(s.NoShrink(true)).OnClick(a.OpenKubeconfigFileDialog)
+		})
+
+		ui.Show(func() bool { return len(*a.kubeconfigPaths.Get()) > 0 }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+				ui.For(func() []string { return *a.kubeconfigPaths.Get() }, func(p string) string { return p }, func(p string) {
+					pathVal := p
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text(pathVal).Style(stMono, stSmallMute, s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
+						ui.Button(a.t("prefs.remove")).
+							Label(a.tf("a11y.removeKubeconfig", pathVal)).
+							Style(s.NoShrink(true)).
+							OnClick(func() {
+								a.RemoveKubeconfigFile(pathVal)
+							})
+					})
+				})
+			})
+		}, func() {
+			ui.Text(a.t("prefs.noExtraKC")).Style(stSmallMute)
+		})
+	})
+
+	// Real-time Watch sync & Port Forwarding
+	ui.Column().Style(stPanelCard).Children(func() {
+		ui.Text(a.t("prefs.syncPFHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
+		ui.Checkbox(a.autoRefresh, a.t("prefs.watchOnStartup"))
+		ui.Checkbox(a.pfModalAutoOpen, a.t("prefs.autoOpenPF"))
+	})
+
+	// Pod Logs defaults
+	ui.Column().Style(stPanelCard).Children(func() {
+		ui.Text(a.t("prefs.logDefaultsHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			var tailLbl, tailSub ui.Element
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				tailLbl = ui.Text(a.t("prefs.tailLinesLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+				tailSub = ui.Text(a.t("prefs.tailLinesSub")).Style(stSmallMute)
+			})
+			ui.Select(a.podTail, validTailOptions).LabelledBy(tailLbl).DescribedBy(tailSub).Style(s.Width(100), s.NoShrink(true))
+		})
+
+		ui.Checkbox(a.podTimestamps, a.t("prefs.logTimestamps"))
+		ui.Checkbox(a.podFollow, a.t("prefs.logFollow"))
+	})
 }
 
 func (a *App) prefsEditorTab() {
@@ -306,23 +518,24 @@ func (a *App) prefsEditorTab() {
 		}
 	})
 
-	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Text(a.t("prefs.yamlEditorHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
+	// YAML Editor selection + built-in editor font size
+	ui.Column().Style(stPanelCard, s.Gap(10)).Children(func() {
+		ui.Text(a.t("prefs.yamlEditorHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			var edLbl, edSub ui.Element
-			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				edLbl = ui.Text(a.t("prefs.yamlEditorLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				edSub = ui.Text(a.t("prefs.yamlEditorSub")).Style(stSmallMute)
 			})
 			ui.Select(a.externalEditorLabel, a.editorSelectOptions).
 				LabelledBy(edLbl).
 				DescribedBy(edSub).
-				Style(s.Width(220)).
+				Style(s.Width(190), s.Shrink(1)).
 				OnChange(func() {
 					a.externalEditor.Set(a.editorIDForLabel(a.externalEditorLabel.Peek()))
 				})
-			ui.Button(a.t("prefs.rescan")).OnClick(func() {
+			ui.Button(a.t("prefs.rescan")).Style(s.NoShrink(true)).OnClick(func() {
 				a.rescanExternalEditors()
 				detected := 0
 				for _, opt := range *a.detectedEditors.Peek() {
@@ -348,40 +561,25 @@ func (a *App) prefsEditorTab() {
 			opt := a.findSelectedEditorOption(id)
 			return a.formatEditorPreviewLoc(opt, a.customEditorCmd.Get())
 		}).Style(stSmallMute, stMono, s.SingleLine(true)).TooltipTruncated()
-	})
 
-	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Text(a.t("prefs.typographyHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
+		ui.Divider()
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			var efLbl, efSub ui.Element
-			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				efLbl = ui.Text(a.t("prefs.editorFontLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				efSub = ui.Text(a.t("prefs.editorFontSub")).Style(stSmallMute)
 			})
 			ui.Text(func() string {
 				return fmt.Sprintf("%.1f px", a.editorFontSize.Get())
-			}).Style(stMono, stSmallMute, s.Width(52), s.TextAlign(s.End))
+			}).Style(stMono, stSmallMute, s.Width(52), s.TextAlign(s.End), s.NoShrink(true))
 			ui.Stepper(a.editorFontSize, 10, 20, 0.5).LabelledBy(efLbl).DescribedBy(efSub)
-		})
-
-		ui.Divider()
-
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			var tfLbl, tfSub ui.Element
-			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-				tfLbl = ui.Text(a.t("prefs.termFontLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
-				tfSub = ui.Text(a.t("prefs.termFontSub")).Style(stSmallMute)
-			})
-			ui.Text(func() string {
-				return fmt.Sprintf("%.0f px", a.termFontSize.Get())
-			}).Style(stMono, stSmallMute, s.Width(52), s.TextAlign(s.End))
-			ui.Stepper(a.termFontSize, 10, 20, 1).LabelledBy(tfLbl).DescribedBy(tfSub)
 		})
 	})
 
+	// YAML & Helm Diff Defaults
 	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Text(a.t("prefs.yamlDefaultsHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
+		ui.Text(a.t("prefs.yamlDefaultsHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 
 		ui.Checkbox(a.inspWrap, a.t("prefs.softWrap")).OnChange(func() {
 			w := a.inspWrap.Peek()
@@ -397,95 +595,98 @@ func (a *App) prefsEditorTab() {
 		ui.Checkbox(a.helmDiffExpand, a.t("prefs.expandDiff"))
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			diffLbl := ui.Text(a.t("prefs.diffLayout")).Style(s.FontSize(13), s.FontWeight(s.Medium), s.Grow(1))
-			ui.Segmented(a.helmDiffLayout, a.t("prefs.diffSplit"), a.t("prefs.diffUnified")).LabelledBy(diffLbl)
+			diffLbl := ui.Text(a.t("prefs.diffLayout")).Style(s.FontSize(13), s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0))
+			ui.Segmented(a.helmDiffLayout, a.t("prefs.diffSplit"), a.t("prefs.diffUnified")).LabelledBy(diffLbl).Style(s.NoShrink(true))
 		})
 	})
 
-	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Text(a.t("prefs.podShellHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
+	// Container Shell profile + Terminal font size
+	ui.Column().Style(stPanelCard, s.Gap(10)).Children(func() {
+		ui.Text(a.t("prefs.podShellHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			var shLbl, shSub ui.Element
-			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				shLbl = ui.Text(a.t("prefs.shellProfileLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				shSub = ui.Text(a.t("prefs.shellProfileSub")).Style(stSmallMute)
 			})
-			ui.Select(a.execShell, validShellOptions).LabelledBy(shLbl).DescribedBy(shSub).Style(s.Width(170))
+			ui.Select(a.execShell, validShellOptions).LabelledBy(shLbl).DescribedBy(shSub).Style(s.Width(170), s.NoShrink(true))
+		})
+
+		ui.Divider()
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			var tfLbl, tfSub ui.Element
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				tfLbl = ui.Text(a.t("prefs.termFontLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+				tfSub = ui.Text(a.t("prefs.termFontSub")).Style(stSmallMute)
+			})
+			ui.Text(func() string {
+				return fmt.Sprintf("%.0f px", a.termFontSize.Get())
+			}).Style(stMono, stSmallMute, s.Width(52), s.TextAlign(s.End), s.NoShrink(true))
+			ui.Stepper(a.termFontSize, 10, 20, 1).LabelledBy(tfLbl).DescribedBy(tfSub)
 		})
 	})
 }
 
-func (a *App) prefsClusterTab() {
-	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-				ui.Text(a.t("prefs.kubeconfigsHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
-				ui.Text(a.t("prefs.kubeconfigsSub")).Style(stSmallMute)
-			})
-			ui.Button(a.t("ctx.reloadShort")).OnClick(a.RescanKubeconfigs)
-			ui.Button(a.t("prefs.addKubeconfig")).OnClick(a.OpenKubeconfigFileDialog)
-		})
-
-		ui.Show(func() bool { return len(*a.kubeconfigPaths.Get()) > 0 }, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				ui.For(func() []string { return *a.kubeconfigPaths.Get() }, func(p string) string { return p }, func(p string) {
-					pathVal := p
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Text(pathVal).Style(stMono, stSmallMute, s.Grow(1), s.SingleLine(true)).TooltipTruncated()
-						ui.Button(a.t("prefs.remove")).
-							Label(a.tf("a11y.removeKubeconfig", pathVal)).
-							OnClick(func() {
-								a.RemoveKubeconfigFile(pathVal)
-							})
-					})
+func (a *App) prefsAboutTab() {
+	// Hero card with brand emblem, version badge, tagline, and quick links
+	ui.Column().Style(stPanelCard, s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(14)).Children(func() {
+			ui.Image(iconBrand).AccessHidden(true).Style(s.Size(44, 44), s.NoShrink(true))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(brand.Name).Role(ui.RoleHeading).Level(3).Style(stSecTitle)
+					ui.Badge(brand.DisplayVersion())
 				})
+				ui.Text(a.t("prefs.aboutTagline")).Style(stMuted)
 			})
-		}, func() {
-			ui.Text(a.t("prefs.noExtraKC")).Style(stSmallMute)
+		})
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+			ui.Button(a.t("prefs.aboutCopy")).OnClick(func() {
+				a.copyText(brand.FullVersionString(), a.t("prefs.aboutVersion"))
+			})
+			ui.Button(a.t("prefs.aboutGitHub")).OnClick(func() {
+				if a.uiCtx != nil {
+					a.uiCtx.OpenURL(brand.RepoURL)
+				}
+			})
+			ui.Button(a.t("prefs.aboutReleases")).OnClick(func() {
+				if a.uiCtx != nil {
+					a.uiCtx.OpenURL(brand.ReleasesURL)
+				}
+			})
 		})
 	})
 
-	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Text(a.t("prefs.startupHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
-		ui.Checkbox(a.autoRefresh, a.t("prefs.watchOnStartup"))
-		ui.Checkbox(a.restoreLastCtx, a.t("prefs.restoreLastCtx"))
-		ui.Checkbox(a.pfModalAutoOpen, a.t("prefs.autoOpenPF"))
-		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			minCb := ui.Checkbox(a.minimizeToTray, a.t("prefs.minimizeToTray"))
-			minSub := ui.Text(a.tf("prefs.minimizeToTraySub", brand.Name)).Style(stSmallMute, s.Padding(0, 0, 0, 24))
-			minCb.DescribedBy(minSub)
-		})
-	})
+	// Build metadata table
+	commit := brand.CommitShort()
+	if commit == "" {
+		commit = "—"
+	}
+	built := brand.BuildTime()
+	if built == "" {
+		built = "—"
+	}
 
-	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Text(a.t("prefs.logDefaultsHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
+	ui.Column().Style(stPanelCard, s.Gap(8)).Children(func() {
+		ui.Text(a.t("prefs.aboutBuildHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			var tailLbl, tailSub ui.Element
-			ui.Column().Style(s.Grow(1), s.Gap(2)).Children(func() {
-				tailLbl = ui.Text(a.t("prefs.tailLinesLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
-				tailSub = ui.Text(a.t("prefs.tailLinesSub")).Style(stSmallMute)
+		aboutRow := func(label, val string, mono bool) {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.Text(label).Style(stMuted, s.Width(100), s.NoShrink(true))
+				valStyle := s.Of(s.FontSize(12), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				if mono {
+					valStyle = s.Of(stMono, s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				}
+				ui.Text(val).Style(valStyle).TooltipTruncated()
 			})
-			ui.Select(a.podTail, validTailOptions).LabelledBy(tailLbl).DescribedBy(tailSub).Style(s.Width(100))
-		})
+		}
 
-		ui.Checkbox(a.podTimestamps, a.t("prefs.logTimestamps"))
-		ui.Checkbox(a.podFollow, a.t("prefs.logFollow"))
-	})
-
-	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Text(a.t("prefs.storageHead")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt)
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			loc := "(persistence disabled)"
-			a.prefMu.Lock()
-			if a.prefStore != nil {
-				loc = a.prefStore.Location()
-			}
-			a.prefMu.Unlock()
-			ui.Text(loc).Style(stSmallMute, stMono, s.Grow(1), s.SingleLine(true)).TooltipTruncated()
-			ui.Button(a.t("common.copyPath")).OnClick(func() {
-				a.copyText(loc, "preferences path")
-			})
-		})
+		aboutRow(a.t("prefs.aboutVersion"), brand.ShortVersion(), true)
+		aboutRow(a.t("prefs.aboutCommit"), commit, true)
+		aboutRow(a.t("prefs.aboutBuilt"), built, true)
+		aboutRow(a.t("prefs.aboutRuntime"), brand.RuntimeInfo(), true)
+		aboutRow(a.t("prefs.aboutLicense"), brand.License, false)
 	})
 }

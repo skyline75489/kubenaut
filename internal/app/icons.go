@@ -78,6 +78,9 @@ var (
 	iconChevronDown = parseStrokeIcon(`<polyline points="6 9 12 15 18 9"/>`)
 	iconFolderOpen  = parseStrokeIcon(`<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>`)
 	iconClipboard   = parseStrokeIcon(`<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>`)
+	iconPalette     = parseStrokeIcon(`<circle cx="13.5" cy="6.5" r="0.8" fill="currentColor"/><circle cx="17.5" cy="10.5" r="0.8" fill="currentColor"/><circle cx="8.5" cy="7.5" r="0.8" fill="currentColor"/><circle cx="6.5" cy="12.5" r="0.8" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9z"/>`)
+	iconTerminal    = parseStrokeIcon(`<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>`)
+	iconInfo        = parseStrokeIcon(`<circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>`)
 )
 
 func sectionIcon(sec int) *ui.SVG {
@@ -135,6 +138,7 @@ func allAppIcons() []*ui.SVG {
 		iconRefresh, iconSettings, iconCheck, iconWarning, iconFilter,
 		iconSearch, iconCopy, iconMore, iconSliders, iconClose,
 		iconChevronDown, iconFolderOpen, iconClipboard,
+		iconPalette, iconTerminal, iconInfo,
 	}
 }
 
