@@ -101,6 +101,8 @@ Every release asset published by GitHub Actions includes SHA-256 checksums (`che
 gh attestation verify <downloaded-file> --repo skyline75489/kubenaut
 ```
 
+See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for release roles, build origin, privacy guarantees, and signing status.
+
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).
