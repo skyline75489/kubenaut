@@ -853,7 +853,8 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 	}
 
 	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
-		ui.Table(itemsFn, func(ev kube.EventItem) string { return ev.Key }, cols, func(ev kube.EventItem, col int) {
+		keyFn := func(ev kube.EventItem) string { return ev.Key }
+		tb := ui.Table(itemsFn, keyFn, cols, func(ev kube.EventItem, col int) {
 			switch col {
 			case 0:
 				statusCell(ev.Type)
@@ -889,6 +890,7 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 				a.copyEventJSON(ev)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
+		bindTableVimKeys(tb, itemsFn, keyFn, a.inspEventsSel, nil)
 	}, func() {
 		ui.Show(a.inspEventsLoading.Get, func() {
 			ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {

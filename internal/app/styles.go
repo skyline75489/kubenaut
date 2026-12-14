@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/skyline75489/kubenaut/internal/kube"
 
@@ -335,10 +336,149 @@ func applySortDir(cmpVal int, desc bool) int {
 	return cmpVal
 }
 
+const vimChordWindow = 500 * time.Millisecond
+
+// bindTableVimKeys attaches always-on Vim-style row navigation to a ui.Table's
+// focusable row list: j/k (down/up), gg/G (top/bottom), Ctrl+d/Ctrl+u
+// (half-page down/up), and optionally `/` to focus a search input.
+// Because the handler is attached to tb.Rows, it only fires while the table has
+// keyboard focus and never interferes with search inputs, editors, modals, or
+// the interactive Pod terminal.
+func bindTableVimKeys[T any, K comparable](
+	tb *ui.TableElement[T, K],
+	itemsFn func() []T,
+	keyFn func(T) K,
+	sel *ui.Signal[K],
+	onSlash func(),
+) {
+	if tb == nil || tb.Rows == nil {
+		return
+	}
+	var zero K
+	var lastG time.Time
+
+	findSelected := func(items []T) int {
+		cur := sel.Peek()
+		if cur == zero {
+			return -1
+		}
+		for i, it := range items {
+			if keyFn(it) == cur {
+				return i
+			}
+		}
+		return -1
+	}
+
+	selectAt := func(items []T, idx int) {
+		if len(items) == 0 {
+			return
+		}
+		if idx < 0 {
+			idx = 0
+		} else if idx >= len(items) {
+			idx = len(items) - 1
+		}
+		sel.Set(keyFn(items[idx]))
+		if tb.Rows.Valid() {
+			tb.Rows.ScrollTo(idx, 0)
+		}
+	}
+
+	halfPage := func() int {
+		if tb.Rows.Valid() {
+			first, last := tb.Rows.Visible()
+			if vis := last - first + 1; vis > 1 {
+				return max(1, vis/2)
+			}
+		}
+		return 10
+	}
+
+	tb.Rows.OnKey(func(e ui.KeyEvent) bool {
+		if e.Mods == 0 && e.Key == ui.KeyG {
+			now := time.Now()
+			if !lastG.IsZero() && now.Sub(lastG) <= vimChordWindow {
+				lastG = time.Time{}
+				items := ui.Untrack(itemsFn)
+				selectAt(items, 0)
+			} else {
+				lastG = now
+			}
+			return true
+		}
+		lastG = time.Time{}
+
+		switch {
+		case e.Mods == 0 && e.Key == ui.KeyJ:
+			items := ui.Untrack(itemsFn)
+			if len(items) == 0 {
+				return true
+			}
+			idx := findSelected(items)
+			if idx < 0 {
+				selectAt(items, 0)
+			} else {
+				selectAt(items, idx+1)
+			}
+			return true
+
+		case e.Mods == 0 && e.Key == ui.KeyK:
+			items := ui.Untrack(itemsFn)
+			if len(items) == 0 {
+				return true
+			}
+			idx := findSelected(items)
+			if idx < 0 {
+				selectAt(items, 0)
+			} else {
+				selectAt(items, idx-1)
+			}
+			return true
+
+		case e.Mods == ui.Shift && e.Key == ui.KeyG:
+			items := ui.Untrack(itemsFn)
+			selectAt(items, len(items)-1)
+			return true
+
+		case e.Mods == ui.Ctrl && e.Key == ui.KeyD:
+			items := ui.Untrack(itemsFn)
+			if len(items) == 0 {
+				return true
+			}
+			idx := findSelected(items)
+			if idx < 0 {
+				selectAt(items, 0)
+			} else {
+				selectAt(items, idx+halfPage())
+			}
+			return true
+
+		case e.Mods == ui.Ctrl && e.Key == ui.KeyU:
+			items := ui.Untrack(itemsFn)
+			if len(items) == 0 {
+				return true
+			}
+			idx := findSelected(items)
+			if idx < 0 {
+				selectAt(items, 0)
+			} else {
+				selectAt(items, idx-halfPage())
+			}
+			return true
+
+		case e.Mods == 0 && e.Key == ui.KeySlash && onSlash != nil:
+			onSlash()
+			return true
+		}
+		return false
+	})
+}
+
 // keepSelectedRowVisible scrolls tb minimally so the selected row stays visible
 // whenever selection changes, the bottom Inspector opens/resizes, or the table's
 // height shrinks — preventing the clicked item from being hidden behind the
-// detail panel.
+// detail panel. It also attaches Vim-style list navigation to the table.
 func keepSelectedRowVisible[T any, K comparable](
 	a *App,
 	tb *ui.TableElement[T, K],
@@ -349,6 +489,9 @@ func keepSelectedRowVisible[T any, K comparable](
 	if tb == nil || tb.Rows == nil {
 		return
 	}
+	bindTableVimKeys(tb, itemsFn, keyFn, sel, func() {
+		a.searchEl.Focus()
+	})
 	var zero K
 	scrollSelected := func() {
 		cur := sel.Peek()

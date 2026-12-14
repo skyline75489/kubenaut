@@ -2593,3 +2593,105 @@ func TestPodShellRejectedWhenNotRunning(t *testing.T) {
 		t.Fatalf("untracked signal reads: %v", untracked)
 	}
 }
+
+func TestTableVimKeybindings(t *testing.T) {
+	a := New(nil, nil)
+	a.autoRefresh.Set(false)
+	now := time.Now()
+	pods := make([]kube.PodItem, 25)
+	for i := range pods {
+		pods[i] = kube.PodItem{
+			Name:          fmt.Sprintf("pod-%02d", i),
+			Namespace:     "prod",
+			Status:        "Running",
+			Ready:         "1/1",
+			ContainersCSV: "app",
+			CreatedAt:     now.Add(-time.Duration(i) * time.Minute),
+			Age:           fmt.Sprintf("%dm", i+1),
+		}
+	}
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "prod"},
+		FetchedAt:  now,
+		Pods:       pods,
+	})
+	a.section.Set(sectionPods)
+
+	tester := ui.NewTester(a.View, 1280, 720)
+	defer tester.Close()
+	tester.Frame()
+
+	// Click first row to focus the Pods table
+	if err := tester.Click("pod-00"); err != nil {
+		t.Fatalf("expected to click pod-00 row in Pods table: %v", err)
+	}
+	tester.Frame()
+	if got := a.podSel.Peek(); got != "prod/pod-00" {
+		t.Fatalf("expected initial selection prod/pod-00, got %q", got)
+	}
+
+	// j moves down, k moves up
+	tester.Key(0, ui.KeyJ)
+	tester.Frame()
+	if got := a.podSel.Peek(); got != "prod/pod-01" {
+		t.Fatalf("after j: expected prod/pod-01, got %q", got)
+	}
+	tester.Key(0, ui.KeyJ)
+	tester.Frame()
+	if got := a.podSel.Peek(); got != "prod/pod-02" {
+		t.Fatalf("after second j: expected prod/pod-02, got %q", got)
+	}
+	tester.Key(0, ui.KeyK)
+	tester.Frame()
+	if got := a.podSel.Peek(); got != "prod/pod-01" {
+		t.Fatalf("after k: expected prod/pod-01, got %q", got)
+	}
+
+	// G jumps to last row
+	tester.Key(ui.Shift, ui.KeyG)
+	tester.Frame()
+	if got := a.podSel.Peek(); got != "prod/pod-24" {
+		t.Fatalf("after G: expected prod/pod-24, got %q", got)
+	}
+
+	// Single g does not jump yet; second g (gg) jumps to first row
+	tester.Key(0, ui.KeyG)
+	tester.Frame()
+	if got := a.podSel.Peek(); got != "prod/pod-24" {
+		t.Fatalf("after single g: expected prod/pod-24, got %q", got)
+	}
+	tester.Key(0, ui.KeyG)
+	tester.Frame()
+	if got := a.podSel.Peek(); got != "prod/pod-00" {
+		t.Fatalf("after gg: expected prod/pod-00, got %q", got)
+	}
+
+	// Ctrl+d moves down by half-page, Ctrl+u moves back up
+	tester.Key(ui.Ctrl, ui.KeyD)
+	tester.Frame()
+	afterCtrlD := a.podSel.Peek()
+	if afterCtrlD == "prod/pod-00" || afterCtrlD == "prod/pod-01" {
+		t.Fatalf("after Ctrl+d: expected multi-row jump, got %q", afterCtrlD)
+	}
+	tester.Key(ui.Ctrl, ui.KeyU)
+	tester.Frame()
+	if got := a.podSel.Peek(); got != "prod/pod-00" {
+		t.Fatalf("after Ctrl+u: expected return to prod/pod-00, got %q", got)
+	}
+
+	// `/` focuses the top search bar, and typing `j` there does not move table selection
+	tester.Key(0, ui.KeySlash)
+	tester.Frame()
+	tester.Type("j")
+	tester.Frame()
+	if a.search.Peek() != "j" {
+		t.Fatalf("expected `/` + typing 'j' to populate search bar, got %q", a.search.Peek())
+	}
+	if a.podSel.Peek() != "prod/pod-00" {
+		t.Fatalf("expected typing 'j' in search bar not to change podSel, got %q", a.podSel.Peek())
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}
