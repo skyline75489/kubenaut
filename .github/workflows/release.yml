@@ -1,0 +1,180 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run test suite
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 -timeout 60s ./...
+
+  build:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: windows
+            goarch: amd64
+            ext: ".exe"
+            archive: zip
+          - goos: windows
+            goarch: arm64
+            ext: ".exe"
+            archive: zip
+          - goos: darwin
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+          - goos: darwin
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - goos: linux
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - goos: linux
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build binary and bundle libghostty-vt
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          BIN_EXT: ${{ matrix.ext }}
+          ARCHIVE_FMT: ${{ matrix.archive }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          COMMIT="$(git rev-parse --short=7 HEAD)"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          PKG="github.com/skyline75489/kubenaut/internal/brand"
+          LDFLAGS="-w -s -X ${PKG}.Version=${VERSION} -X ${PKG}.Commit=${COMMIT} -X ${PKG}.BuildDate=${BUILD_DATE}"
+          if [[ "${GOOS}" == "windows" ]]; then
+            LDFLAGS="-H windowsgui ${LDFLAGS}"
+          fi
+
+          STAGE_NAME="kubenaut_${VERSION}_${GOOS}_${GOARCH}"
+          STAGE_DIR="dist/${STAGE_NAME}"
+          mkdir -p "${STAGE_DIR}"
+
+          go build -trimpath -ldflags="${LDFLAGS}" -o "${STAGE_DIR}/kubenaut${BIN_EXT}" .
+
+          # Bundle the exact SHA256-verified libghostty-vt matching the pinned mygo version
+          MYGO_DIR="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)"
+          MANIFEST="${MYGO_DIR}/plugins/terminal/mygo-plugin.json"
+          TARGET="${GOOS}-${GOARCH}"
+
+          LIB_NAME="$(jq -r --arg t "${TARGET}" '.libraries[] | select(.name=="libghostty-vt") | .files[$t].name' "${MANIFEST}")"
+          LIB_URL="$(jq -r --arg t "${TARGET}" '.libraries[] | select(.name=="libghostty-vt") | .files[$t].url' "${MANIFEST}")"
+          LIB_SHA="$(jq -r --arg t "${TARGET}" '.libraries[] | select(.name=="libghostty-vt") | .files[$t].sha256' "${MANIFEST}")"
+
+          if [[ -z "${LIB_NAME}" || "${LIB_NAME}" == "null" ]]; then
+            echo "No libghostty-vt entry in ${MANIFEST} for ${TARGET}" >&2
+            exit 1
+          fi
+
+          curl -fsSL --retry 3 -o "${STAGE_DIR}/${LIB_NAME}" "${LIB_URL}"
+          echo "${LIB_SHA}  ${STAGE_DIR}/${LIB_NAME}" | sha256sum -c -
+
+          if [[ "${GOOS}" != "windows" ]]; then
+            chmod 0755 "${STAGE_DIR}/kubenaut" "${STAGE_DIR}/${LIB_NAME}"
+          fi
+
+          cp LICENSE README.md "${STAGE_DIR}/"
+
+          mkdir -p release-assets
+          if [[ "${ARCHIVE_FMT}" == "zip" ]]; then
+            (cd dist && zip -r "../release-assets/${STAGE_NAME}.zip" "${STAGE_NAME}")
+          else
+            tar -C dist -czf "release-assets/${STAGE_NAME}.tar.gz" "${STAGE_NAME}"
+          fi
+
+      - name: Upload archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: asset-*
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum kubenaut_* > checksums.txt
+          cat checksums.txt
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          FLAGS=(--title "Kubenaut ${VERSION}" --generate-notes)
+          if [[ "${VERSION}" == *-* ]]; then
+            FLAGS+=(--prerelease)
+          fi
+
+          if gh release view "${VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${VERSION}" release-assets/* --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${VERSION}" release-assets/* "${FLAGS[@]}" --repo "${GITHUB_REPOSITORY}"
+          fi
