@@ -728,16 +728,25 @@ func (a *App) sidebarView() {
 					return a.t("status.connecting")
 				}
 				if a.autoRefresh.Get() && sn.ActiveWatches > 0 {
-					return a.tf("status.watching", sn.ActiveWatches, sn.FetchedAt.Format("15:04:05"))
+					return a.t("status.watching")
 				}
 				if !a.autoRefresh.Get() {
-					return a.tf("status.watchPaused", sn.FetchedAt.Format("15:04:05"))
+					return a.t("status.watchPaused")
 				}
-				return a.tf("status.connected", sn.FetchedAt.Format("15:04:05"))
+				return a.t("status.connected")
 			}
 			watchTooltip := func() string {
 				desc := a.tf("topbar.watchTip", ui.ShortcutText(ui.Cmd, ui.KeyR))
 				st := watchStatusText()
+				sn := a.snapshot.Get()
+				if a.hasClient.Get() && !sn.Syncing && !a.watchConnecting.Get() && sn.Err == "" && !sn.FetchedAt.IsZero() {
+					ts := sn.FetchedAt.Format("15:04:05")
+					if a.autoRefresh.Get() && sn.ActiveWatches > 0 {
+						st = a.tf("status.watchingDetail", sn.ActiveWatches, ts)
+					} else {
+						st = st + " · " + a.tf("status.lastUpdateDetail", ts)
+					}
+				}
 				if a.autoRefresh.Get() {
 					return a.tf("topbar.watchTipOn", st, desc)
 				}

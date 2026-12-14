@@ -26,13 +26,13 @@ func hasInspectorEventsTab(kind string) bool {
 func eventsInspectorTabIndex(kind string) int {
 	switch kind {
 	case "Pod":
-		return 4
-	case "Secret", "ConfigMap":
 		return 3
+	case "Secret", "ConfigMap":
+		return 2
 	case "", "Event", "HelmRelease":
 		return -1
 	default:
-		return 2
+		return 1
 	}
 }
 
@@ -57,7 +57,7 @@ func isCodeEditorInspectorTab(kind string, tab int) bool {
 		return false
 	}
 	if kind == "Pod" {
-		return tab == 2 || tab == 3
+		return tab == 2
 	}
 	return true
 }
@@ -116,9 +116,6 @@ func formatInspectorDoc(kind string, tab int, rawJSON string, clean, reveal bool
 		case 2:
 			raw = kube.JSONToYAML(rawJSON, clean)
 			lang = langYAML
-		case 3:
-			raw = kube.PrettyJSON(rawJSON)
-			lang = langJSON
 		default:
 			return "", nil
 		}
@@ -126,32 +123,21 @@ func formatInspectorDoc(kind string, tab int, rawJSON string, clean, reveal bool
 		switch tab {
 		case 0:
 			raw = kube.FormatSecretData(rawJSON, reveal)
-		case 1:
+		default:
 			raw = kube.JSONToYAML(rawJSON, clean)
 			lang = langYAML
-		default:
-			raw = kube.PrettyJSON(rawJSON)
-			lang = langJSON
 		}
 	case "ConfigMap":
 		switch tab {
 		case 0:
 			raw = kube.FormatConfigMapData(rawJSON)
-		case 1:
+		default:
 			raw = kube.JSONToYAML(rawJSON, clean)
 			lang = langYAML
-		default:
-			raw = kube.PrettyJSON(rawJSON)
-			lang = langJSON
 		}
 	default:
-		if tab == 0 {
-			raw = kube.JSONToYAML(rawJSON, clean)
-			lang = langYAML
-		} else {
-			raw = kube.PrettyJSON(rawJSON)
-			lang = langJSON
-		}
+		raw = kube.JSONToYAML(rawJSON, clean)
+		lang = langYAML
 	}
 	if strings.TrimSpace(query) != "" {
 		return filterLines(raw, query), nil
@@ -383,12 +369,12 @@ func (a *App) kubeInspectorBody() {
 			TooltipTruncated()
 
 		ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.logs"), a.t("insp.tab.shell"), a.t("insp.tab.yaml"), a.t("insp.tab.json"), a.t("insp.tab.events")).
+			ui.Segmented(a.inspTab, a.t("insp.tab.logs"), a.t("insp.tab.shell"), a.t("insp.tab.yaml"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
 		ui.Show(func() bool { return a.inspector.Get().Kind == "Secret" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.data"), a.t("insp.tab.yaml"), a.t("insp.tab.json"), a.t("insp.tab.events")).
+			ui.Segmented(a.inspTab, a.t("insp.tab.data"), a.t("insp.tab.yaml"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 			ui.Show(func() bool { return a.inspTab.Get() == 0 }, func() {
 				ui.Switch(a.secretReveal, a.t("insp.revealValues"))
@@ -396,17 +382,12 @@ func (a *App) kubeInspectorBody() {
 		})
 
 		ui.Show(func() bool { return a.inspector.Get().Kind == "ConfigMap" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.data"), a.t("insp.tab.yaml"), a.t("insp.tab.json"), a.t("insp.tab.events")).
-				Label(a.t("a11y.inspectorTabs"))
-		})
-
-		ui.Show(func() bool { return a.inspector.Get().Kind == "Event" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.json")).
+			ui.Segmented(a.inspTab, a.t("insp.tab.data"), a.t("insp.tab.yaml"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
 		ui.Show(func() bool { return !hasCustomInspectorTabs(a.inspector.Get().Kind) && a.inspector.Get().Kind != "Event" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.json"), a.t("insp.tab.events")).
+			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
@@ -497,7 +478,7 @@ func (a *App) kubeInspectorBody() {
 				} else if isEventsInspectorTab(ins.Kind, tab) {
 					a.copyText(formatEventsForCopy(ui.Untrack(filteredResourceEvents)), "Events")
 				} else {
-					a.copyText(a.inspEditor.Buffer.String(), "YAML/JSON")
+					a.copyText(a.inspEditor.Buffer.String(), "YAML")
 				}
 			})
 		})
@@ -582,6 +563,12 @@ func (a *App) kubeInspectorBody() {
 				if ins.Kind != "" && ins.Kind != "Event" && ins.Kind != "HelmRelease" && (ins.RawJSON != "" || a.client != nil) {
 					m.Item(a.t("common.editYAML")).OnClick(func() {
 						a.openEditYAMLForInspector()
+					})
+					hasTop = true
+				}
+				if ins.Kind != "" && ins.Kind != "HelmRelease" && (ins.RawJSON != "" || ins.FallbackEvent != nil || a.client != nil) {
+					m.Item(a.t("common.copyJSON")).OnClick(func() {
+						a.copyInspectorJSON()
 					})
 					hasTop = true
 				}
@@ -705,6 +692,13 @@ func (a *App) kubeInspectorBody() {
 		})
 	})
 
+	shellBlockedReason := func() string {
+		return a.inspectedPodShellReason(a.inspector.Get(), a.snapshot.Get())
+	}
+	shellDisabled := func() bool {
+		return shellBlockedReason() != ""
+	}
+
 	// Contextual slim sub-bar for Pod Shell
 	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == 1 }, func() {
 		ui.Row().Style(stInspSubBar).Children(func() {
@@ -718,14 +712,19 @@ func (a *App) kubeInspectorBody() {
 				})
 			})
 			ui.Select(a.execShell, validShellOptions).Label(a.t("a11y.shell")).Style(s.Width(135))
-			ui.Badge(a.execStatus).Role(ui.RoleStatus)
+			ui.Badge(func() string {
+				if a.execSessionID.Get() == 0 && shellDisabled() {
+					return a.t("insp.shellUnavailable")
+				}
+				return a.execStatus.Get()
+			}).Role(ui.RoleStatus)
 			ui.Spacer()
 			ui.PrimaryButton(func() string {
 				if a.execSessionID.Get() > 0 {
 					return a.t("insp.reconnect")
 				}
 				return a.t("insp.connectShell")
-			}).OnClick(a.startPodExecSession)
+			}).Disabled(shellDisabled).OnClick(a.startPodExecSession)
 			ui.Show(func() bool { return a.execSessionID.Get() > 0 }, func() {
 				ui.Button(a.t("insp.disconnect")).OnClick(a.stopPodExecSession)
 			})
@@ -760,9 +759,13 @@ func (a *App) kubeInspectorBody() {
 					ui.Show(func() bool { return a.execErr.Get() != "" }, func() {
 						ui.Text(a.execErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 					}, func() {
-						ui.Text(a.t("insp.shellHint")).Style(stMuted)
+						ui.Show(shellDisabled, func() {
+							ui.Text(shellBlockedReason).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Warning), s.FontSize(12))
+						}, func() {
+							ui.Text(a.t("insp.shellHint")).Style(stMuted)
+						})
 					})
-					ui.PrimaryButton(a.t("insp.connectShell")).OnClick(a.startPodExecSession)
+					ui.PrimaryButton(a.t("insp.connectShell")).Disabled(shellDisabled).OnClick(a.startPodExecSession)
 				})
 			})
 		}, func() {
@@ -875,20 +878,15 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 			}
 		}).Label(a.t("a11y.resourceEvents")).RowLabel(func(ev kube.EventItem) string {
 			return fmt.Sprintf("%s %s (%dx, %s): %s", ev.Type, ev.Reason, ev.Count, ev.Age, ev.Message)
-		}).RoundRows().Sort(a.inspEventsSort).Select(a.inspEventsSel).OnActivate(func(ev kube.EventItem) {
-			a.clearTableSelections()
-			a.openEventInspector(ev)
-		}).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
+		}).RoundRows().Sort(a.inspEventsSort).Select(a.inspEventsSel).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
 			m.Item(a.t("insp.events.copyMsg")).OnClick(func() {
 				a.copyText(ev.Message, "Event message")
 			})
 			m.Item(a.t("insp.events.copyYAML")).OnClick(func() {
 				a.copyEventYAML(ev, a.inspClean.Peek())
 			})
-			m.Separator()
-			m.Item(a.t("insp.events.inspect")).OnClick(func() {
-				a.clearTableSelections()
-				a.openEventInspector(ev)
+			m.Item(a.t("common.copyJSON")).OnClick(func() {
+				a.copyEventJSON(ev)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
 	}, func() {

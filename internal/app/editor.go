@@ -14,7 +14,6 @@ var (
 	}
 
 	langYAML = editor.LanguageFor("manifest.yaml")
-	langJSON = editor.LanguageFor("manifest.json")
 
 	stEditorBox = s.Of(
 		s.Width(s.Fill),

@@ -119,7 +119,7 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	if !strings.Contains(a.inspEditor.Buffer.String(), "top-secret-tok") {
 		t.Fatalf("expected decoded secret value after enabling Reveal Values, got: %s", a.inspEditor.Buffer.String())
 	}
-	// Switch Secret inspector to YAML and JSON tabs and verify syntax languages
+	// Switch Secret inspector to YAML and Events tabs (JSON tab removed; available via Copy JSON)
 	a.inspTab.Set(1)
 	tester.Frame()
 	if a.inspEditor.Buffer.Language() != langYAML {
@@ -127,8 +127,8 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	}
 	a.inspTab.Set(2)
 	tester.Frame()
-	if a.inspEditor.Buffer.Language() != langJSON {
-		t.Fatalf("expected JSON syntax language on Secret JSON tab, got %v", a.inspEditor.Buffer.Language())
+	if !isEventsInspectorTab("Secret", 2) {
+		t.Fatalf("expected tab 2 to be Events tab for Secret")
 	}
 	a.closeInspector()
 	tester.Frame()
@@ -2543,6 +2543,50 @@ func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
 	a.clearActiveCRD()
 	if len(*a.crdInstances.Peek()) != 0 {
 		t.Fatalf("expected clearActiveCRD to release crdInstances")
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}
+
+func TestPodShellRejectedWhenNotRunning(t *testing.T) {
+	a := New(nil, nil)
+	a.autoRefresh.Set(false)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "prod"},
+		Pods: []kube.PodItem{
+			{Name: "db-migrate-0", Namespace: "prod", Status: "Completed", Ready: "0/1", ContainersCSV: "migrate"},
+			{Name: "web-0", Namespace: "prod", Status: "Running", Ready: "1/1", ContainersCSV: "web"},
+		},
+	})
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+
+	// 1. Non-running pod: Shell tab shows unavailable warning & startPodExecSession rejects immediately
+	a.openInspector("Pod", "prod", "db-migrate-0", "", []string{"migrate"}, 0)
+	a.inspTab.Set(1)
+	tester.Frame()
+	if !tester.HasText("Unavailable") || !tester.HasText("pod is not running (status: Completed)") {
+		t.Fatalf("expected Pod Shell tab to show unavailable rejection for Completed pod")
+	}
+	a.startPodExecSession()
+	tester.Frame()
+	if a.execSessionID.Peek() != 0 {
+		t.Fatalf("expected execSessionID=0 for non-running pod, got %d", a.execSessionID.Peek())
+	}
+	if !strings.Contains(a.execErr.Peek(), "Completed") {
+		t.Fatalf("expected execErr to explain pod is not running (Completed), got %q", a.execErr.Peek())
+	}
+
+	// 2. Running pod: Shell tab shows normal connect hint
+	a.openInspector("Pod", "prod", "web-0", "", []string{"web"}, 0)
+	a.inspTab.Set(1)
+	tester.Frame()
+	if !tester.HasText("Choose container & shell profile above, then click Connect Shell.") {
+		t.Fatalf("expected Running pod Shell tab to show normal connect hint")
 	}
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {

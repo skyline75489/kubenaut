@@ -54,6 +54,11 @@ type PodItem struct {
 	RawJSON        string
 }
 
+// CanExec reports whether the pod is currently running and eligible for an interactive shell.
+func (p PodItem) CanExec() bool {
+	return strings.EqualFold(p.Status, "Running")
+}
+
 func (p PodItem) ContainerList() []string {
 	if p.ContainersCSV == "" {
 		return nil

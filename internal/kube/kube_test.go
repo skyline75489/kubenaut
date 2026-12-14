@@ -949,3 +949,62 @@ func TestWatchHubCoWGenerationsAndSmartAgeRefresh(t *testing.T) {
 		t.Fatalf("expected closed Inspector target to suppress callback, got %d", notified)
 	}
 }
+
+func TestStartPodExecRejectsNonRunningPods(t *testing.T) {
+	pods := map[string]string{
+		"done-job":     `{"metadata":{"name":"done-job","namespace":"prod"},"status":{"phase":"Succeeded","containerStatuses":[{"name":"job","state":{"terminated":{"reason":"Completed"}}}]}}`,
+		"pending-pod":  `{"metadata":{"name":"pending-pod","namespace":"prod"},"status":{"phase":"Pending"}}`,
+		"failed-pod":   `{"metadata":{"name":"failed-pod","namespace":"prod"},"status":{"phase":"Failed","reason":"Evicted"}}`,
+		"term-pod":     `{"metadata":{"name":"term-pod","namespace":"prod","deletionTimestamp":"2026-12-14T10:00:00Z"},"status":{"phase":"Running"}}`,
+		"crash-pod":    `{"metadata":{"name":"crash-pod","namespace":"prod"},"status":{"phase":"Running","containerStatuses":[{"name":"app","state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}`,
+	}
+	var execCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/exec") {
+			execCalls++
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		for name, body := range pods {
+			if r.URL.Path == "/api/v1/namespaces/prod/pods/"+name {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(body))
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	client := &Client{Server: srv.URL, httpClient: srv.Client(), ContextName: "test"}
+	cases := []struct {
+		pod, container, wantSubstr string
+	}{
+		{"done-job", "job", "Completed"},
+		{"pending-pod", "", "Pending"},
+		{"failed-pod", "", "Evicted"},
+		{"term-pod", "", "Terminating"},
+		{"crash-pod", "app", "CrashLoopBackOff"},
+	}
+	for _, tc := range cases {
+		conn, err := StartPodExec(context.Background(), client, "prod", tc.pod, tc.container, "Auto (bash/sh)", nil)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.wantSubstr) {
+			t.Fatalf("StartPodExec(%s): expected rejection containing %q, got err=%v", tc.pod, tc.wantSubstr, err)
+		}
+	}
+	if execCalls != 0 {
+		t.Fatalf("expected 0 /exec requests for non-running pods, got %d", execCalls)
+	}
+
+	if !(PodItem{Status: "Running"}).CanExec() {
+		t.Fatalf("expected Running pod to allow exec")
+	}
+	for _, st := range []string{"Pending", "Completed", "Succeeded", "Failed", "CrashLoopBackOff", "Terminating", ""} {
+		if (PodItem{Status: st}).CanExec() {
+			t.Fatalf("expected pod with status %q not to allow exec", st)
+		}
+	}
+}

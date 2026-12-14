@@ -110,6 +110,7 @@ func (a *App) servicesView() {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Service", sv.Namespace, sv.Name, sv.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copySvcName")).OnClick(func() { a.copyText(sv.Name, "Service") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Service", sv.Namespace, sv.Name, sv.RawJSON) })
 			m.Item(a.t("menu.deleteSvc")).Danger().OnClick(func() {
 				a.confirmDeleteResource("Service", sv.Namespace, sv.Name)
 			})
@@ -215,6 +216,7 @@ func (a *App) ingressesView() {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Ingress", ing.Namespace, ing.Name, ing.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copyHosts")).OnClick(func() { a.copyText(ing.Hosts, "Hosts") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Ingress", ing.Namespace, ing.Name, ing.RawJSON) })
 			m.Item(a.t("menu.deleteIng")).Danger().OnClick(func() {
 				a.confirmDeleteResource("Ingress", ing.Namespace, ing.Name)
 			})
@@ -544,6 +546,7 @@ func (a *App) gatewaysView() {
 						Disabled(gw.Addresses == "" || gw.Addresses == "<pending>").
 						OnClick(func() { a.copyText(gw.Addresses, "Addresses") })
 					m.Item(a.t("menu.copyGatewayName")).OnClick(func() { a.copyText(gw.Name, "Gateway") })
+					m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON(gw.APIVersion, "Gateway", gw.Namespace, gw.Name, gw.RawJSON) })
 					m.Item(a.t("menu.deleteGateway")).Danger().OnClick(func() {
 						a.confirmDeleteResourceWithVersion(gw.APIVersion, "Gateway", gw.Namespace, gw.Name)
 					})
@@ -586,6 +589,7 @@ func (a *App) gatewaysView() {
 						Disabled(rt.Hostnames == "" || rt.Hostnames == "-").
 						OnClick(func() { a.copyText(rt.Hostnames, "Hostnames") })
 					m.Item(a.t("menu.copyRouteName")).OnClick(func() { a.copyText(rt.Name, rt.Kind) })
+					m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON(rt.APIVersion, rt.Kind, rt.Namespace, rt.Name, rt.RawJSON) })
 					m.Item(a.tf("menu.deleteKind", rt.Kind)).Danger().OnClick(func() {
 						a.confirmDeleteResourceWithVersion(rt.APIVersion, rt.Kind, rt.Namespace, rt.Name)
 					})
@@ -633,6 +637,7 @@ func (a *App) gatewaysView() {
 					m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource(gc.APIVersion, "GatewayClass", "", gc.Name, gc.RawJSON) })
 					m.Separator()
 					m.Item(a.t("menu.copyController")).OnClick(func() { a.copyText(gc.Controller, "Controller") })
+					m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON(gc.APIVersion, "GatewayClass", "", gc.Name, gc.RawJSON) })
 					m.Item(a.t("menu.deleteGatewayClass")).Danger().OnClick(func() {
 						a.confirmDeleteResourceWithVersion(gc.APIVersion, "GatewayClass", "", gc.Name)
 					})
@@ -943,6 +948,7 @@ func (a *App) pvcsView() {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "PVC", pvc.Namespace, pvc.Name, pvc.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copyPVCName")).OnClick(func() { a.copyText(pvc.Name, "PVC") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "PVC", pvc.Namespace, pvc.Name, pvc.RawJSON) })
 			m.Item(a.t("menu.deletePVC")).Danger().OnClick(func() {
 				a.confirmDeleteResource("PVC", pvc.Namespace, pvc.Name)
 			})
@@ -1049,6 +1055,7 @@ func (a *App) configMapsView() {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "ConfigMap", cm.Namespace, cm.Name, cm.RawJSON) })
 			m.Separator()
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(cm.Name, "ConfigMap") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "ConfigMap", cm.Namespace, cm.Name, cm.RawJSON) })
 			m.Item(a.t("menu.deleteCM")).Danger().OnClick(func() {
 				a.confirmDeleteResource("ConfigMap", cm.Namespace, cm.Name)
 			})
@@ -1165,6 +1172,7 @@ func (a *App) secretsView() {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Secret", sec.Namespace, sec.Name, sec.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copySecretName")).OnClick(func() { a.copyText(sec.Name, "Secret") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Secret", sec.Namespace, sec.Name, sec.RawJSON) })
 			m.Item(a.t("menu.deleteSecret")).Danger().OnClick(func() {
 				a.confirmDeleteResource("Secret", sec.Namespace, sec.Name)
 			})
@@ -1290,6 +1298,7 @@ func (a *App) crdDefinitionsView() {
 			})
 			m.Separator()
 			m.Item(a.t("menu.copyCRDName")).OnClick(func() { a.copyText(crd.Name, "CRD") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "CRD", "", crd.Name, crd.RawJSON) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
 		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.crdSel)
 	}, func() {
@@ -1469,6 +1478,7 @@ func (a *App) crdInstancesView() {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForCRInstance(it) })
 			m.Separator()
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(it.Name, it.Kind) })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyCRInstanceJSON(it) })
 			m.Item(a.tf("menu.deleteKind", it.Kind)).Danger().OnClick(func() {
 				a.confirmDeleteCRDInstance(it)
 			})

@@ -131,6 +131,7 @@ func (a *App) nodesView() {
 			m.Separator()
 			m.Item(a.t("menu.copyNodeName")).OnClick(func() { a.copyText(n.Name, "Node") })
 			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("", "Node", "", n.Name, n.RawJSON) })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Node", "", n.Name, n.RawJSON) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
 		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.nodeSel)
 	}, func() {
@@ -253,11 +254,20 @@ func (a *App) podsView() {
 				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
 				a.inspTab.Set(0)
 			})
-			m.Item(a.t("menu.openShell")).OnClick(func() {
-				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
-				a.inspTab.Set(1)
-				a.startPodExecSession()
-			})
+			openShellItem := m.Item(a.t("menu.openShell"))
+			if !p.CanExec() {
+				st := p.Status
+				if st == "" {
+					st = "Unknown"
+				}
+				openShellItem.Disabled(true).Tooltip(a.tf("insp.shellPodNotRunning", st))
+			} else {
+				openShellItem.OnClick(func() {
+					a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
+					a.inspTab.Set(1)
+					a.startPodExecSession()
+				})
+			}
 			m.Item(a.t("menu.portForward")).OnClick(func() {
 				a.openPortForwardModalWithPorts("Pod", p.Namespace, p.Name, p.TargetPorts())
 			})
@@ -271,6 +281,7 @@ func (a *App) podsView() {
 			m.Separator()
 			m.Item(a.t("menu.copyPodName")).OnClick(func() { a.copyText(p.Name, "Pod") })
 			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("", "Pod", p.Namespace, p.Name, p.RawJSON) })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Pod", p.Namespace, p.Name, p.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.deletePod")).Danger().OnClick(func() {
 				a.confirmDeleteResource("Pod", p.Namespace, p.Name)
@@ -384,6 +395,7 @@ func (a *App) deploymentsView() {
 			})
 			m.Separator()
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(d.Name, "Deployment") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Deployment", d.Namespace, d.Name, d.RawJSON) })
 			m.Item(a.t("menu.deleteDeploy")).Danger().OnClick(func() {
 				a.confirmDeleteResource("Deployment", d.Namespace, d.Name)
 			})
@@ -491,6 +503,7 @@ func (a *App) statefulSetsView() {
 			})
 			m.Separator()
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(st.Name, "StatefulSet") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "StatefulSet", st.Namespace, st.Name, st.RawJSON) })
 			m.Item(a.t("menu.deleteSTS")).Danger().OnClick(func() {
 				a.confirmDeleteResource("StatefulSet", st.Namespace, st.Name)
 			})
@@ -608,6 +621,7 @@ func (a *App) daemonSetsView() {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "DaemonSet", ds.Namespace, ds.Name, ds.RawJSON) })
 			m.Separator()
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(ds.Name, "DaemonSet") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "DaemonSet", ds.Namespace, ds.Name, ds.RawJSON) })
 			m.Item(a.t("menu.deleteDS")).Danger().OnClick(func() {
 				a.confirmDeleteResource("DaemonSet", ds.Namespace, ds.Name)
 			})
@@ -708,6 +722,7 @@ func (a *App) jobsView() {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Job", j.Namespace, j.Name, j.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copyJobName")).OnClick(func() { a.copyText(j.Name, "Job") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Job", j.Namespace, j.Name, j.RawJSON) })
 			m.Item(a.t("menu.deleteJob")).Danger().OnClick(func() {
 				a.confirmDeleteResource("Job", j.Namespace, j.Name)
 			})
@@ -841,6 +856,7 @@ func (a *App) cronJobsView() {
 			m.Separator()
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "CronJob", cj.Namespace, cj.Name, cj.RawJSON) })
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(cj.Name, "CronJob") })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "CronJob", cj.Namespace, cj.Name, cj.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.deleteCJ")).Danger().OnClick(func() {
 				a.confirmDeleteResource("CronJob", cj.Namespace, cj.Name)
@@ -939,6 +955,7 @@ func (a *App) eventsView() {
 		}).RoundRows().Sort(a.evtSort).Select(a.evtSel).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
 			m.Item(a.t("menu.copyMessage")).OnClick(func() { a.copyText(ev.Message, "Event") })
 			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyEventYAML(ev, true) })
+			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyEventJSON(ev) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
 		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.evtSel)
 	}, func() {
