@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2424,5 +2425,127 @@ func TestSmartFilterLargeClusterNoFreeze(t *testing.T) {
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {
 		t.Fatalf("untracked signal reads in large-cluster smart filter test: %v", untracked)
+	}
+}
+
+func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
+	var podJSONFetches atomic.Int32
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/namespaces/prod/pods/web-0/log":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("ready on :8080\n"))
+		case "/api/v1/namespaces/prod/pods/web-0":
+			podJSONFetches.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web-0","namespace":"prod"},"spec":{"containers":[{"name":"web","image":"nginx:1.27"}]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer apiSrv.Close()
+
+	kcPath := filepath.Join(t.TempDir(), "kubeconfig")
+	kcYAML := "apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: " + apiSrv.URL + "\ncontexts:\n- name: test\n  context:\n    cluster: test\n    user: test\ncurrent-context: test\nusers:\n- name: test\n  user:\n    token: dummy\n"
+	if err := os.WriteFile(kcPath, []byte(kcYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli, err := kube.NewClient(kcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := New(cli, nil)
+	a.autoRefresh.Set(false)
+	snap := &kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "prod"},
+		Pods: []kube.PodItem{
+			{Name: "web-0", Namespace: "prod", Status: "Running", Ready: "1/1", ContainersCSV: "web", TargetPortsCSV: "8080"},
+		},
+	}
+	a.snapshot.Set(snap)
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+
+	// 1. Opening Pod on Tab 0 (Logs) must NOT fetch Pod RawJSON yet
+	a.openInspector("Pod", "prod", "web-0", "", []string{"web"}, 0)
+	for range 20 {
+		tester.Frame()
+		if strings.Contains(a.podLogs.Peek(), "ready on :8080") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if got := podJSONFetches.Load(); got != 0 {
+		t.Fatalf("expected 0 Pod JSON fetches while viewing Logs tab, got %d", got)
+	}
+
+	// 2. Switching to Tab 2 (YAML) lazily fetches Pod RawJSON once and formats it
+	a.inspTab.Set(2)
+	for range 30 {
+		tester.Frame()
+		if strings.Contains(a.inspEditor.Buffer.String(), "nginx:1.27") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if got := podJSONFetches.Load(); got != 1 {
+		t.Fatalf("expected 1 lazy Pod JSON fetch on YAML tab, got %d", got)
+	}
+	if !strings.Contains(a.inspEditor.Buffer.String(), "nginx:1.27") {
+		t.Fatalf("expected YAML editor to show fetched Pod manifest, got %q", a.inspEditor.Buffer.String())
+	}
+
+	// 3. closeInspector must release editor buffers, podLogs, and helmDetail
+	a.helmDetail.Set(&helm.ReleaseDetail{Name: "demo", Namespace: "prod", ManifestYAML: "kind: Service\n"})
+	a.helmEditor.Buffer.Reset("kind: Service\n")
+	a.helmDiffEditor.Old.Reset("old: 1\n")
+	a.helmDiffEditor.New.Reset("old: 2\n")
+	a.closeInspector()
+	tester.Frame()
+
+	if a.inspEditor.Buffer.String() != "" || a.helmEditor.Buffer.String() != "" ||
+		a.helmDiffEditor.Old.String() != "" || a.helmDiffEditor.New.String() != "" ||
+		a.podLogs.Peek() != "" || a.helmDetail.Peek() != nil {
+		t.Fatalf("expected closeInspector to clear retained buffers and state")
+	}
+
+	// 4. Closing YAML, Helm, and Kubeconfig Paste modals clears their editor buffers
+	a.openBuiltinYAMLModal("apiVersion: v1\nkind: ConfigMap\n")
+	tester.Frame()
+	a.yamlEditOpen.Set(false)
+	tester.Frame()
+	if a.yamlEditor.Buffer.String() != "" {
+		t.Fatalf("expected closing YAML modal to clear yamlEditor buffer")
+	}
+
+	a.openUpgradeReleaseModal("prod", "demo", "replicas: 3\n")
+	tester.Frame()
+	a.helmModalOpen.Set(false)
+	tester.Frame()
+	if a.helmValuesEditor.Buffer.String() != "" {
+		t.Fatalf("expected closing Helm modal to clear helmValuesEditor buffer")
+	}
+
+	a.openPasteKubeconfigModal()
+	tester.Frame()
+	a.kcPasteOpen.Set(false)
+	tester.Frame()
+	if a.kubeconfigPasteEditor.Buffer.String() != "" {
+		t.Fatalf("expected closing Kubeconfig Paste modal to clear kubeconfigPasteEditor buffer")
+	}
+
+	// 5. clearActiveCRD clears crdInstances slice
+	insts := []kube.CRInstanceItem{{Key: "1", Name: "cert-1"}}
+	a.crdInstances.Set(&insts)
+	a.clearActiveCRD()
+	if len(*a.crdInstances.Peek()) != 0 {
+		t.Fatalf("expected clearActiveCRD to release crdInstances")
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
 	}
 }

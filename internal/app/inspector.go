@@ -184,6 +184,13 @@ func (a *App) kubeInspectorBody() {
 		wrap := a.inspWrap.Get()
 		if !ins.Open || ins.Kind == "HelmRelease" || !isCodeEditorInspectorTab(ins.Kind, tab) {
 			a.inspFormatting.Set(false)
+			lastFmtKey = inspFmtKey{}
+			hasLastFmt = false
+			return
+		}
+		if ins.RawJSON == "" {
+			a.inspFormatting.Set(false)
+			lastFmtKey = inspFmtKey{}
 			hasLastFmt = false
 			return
 		}
@@ -227,6 +234,20 @@ func (a *App) kubeInspectorBody() {
 
 	ui.Watch(a.inspTab.Get, func(_, _ int) {
 		a.inspEditor.ScrollTo(0)
+	})
+
+	// Lazily fetch single-object RawJSON when entering a YAML/JSON/Data tab for a
+	// resource whose manifest was not preloaded (e.g. switching a Pod from Logs to YAML).
+	ui.Watch(func() string {
+		ins := a.inspector.Get()
+		if !ins.Open || ins.Kind == "HelmRelease" || ins.RawJSON != "" || !isCodeEditorInspectorTab(ins.Kind, a.inspTab.Get()) {
+			return ""
+		}
+		return ins.Kind + "|" + ins.Namespace + "|" + ins.Name
+	}, func(resKey, _ string) {
+		if resKey != "" {
+			a.loadInspectorRawJSON()
+		}
 	})
 
 	// Lazily query resource-scoped Events from the API server the first time the
@@ -497,7 +518,7 @@ func (a *App) kubeInspectorBody() {
 				case "Pod", "Service":
 					m.Item(a.t("menu.portForward")).OnClick(func() {
 						cur := a.inspector.Peek()
-						a.openPortForwardModal(cur.Kind, cur.Namespace, cur.Name, cur.RawJSON)
+						a.openPortForwardForResource(cur.Kind, cur.Namespace, cur.Name, cur.RawJSON)
 					})
 					hasTop = true
 				case "Deployment", "StatefulSet":
@@ -558,9 +579,9 @@ func (a *App) kubeInspectorBody() {
 					})
 					hasTop = true
 				}
-				if ins.RawJSON != "" {
+				if ins.Kind != "" && ins.Kind != "Event" && ins.Kind != "HelmRelease" && (ins.RawJSON != "" || a.client != nil) {
 					m.Item(a.t("common.editYAML")).OnClick(func() {
-						a.openEditYAMLModal(a.inspector.Peek().RawJSON)
+						a.openEditYAMLForInspector()
 					})
 					hasTop = true
 				}
@@ -757,7 +778,7 @@ func (a *App) kubeInspectorBody() {
 					})
 				})
 			}, func() {
-				ui.Show(a.inspFormatting.Get, func() {
+				ui.Show(func() bool { return a.inspFormatting.Get() || a.inspRawLoading.Get() }, func() {
 					ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 						ui.Spinner().Label(a.t("loading.formatting")).Style(s.Size(20, 20))
 						ui.Text(a.t("loading.formatting")).Style(stMuted)
@@ -855,24 +876,20 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 		}).Label(a.t("a11y.resourceEvents")).RowLabel(func(ev kube.EventItem) string {
 			return fmt.Sprintf("%s %s (%dx, %s): %s", ev.Type, ev.Reason, ev.Count, ev.Age, ev.Message)
 		}).RoundRows().Sort(a.inspEventsSort).Select(a.inspEventsSel).OnActivate(func(ev kube.EventItem) {
-			if ev.RawJSON != "" {
-				a.clearTableSelections()
-				a.openInspector("Event", ev.Namespace, ev.Object, ev.RawJSON, nil, 0)
-			}
+			a.clearTableSelections()
+			a.openEventInspector(ev)
 		}).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
 			m.Item(a.t("insp.events.copyMsg")).OnClick(func() {
 				a.copyText(ev.Message, "Event message")
 			})
-			if ev.RawJSON != "" {
-				m.Item(a.t("insp.events.copyYAML")).OnClick(func() {
-					a.copyText(kube.JSONToYAML(ev.RawJSON, a.inspClean.Peek()), "Event YAML")
-				})
-				m.Separator()
-				m.Item(a.t("insp.events.inspect")).OnClick(func() {
-					a.clearTableSelections()
-					a.openInspector("Event", ev.Namespace, ev.Object, ev.RawJSON, nil, 0)
-				})
-			}
+			m.Item(a.t("insp.events.copyYAML")).OnClick(func() {
+				a.copyEventYAML(ev, a.inspClean.Peek())
+			})
+			m.Separator()
+			m.Item(a.t("insp.events.inspect")).OnClick(func() {
+				a.clearTableSelections()
+				a.openEventInspector(ev)
+			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
 	}, func() {
 		ui.Show(a.inspEventsLoading.Get, func() {
@@ -993,6 +1010,20 @@ func (a *App) helmInspectorBody() {
 		a.helmEditor.ScrollTo(0)
 	})
 
+	// Lazily load Helm revision history only when entering the History & Diff tab.
+	ui.Watch(func() string {
+		ins := a.inspector.Get()
+		det := a.helmDetail.Get()
+		if !ins.Open || ins.Kind != "HelmRelease" || a.helmInspTab.Get() != 4 || det == nil || len(det.History) > 0 {
+			return ""
+		}
+		return det.Namespace + "/" + det.Name
+	}, func(relKey, _ string) {
+		if relKey != "" {
+			a.loadHelmHistory()
+		}
+	})
+
 	// Compact single-row Helm inspector header
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 		ui.Text(func() string { return a.inspector.Get().Title }).
@@ -1078,7 +1109,7 @@ func (a *App) helmInspectorBody() {
 		return a.helmInspTab.Get() < 4 && (a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != "")
 	}, a.inspectorFilterBar)
 
-	ui.Show(a.helmLoading.Get, func() {
+	ui.Show(func() bool { return a.helmLoading.Get() || (a.helmInspTab.Get() == 4 && a.helmHistLoading.Get()) }, func() {
 		ui.Row().Role(ui.RoleStatus).Busy(true).Style(s.Padding(12), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Spinner().Label(a.t("insp.helm.loading")).Style(s.Size(16, 16))
 			ui.Text(a.t("insp.helm.loading")).Style(stMuted)

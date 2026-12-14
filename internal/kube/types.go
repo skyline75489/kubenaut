@@ -42,15 +42,16 @@ type PodItem struct {
 	PodIP         string
 	CreatedAt     time.Time
 	Age           string
-	ContainersCSV string
-	OwnerKind     string
-	OwnerName     string
-	LabelsKV      string
-	HelmRelease   string
-	ConfigMapsCSV string
-	SecretsCSV    string
-	PVCsCSV       string
-	RawJSON       string
+	ContainersCSV  string
+	TargetPortsCSV string
+	OwnerKind      string
+	OwnerName      string
+	LabelsKV       string
+	HelmRelease    string
+	ConfigMapsCSV  string
+	SecretsCSV     string
+	PVCsCSV        string
+	RawJSON        string
 }
 
 func (p PodItem) ContainerList() []string {
@@ -58,6 +59,16 @@ func (p PodItem) ContainerList() []string {
 		return nil
 	}
 	return strings.Split(p.ContainersCSV, ",")
+}
+
+func (p PodItem) TargetPorts() []int {
+	if p.TargetPortsCSV != "" {
+		return ParseTargetPortsCSV(p.TargetPortsCSV)
+	}
+	if p.RawJSON != "" {
+		return ExtractTargetPorts(p.RawJSON)
+	}
+	return nil
 }
 
 type DeploymentItem struct {
@@ -135,17 +146,28 @@ type CronJobItem struct {
 }
 
 type ServiceItem struct {
-	Name        string
-	Namespace   string
-	Type        string
-	ClusterIP   string
-	ExternalIP  string
-	Ports       string
-	SelectorKV  string
-	HelmRelease string
-	CreatedAt   time.Time
-	Age         string
-	RawJSON     string
+	Name           string
+	Namespace      string
+	Type           string
+	ClusterIP      string
+	ExternalIP     string
+	Ports          string
+	TargetPortsCSV string
+	SelectorKV     string
+	HelmRelease    string
+	CreatedAt      time.Time
+	Age            string
+	RawJSON        string
+}
+
+func (s ServiceItem) TargetPorts() []int {
+	if s.TargetPortsCSV != "" {
+		return ParseTargetPortsCSV(s.TargetPortsCSV)
+	}
+	if s.RawJSON != "" {
+		return ExtractTargetPorts(s.RawJSON)
+	}
+	return nil
 }
 
 type IngressItem struct {
@@ -270,6 +292,7 @@ type CRInstanceItem struct {
 
 type EventItem struct {
 	Key          string
+	Name         string
 	Type         string
 	Reason       string
 	Namespace    string
@@ -284,6 +307,42 @@ type EventItem struct {
 	Timestamp    time.Time
 	Age          string
 	RawJSON      string
+}
+
+// ParseTargetPortsCSV parses a comma-separated list of positive port numbers.
+func ParseTargetPortsCSV(csv string) []int {
+	if csv == "" {
+		return nil
+	}
+	var out []int
+	rest := csv
+	for {
+		var part string
+		comma := strings.IndexByte(rest, ',')
+		if comma >= 0 {
+			part = rest[:comma]
+			rest = rest[comma+1:]
+		} else {
+			part = rest
+		}
+		n := 0
+		valid := len(part) > 0
+		for i := 0; i < len(part); i++ {
+			c := part[i]
+			if c < '0' || c > '9' {
+				valid = false
+				break
+			}
+			n = n*10 + int(c-'0')
+		}
+		if valid && n > 0 {
+			out = append(out, n)
+		}
+		if comma < 0 {
+			break
+		}
+	}
+	return out
 }
 
 // SnapshotGens tracks per-resource monotonic change generations populated by WatchHub.

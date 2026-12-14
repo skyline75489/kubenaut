@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -185,7 +186,10 @@ func (c *Client) probeGatewayV1Fallback(ctx context.Context) (map[string]string,
 		go func(plural string, vers []string) {
 			defer wg.Done()
 			for _, v := range vers {
-				if _, _, err := c.fetchRawList(ctx, gatewayListPath(v, plural)+"?limit=1"); err == nil {
+				if _, err := c.streamKubeList(ctx, gatewayListPath(v, plural)+"?limit=1", func(dec *json.Decoder, _ stringInterner) error {
+					var skip jsonDiscard
+					return dec.Decode(&skip)
+				}); err == nil {
 					mu.Lock()
 					best[plural] = v
 					mu.Unlock()
@@ -297,51 +301,27 @@ func (c *Client) fetchGatewaySnapshot(ctx context.Context) gatewayFetchResult {
 // --- List Fetchers ---
 
 func (c *Client) fetchGatewayClasses(ctx context.Context, version string) ([]GatewayClassItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, gatewayListPath(version, "gatewayclasses"))
-	if err != nil {
-		return nil, "", err
-	}
 	apiVer := gatewayAPIVersion(version)
-	out := make([]GatewayClassItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseGatewayClassItem(raw, apiVer); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, gatewayListPath(version, "gatewayclasses"), func(dec *json.Decoder, intern stringInterner) (GatewayClassItem, bool, error) {
+		return decodeGatewayClassItem(dec, apiVer, intern)
+	})
 }
 
 func (c *Client) fetchGateways(ctx context.Context, version string) ([]GatewayItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, gatewayListPath(version, "gateways"))
-	if err != nil {
-		return nil, "", err
-	}
 	apiVer := gatewayAPIVersion(version)
-	out := make([]GatewayItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseGatewayItem(raw, apiVer); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, gatewayListPath(version, "gateways"), func(dec *json.Decoder, intern stringInterner) (GatewayItem, bool, error) {
+		return decodeGatewayItem(dec, apiVer, intern)
+	})
 }
 
 func (c *Client) fetchGatewayRoutes(ctx context.Context, version, plural, kind string) ([]GatewayRouteItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, gatewayListPath(version, plural))
-	if err != nil {
-		return nil, "", err
-	}
 	apiVer := gatewayAPIVersion(version)
-	out := make([]GatewayRouteItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseGatewayRouteItem(raw, kind, apiVer); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, gatewayListPath(version, plural), func(dec *json.Decoder, intern stringInterner) (GatewayRouteItem, bool, error) {
+		return decodeGatewayRouteItem(dec, kind, apiVer, intern)
+	})
 }
 
-// --- Pure Resource Item Parsers (shared by LIST and WATCH) ---
+// --- Pure Resource Item Parsers (shared by streaming LIST and WATCH) ---
 
 func ensureGVKJSON(raw json.RawMessage, apiVersion, kind string) string {
 	var obj map[string]any
@@ -367,7 +347,7 @@ func ensureGVKJSON(raw json.RawMessage, apiVersion, kind string) string {
 	return string(b)
 }
 
-func parseGatewayClassItem(raw json.RawMessage, defaultAPIVersion string) (GatewayClassItem, bool) {
+func decodeGatewayClassItem(dec *json.Decoder, defaultAPIVersion string, intern stringInterner) (GatewayClassItem, bool, error) {
 	var gc struct {
 		APIVersion string `json:"apiVersion"`
 		Metadata   struct {
@@ -386,8 +366,11 @@ func parseGatewayClassItem(raw json.RawMessage, defaultAPIVersion string) (Gatew
 			} `json:"conditions"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &gc) != nil || gc.Metadata.Name == "" {
-		return GatewayClassItem{}, false
+	if err := dec.Decode(&gc); err != nil {
+		return GatewayClassItem{}, false, err
+	}
+	if gc.Metadata.Name == "" {
+		return GatewayClassItem{}, false, nil
 	}
 	apiVer := gc.APIVersion
 	if apiVer == "" {
@@ -421,18 +404,22 @@ func parseGatewayClassItem(raw json.RawMessage, defaultAPIVersion string) (Gatew
 	}
 	return GatewayClassItem{
 		Name:        gc.Metadata.Name,
-		Controller:  ctrl,
+		Controller:  intern.get(ctrl),
 		Description: desc,
-		Status:      status,
-		APIVersion:  apiVer,
+		Status:      intern.get(status),
+		APIVersion:  intern.get(apiVer),
 		CreatedAt:   gc.Metadata.CreationTimestamp,
-		Age:         FormatAge(gc.Metadata.CreationTimestamp),
-		RawJSON:     ensureGVKJSON(raw, apiVer, "GatewayClass"),
-	}, true
+		Age:         intern.get(FormatAge(gc.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseGatewayItem(raw json.RawMessage, defaultAPIVersion string) (GatewayItem, bool) {
-	var gw struct {
+func parseGatewayClassItem(raw json.RawMessage, defaultAPIVersion string) (GatewayClassItem, bool) {
+	it, ok, _ := decodeGatewayClassItem(json.NewDecoder(bytes.NewReader(raw)), defaultAPIVersion, nil)
+	return it, ok
+}
+
+func decodeGatewayItem(dec *json.Decoder, defaultAPIVersion string, intern stringInterner) (GatewayItem, bool, error) {
+	var rawGW struct {
 		APIVersion string `json:"apiVersion"`
 		Metadata   struct {
 			Name              string            `json:"name"`
@@ -466,20 +453,23 @@ func parseGatewayItem(raw json.RawMessage, defaultAPIVersion string) (GatewayIte
 			} `json:"listeners"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &gw) != nil || gw.Metadata.Name == "" {
-		return GatewayItem{}, false
+	if err := dec.Decode(&rawGW); err != nil {
+		return GatewayItem{}, false, err
 	}
-	apiVer := gw.APIVersion
+	if rawGW.Metadata.Name == "" {
+		return GatewayItem{}, false, nil
+	}
+	apiVer := rawGW.APIVersion
 	if apiVer == "" {
 		apiVer = defaultAPIVersion
 	}
-	cls := strings.TrimSpace(gw.Spec.GatewayClassName)
+	cls := strings.TrimSpace(rawGW.Spec.GatewayClassName)
 	if cls == "" {
 		cls = "<none>"
 	}
 
 	var listeners []string
-	for _, l := range gw.Spec.Listeners {
+	for _, l := range rawGW.Spec.Listeners {
 		proto := l.Protocol
 		if proto == "" {
 			proto = "TCP"
@@ -496,7 +486,7 @@ func parseGatewayItem(raw json.RawMessage, defaultAPIVersion string) (GatewayIte
 	}
 
 	var addrs []string
-	for _, a := range gw.Status.Addresses {
+	for _, a := range rawGW.Status.Addresses {
 		if a.Value != "" {
 			addrs = append(addrs, a.Value)
 		}
@@ -507,7 +497,7 @@ func parseGatewayItem(raw json.RawMessage, defaultAPIVersion string) (GatewayIte
 	}
 
 	attached := 0
-	for _, sl := range gw.Status.Listeners {
+	for _, sl := range rawGW.Status.Listeners {
 		attached += sl.AttachedRoutes
 	}
 
@@ -516,7 +506,7 @@ func parseGatewayItem(raw json.RawMessage, defaultAPIVersion string) (GatewayIte
 		programmedStatus, programmedReason string
 		readyStatus                        string
 	)
-	for _, cond := range gw.Status.Conditions {
+	for _, cond := range rawGW.Status.Conditions {
 		switch cond.Type {
 		case "Accepted":
 			acceptedStatus, acceptedReason = cond.Status, cond.Reason
@@ -547,22 +537,26 @@ func parseGatewayItem(raw json.RawMessage, defaultAPIVersion string) (GatewayIte
 	}
 
 	return GatewayItem{
-		Name:           gw.Metadata.Name,
-		Namespace:      gw.Metadata.Namespace,
-		Class:          cls,
-		Listeners:      listenerStr,
-		Addresses:      addrStr,
+		Name:           rawGW.Metadata.Name,
+		Namespace:      intern.get(rawGW.Metadata.Namespace),
+		Class:          intern.get(cls),
+		Listeners:      intern.get(listenerStr),
+		Addresses:      intern.get(addrStr),
 		AttachedRoutes: attached,
-		Status:         status,
-		APIVersion:     apiVer,
-		HelmRelease:    extractHelmRelease(gw.Metadata.Labels, gw.Metadata.Annotations),
-		CreatedAt:      gw.Metadata.CreationTimestamp,
-		Age:            FormatAge(gw.Metadata.CreationTimestamp),
-		RawJSON:        ensureGVKJSON(raw, apiVer, "Gateway"),
-	}, true
+		Status:         intern.get(status),
+		APIVersion:     intern.get(apiVer),
+		HelmRelease:    intern.get(extractHelmRelease(rawGW.Metadata.Labels, rawGW.Metadata.Annotations)),
+		CreatedAt:      rawGW.Metadata.CreationTimestamp,
+		Age:            intern.get(FormatAge(rawGW.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseGatewayRouteItem(raw json.RawMessage, defaultKind, defaultAPIVersion string) (GatewayRouteItem, bool) {
+func parseGatewayItem(raw json.RawMessage, defaultAPIVersion string) (GatewayItem, bool) {
+	it, ok, _ := decodeGatewayItem(json.NewDecoder(bytes.NewReader(raw)), defaultAPIVersion, nil)
+	return it, ok
+}
+
+func decodeGatewayRouteItem(dec *json.Decoder, defaultKind, defaultAPIVersion string, intern stringInterner) (GatewayRouteItem, bool, error) {
 	var rt struct {
 		APIVersion string `json:"apiVersion"`
 		Kind       string `json:"kind"`
@@ -600,8 +594,11 @@ func parseGatewayRouteItem(raw json.RawMessage, defaultKind, defaultAPIVersion s
 			} `json:"parents"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &rt) != nil || rt.Metadata.Name == "" {
-		return GatewayRouteItem{}, false
+	if err := dec.Decode(&rt); err != nil {
+		return GatewayRouteItem{}, false, err
+	}
+	if rt.Metadata.Name == "" {
+		return GatewayRouteItem{}, false, nil
 	}
 	kind := rt.Kind
 	if kind == "" {
@@ -710,18 +707,22 @@ func parseGatewayRouteItem(raw json.RawMessage, defaultKind, defaultAPIVersion s
 	}
 
 	return GatewayRouteItem{
-		Key:        kind + "/" + rt.Metadata.Namespace + "/" + rt.Metadata.Name,
-		Kind:       kind,
-		Name:       rt.Metadata.Name,
-		Namespace:  rt.Metadata.Namespace,
-		ParentRefs: parentStr,
-		Hostnames:  hostStr,
-		Backends:   backendStr,
-		Status:      status,
-		APIVersion:  apiVer,
-		HelmRelease: extractHelmRelease(rt.Metadata.Labels, rt.Metadata.Annotations),
+		Key:         kind + "/" + rt.Metadata.Namespace + "/" + rt.Metadata.Name,
+		Kind:        intern.get(kind),
+		Name:        rt.Metadata.Name,
+		Namespace:   intern.get(rt.Metadata.Namespace),
+		ParentRefs:  intern.get(parentStr),
+		Hostnames:   intern.get(hostStr),
+		Backends:    intern.get(backendStr),
+		Status:      intern.get(status),
+		APIVersion:  intern.get(apiVer),
+		HelmRelease: intern.get(extractHelmRelease(rt.Metadata.Labels, rt.Metadata.Annotations)),
 		CreatedAt:   rt.Metadata.CreationTimestamp,
-		Age:        FormatAge(rt.Metadata.CreationTimestamp),
-		RawJSON:    ensureGVKJSON(raw, apiVer, kind),
-	}, true
+		Age:         intern.get(FormatAge(rt.Metadata.CreationTimestamp)),
+	}, true, nil
+}
+
+func parseGatewayRouteItem(raw json.RawMessage, defaultKind, defaultAPIVersion string) (GatewayRouteItem, bool) {
+	it, ok, _ := decodeGatewayRouteItem(json.NewDecoder(bytes.NewReader(raw)), defaultKind, defaultAPIVersion, nil)
+	return it, ok
 }

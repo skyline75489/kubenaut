@@ -472,6 +472,8 @@ func TestGatewayAPIDiscoveryFetchWatchAndMutations(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"24"},"items":[{"metadata":{"name":"db-tcp","namespace":"default","creationTimestamp":"2026-12-06T00:00:00Z"},"spec":{"parentRefs":[{"namespace":"infra","name":"prod-gw","port":5432}],"rules":[{"backendRefs":[{"name":"pg-svc","port":5432}]}]},"status":{"parents":[{"conditions":[{"type":"Accepted","status":"True"}]}]}}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/apis/gateway.networking.k8s.io/v1/gatewayclasses/envoy":
+			_, _ = w.Write([]byte(`{"metadata":{"name":"envoy","creationTimestamp":"2026-12-01T00:00:00Z"},"spec":{"controllerName":"io.envoyproxy/gatewayclass-controller"}}`))
 		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/apis/gateway.networking.k8s.io/"):
 			mu.Lock()
 			applied = append(applied, r.URL.Path)
@@ -501,8 +503,12 @@ func TestGatewayAPIDiscoveryFetchWatchAndMutations(t *testing.T) {
 	if snap.GatewayAPIVersions["grpcroutes"] != "v1" || snap.GatewayAPIVersions["tcproutes"] != "v1alpha2" {
 		t.Fatalf("expected v1 preferred over v1alpha2 for grpcroutes and v1alpha2 for tcproutes, got %v", snap.GatewayAPIVersions)
 	}
-	if len(snap.GatewayClasses) != 1 || snap.GatewayClasses[0].Status != "Accepted" || !strings.Contains(snap.GatewayClasses[0].RawJSON, `"kind":"GatewayClass"`) {
-		t.Fatalf("unexpected GatewayClasses: %+v", snap.GatewayClasses)
+	if len(snap.GatewayClasses) != 1 || snap.GatewayClasses[0].Status != "Accepted" || snap.GatewayClasses[0].RawJSON != "" {
+		t.Fatalf("unexpected GatewayClasses (expected empty RawJSON on LIST): %+v", snap.GatewayClasses)
+	}
+	gcRaw, err := client.FetchResourceJSON(ctx, snap.GatewayClasses[0].APIVersion, "GatewayClass", "", "envoy")
+	if err != nil || !strings.Contains(gcRaw, `"kind":"GatewayClass"`) {
+		t.Fatalf("expected FetchResourceJSON to return GatewayClass JSON with GVK, err=%v raw=%q", err, gcRaw)
 	}
 	if len(snap.Gateways) != 1 || snap.Gateways[0].Status != "Programmed" || snap.Gateways[0].AttachedRoutes != 3 || snap.Gateways[0].Addresses != "203.0.113.50" || !strings.Contains(snap.Gateways[0].Listeners, "443/HTTPS (api.example.com)") {
 		t.Fatalf("unexpected Gateways: %+v", snap.Gateways)
@@ -918,5 +924,28 @@ func TestWatchHubCoWGenerationsAndSmartAgeRefresh(t *testing.T) {
 	}
 	if &snap4.Deployments[0] != &snap3.Deployments[0] {
 		t.Fatalf("expected Deployments slice to stay shared during Pod-only age refresh")
+	}
+	if hub.cur.Pods != nil || hub.cur.Deployments != nil {
+		t.Fatalf("expected WatchHub.cur not to retain duplicate resource slice references")
+	}
+
+	// 5. SetInspectedTarget suppresses RawJSON conversions/callbacks for non-inspected resources
+	notified := 0
+	hub2 := NewWatchHub(nil, nil, func(kind, ns, name, rawJSON string) {
+		notified++
+	}, nil)
+	hub2.SetInspectedTarget("Pod", "prod", "pod-042")
+	hub2.applyPodEvent("MODIFIED", json.RawMessage(`{"metadata":{"namespace":"prod","name":"pod-000"},"status":{"phase":"Running"}}`))
+	if notified != 0 {
+		t.Fatalf("expected non-inspected MODIFIED event to skip callback, got %d", notified)
+	}
+	hub2.applyPodEvent("MODIFIED", json.RawMessage(`{"metadata":{"namespace":"prod","name":"pod-042"},"status":{"phase":"Running"}}`))
+	if notified != 1 {
+		t.Fatalf("expected inspected MODIFIED event to invoke callback once, got %d", notified)
+	}
+	hub2.SetInspectedTarget("", "", "")
+	hub2.applyPodEvent("MODIFIED", json.RawMessage(`{"metadata":{"namespace":"prod","name":"pod-042"},"status":{"phase":"Running"}}`))
+	if notified != 1 {
+		t.Fatalf("expected closed Inspector target to suppress callback, got %d", notified)
 	}
 }

@@ -87,10 +87,8 @@ func (l *watchList[T]) rebuildIndex() {
 }
 
 func (l *watchList[T]) reset(items []T) {
-	cp := make([]T, len(items))
-	copy(cp, items)
-	l.items = cp
-	l.shared = false
+	l.items = items
+	l.shared = true
 	l.gen++
 	l.rebuildIndex()
 }
@@ -158,12 +156,19 @@ func (l *watchList[T]) refreshAges(curAge func(T) string, createdAt func(T) time
 	return changed
 }
 
+type inspectedTarget struct {
+	kind string
+	ns   string
+	name string
+}
+
 type WatchHub struct {
 	client *Client
 
 	onSnapshot       func(*ClusterSnapshot)
 	onResourceChange func(kind, ns, name, rawJSON string)
 	onHelmSecret     func()
+	inspected        atomic.Pointer[inspectedTarget] // nil = notify all; non-nil = notify only matching target
 
 	mu             sync.Mutex
 	cur            ClusterSnapshot
@@ -236,13 +241,19 @@ func (w *WatchHub) addNamespaceLocked(ns string) {
 	}
 }
 
+// SetInspectedTarget restricts onResourceChange notifications (and RawJSON string
+// conversions) to the single resource currently open in the Inspector. Passing
+// kind == "" disables notifications while the Inspector is closed.
+func (w *WatchHub) SetInspectedTarget(kind, ns, name string) {
+	w.inspected.Store(&inspectedTarget{kind: kind, ns: ns, name: name})
+}
+
 func (w *WatchHub) SyncSnapshot(snap ClusterSnapshot) {
 	w.mu.Lock()
 	snap.ActiveWatches = int(w.activeWatches.Load())
 	if snap.ResourceVersions == nil {
 		snap.ResourceVersions = make(map[string]string)
 	}
-	w.cur = snap
 	w.nodes.reset(snap.Nodes)
 	w.pods.reset(snap.Pods)
 	w.deployments.reset(snap.Deployments)
@@ -260,6 +271,19 @@ func (w *WatchHub) SyncSnapshot(snap ClusterSnapshot) {
 	w.secrets.reset(snap.Secrets)
 	w.crds.reset(snap.CRDs)
 	w.events.reset(snap.Events)
+	// Keep only scalar/map metadata in w.cur so initial resource slices are never
+	// pinned after Watch mutations copy-on-write replace individual watchLists.
+	w.cur = ClusterSnapshot{
+		GatewayAPIInstalled: snap.GatewayAPIInstalled,
+		GatewayAPIVersions:  snap.GatewayAPIVersions,
+		ResourceVersions:    snap.ResourceVersions,
+		ActiveWatches:       snap.ActiveWatches,
+		SyncDone:            snap.SyncDone,
+		SyncTotal:           snap.SyncTotal,
+		Syncing:             snap.Syncing,
+		FetchedAt:           snap.FetchedAt,
+		Err:                 snap.Err,
+	}
 	w.eventsNeedSort = false
 	w.nsSet = make(map[string]struct{}, len(snap.Namespaces))
 	for _, n := range snap.Namespaces {
@@ -841,10 +865,22 @@ func sleepContext(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (w *WatchHub) notifyModified(kind, ns, name, rawJSON string) {
-	if w.onResourceChange != nil {
-		w.onResourceChange(kind, ns, name, rawJSON)
+func (w *WatchHub) notifyModified(kind, ns, name string, raw json.RawMessage, apiVersion string) {
+	if w.onResourceChange == nil {
+		return
 	}
+	if tgt := w.inspected.Load(); tgt != nil {
+		if tgt.kind == "" || tgt.kind != kind || tgt.ns != ns || tgt.name != name {
+			return
+		}
+	}
+	var rawStr string
+	if apiVersion != "" {
+		rawStr = ensureGVKJSON(raw, apiVersion, kind)
+	} else {
+		rawStr = string(raw)
+	}
+	w.onResourceChange(kind, ns, name, rawStr)
 }
 
 func (w *WatchHub) applyNamespaceEvent(evType string, raw json.RawMessage) {
@@ -888,7 +924,7 @@ func (w *WatchHub) applyNodeEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("Node", "", it.Name, it.RawJSON)
+		w.notifyModified("Node", "", it.Name, raw, "")
 	}
 }
 
@@ -912,7 +948,7 @@ func (w *WatchHub) applyPodEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("Pod", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("Pod", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -936,7 +972,7 @@ func (w *WatchHub) applyDeploymentEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("Deployment", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("Deployment", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -960,7 +996,7 @@ func (w *WatchHub) applyStatefulSetEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("StatefulSet", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("StatefulSet", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -984,7 +1020,7 @@ func (w *WatchHub) applyDaemonSetEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("DaemonSet", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("DaemonSet", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -1008,7 +1044,7 @@ func (w *WatchHub) applyJobEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("Job", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("Job", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -1032,7 +1068,7 @@ func (w *WatchHub) applyCronJobEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("CronJob", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("CronJob", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -1056,7 +1092,7 @@ func (w *WatchHub) applyServiceEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("Service", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("Service", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -1080,7 +1116,7 @@ func (w *WatchHub) applyIngressEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("Ingress", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("Ingress", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -1103,7 +1139,7 @@ func (w *WatchHub) applyGatewayClassEvent(defaultAPIVersion, evType string, raw 
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("GatewayClass", "", it.Name, it.RawJSON)
+		w.notifyModified("GatewayClass", "", it.Name, raw, it.APIVersion)
 	}
 }
 
@@ -1127,7 +1163,7 @@ func (w *WatchHub) applyGatewayEvent(defaultAPIVersion, evType string, raw json.
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("Gateway", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("Gateway", it.Namespace, it.Name, raw, it.APIVersion)
 	}
 }
 
@@ -1152,7 +1188,7 @@ func (w *WatchHub) applyGatewayRouteEvent(defaultKind, defaultAPIVersion, evType
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified(it.Kind, it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified(it.Kind, it.Namespace, it.Name, raw, it.APIVersion)
 	}
 }
 
@@ -1176,7 +1212,7 @@ func (w *WatchHub) applyPVCEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("PVC", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("PVC", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -1200,7 +1236,7 @@ func (w *WatchHub) applyConfigMapEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("ConfigMap", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("ConfigMap", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -1230,7 +1266,7 @@ func (w *WatchHub) applySecretEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("Secret", it.Namespace, it.Name, it.RawJSON)
+		w.notifyModified("Secret", it.Namespace, it.Name, raw, "")
 	}
 }
 
@@ -1253,7 +1289,7 @@ func (w *WatchHub) applyCRDEvent(evType string, raw json.RawMessage) {
 	w.dirty = true
 	w.mu.Unlock()
 	if evType == "MODIFIED" {
-		w.notifyModified("CRD", "", it.Name, it.RawJSON)
+		w.notifyModified("CRD", "", it.Name, raw, "")
 	}
 }
 
@@ -1344,6 +1380,7 @@ func (w *WatchHub) cloneLocked(recomputeAges bool) (ClusterSnapshot, bool) {
 			return w.events.items[i].Timestamp.After(w.events.items[j].Timestamp)
 		})
 		if len(w.events.items) > 250 {
+			clear(w.events.items[250:])
 			w.events.items = w.events.items[:250]
 		}
 		w.events.rebuildIndex()

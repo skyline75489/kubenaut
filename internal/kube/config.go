@@ -43,6 +43,7 @@ type Client struct {
 
 	httpClient   *http.Client
 	streamClient *http.Client
+	transport    *http.Transport
 	bearerToken  string
 	basicUser    string
 	basicPass    string
@@ -445,6 +446,7 @@ func (c *Client) SwitchContext(targetCtx string) error {
 		ResponseHeaderTimeout: 25 * time.Second,
 	}
 
+	oldTransport := c.transport
 	c.ContextName = ctxName
 	c.ClusterName = clusterName
 	c.Server = server
@@ -455,6 +457,7 @@ func (c *Client) SwitchContext(targetCtx string) error {
 	c.execCfg = execCfg
 	c.cachedTok = ""
 	c.cachedExp = time.Time{}
+	c.transport = transport
 	c.httpClient = &http.Client{
 		Timeout:   30 * time.Second,
 		Transport: transport,
@@ -462,6 +465,9 @@ func (c *Client) SwitchContext(targetCtx string) error {
 	c.streamClient = &http.Client{
 		Timeout:   0,
 		Transport: transport,
+	}
+	if oldTransport != nil && oldTransport != transport {
+		oldTransport.CloseIdleConnections()
 	}
 	return nil
 }

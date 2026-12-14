@@ -34,6 +34,7 @@ type inspectorState struct {
 	Unschedulable bool
 	CRDTarget     *kube.CRDItem
 	CRInstance    *kube.CRInstanceItem
+	FallbackEvent *kube.EventItem
 }
 
 type confirmState struct {
@@ -191,6 +192,8 @@ type App struct {
 	inspDiffOptsOpen *ui.Signal[bool]
 	inspFormatting     *ui.Signal[bool]
 	inspFormatSeq      atomic.Uint64
+	inspRawLoading     *ui.Signal[bool]
+	inspRawSeq         atomic.Uint64
 	inspEvents         *ui.Signal[*[]kube.EventItem]
 	inspEventsLoading  *ui.Signal[bool]
 	inspEventsErr      *ui.Signal[string]
@@ -250,6 +253,9 @@ type App struct {
 	// Helm Release Inspector state
 	helmDetail      *ui.Signal[*helm.ReleaseDetail]
 	helmLoading     *ui.Signal[bool]
+	helmHistLoading *ui.Signal[bool]
+	helmHistSeq     atomic.Uint64
+	helmHistLoaded  string
 	helmInspTab     *ui.Signal[int]
 	helmDiffRev     *ui.Signal[int]
 	helmDiffMode    *ui.Signal[int]
@@ -429,6 +435,7 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		inspLogOptsOpen:  ui.NewSignal(false),
 		inspDiffOptsOpen: ui.NewSignal(false),
 		inspFormatting:     ui.NewSignal(false),
+		inspRawLoading:     ui.NewSignal(false),
 		inspEvents:         ui.NewSignal(&emptyInspEvts),
 		inspEventsLoading:  ui.NewSignal(false),
 		inspEventsErr:      ui.NewSignal(""),
@@ -468,6 +475,7 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 
 		helmDetail:      ui.NewSignal[*helm.ReleaseDetail](nil),
 		helmLoading:     ui.NewSignal(false),
+		helmHistLoading: ui.NewSignal(false),
 		helmInspTab:     ui.NewSignal(0),
 		helmDiffRev:     ui.NewSignal(0),
 		helmDiffMode:    ui.NewSignal(0),
@@ -850,6 +858,13 @@ func (a *App) startWatchers() {
 		a.refreshHelmAsync,
 	)
 
+	ins := a.inspector.Peek()
+	if ins.Open && ins.Kind != "HelmRelease" {
+		hub.SetInspectedTarget(ins.Kind, ins.Namespace, ins.Name)
+	} else {
+		hub.SetInspectedTarget("", "", "")
+	}
+
 	a.watchMu.Lock()
 	a.watchCancel = cancel
 	a.watchHub = hub
@@ -1127,6 +1142,24 @@ func (a *App) loadCRDInstances(crd kube.CRDItem) {
 	}()
 }
 
+func (a *App) syncWatchInspectedTarget(kind, ns, name string) {
+	a.watchMu.Lock()
+	hub := a.watchHub
+	a.watchMu.Unlock()
+	if hub != nil {
+		hub.SetInspectedTarget(kind, ns, name)
+	}
+}
+
+func (a *App) clearActiveCRD() {
+	a.crdInstSeq.Add(1)
+	a.activeCRD.Set(nil)
+	empty := []kube.CRInstanceItem{}
+	a.crdInstances.Set(&empty)
+	a.crdInstLoading.Set(false)
+	a.crdInstErr.Set("")
+}
+
 func (a *App) browseCRD(crd kube.CRDItem) {
 	copyCRD := crd
 	a.closeInspector()
@@ -1152,8 +1185,7 @@ func (a *App) reloadHelmRepos() {
 	}
 	query := a.helmChartQuery.Peek()
 	go func() {
-		repos, _ := a.helm.ListRepos()
-		charts, _ := a.helm.SearchRepoCharts(repoFilter, query, 400)
+		repos, charts, _ := a.helm.ListReposAndSearchCharts(repoFilter, query, 400)
 		a.postUI(func() {
 			a.helmRepos.Set(&repos)
 			a.helmCharts.Set(&charts)
@@ -1271,11 +1303,14 @@ func (a *App) loadHelmDetail(ns, name string) {
 	}
 	gen := a.contextGen.Load()
 	seq := a.helmDetailSeq.Add(1)
+	a.helmHistSeq.Add(1)
+	a.helmHistLoaded = ""
+	a.helmHistLoading.Set(false)
 	hc := a.helm
 	a.helmLoading.Set(true)
 	a.helmDetail.Set(nil)
 	go func() {
-		detail, err := hc.GetReleaseDetail(ns, name)
+		detail, err := hc.GetReleaseLatestDetail(ns, name)
 		a.postUI(func() {
 			if a.contextGen.Load() != gen || a.helmDetailSeq.Load() != seq {
 				return
@@ -1290,18 +1325,209 @@ func (a *App) loadHelmDetail(ns, name string) {
 				})
 				return
 			}
+			a.helmDiffRev.Set(0)
+			a.helmDetail.Set(detail)
+			if a.helmInspTab.Peek() == 4 {
+				a.loadHelmHistory()
+			}
+		})
+	}()
+}
+
+// loadHelmHistory lazily fetches revision history for the inspected Helm release
+// the first time the user enters the History & Diff tab.
+func (a *App) loadHelmHistory() {
+	if a.helm == nil {
+		return
+	}
+	ins := a.inspector.Peek()
+	det := a.helmDetail.Peek()
+	if !ins.Open || ins.Kind != "HelmRelease" || det == nil || det.Status == "error" || len(det.History) > 0 {
+		return
+	}
+	key := det.Namespace + "/" + det.Name
+	if a.helmHistLoaded == key {
+		return
+	}
+	a.helmHistLoaded = key
+	gen := a.contextGen.Load()
+	detSeq := a.helmDetailSeq.Load()
+	seq := a.helmHistSeq.Add(1)
+	hc := a.helm
+	ns, name := det.Namespace, det.Name
+
+	a.helmHistLoading.Set(true)
+	go func() {
+		revs, err := hc.GetReleaseHistory(ns, name, 20)
+		a.postUI(func() {
+			if a.contextGen.Load() != gen || a.helmDetailSeq.Load() != detSeq || a.helmHistSeq.Load() != seq {
+				return
+			}
+			a.helmHistLoading.Set(false)
+			if err != nil || len(revs) == 0 {
+				return
+			}
+			cur := a.helmDetail.Peek()
+			if cur == nil || cur.Namespace != ns || cur.Name != name {
+				return
+			}
+			upd := *cur
+			upd.History = revs
 			diffRev := 0
-			for _, rv := range detail.History {
-				if rv.Revision != detail.Revision {
+			for _, rv := range revs {
+				if rv.Revision != upd.Revision {
 					diffRev = rv.Revision
 					break
 				}
 			}
-			if diffRev == 0 && len(detail.History) > 0 {
-				diffRev = detail.History[0].Revision
+			if diffRev == 0 {
+				diffRev = revs[0].Revision
 			}
 			a.helmDiffRev.Set(diffRev)
-			a.helmDetail.Set(detail)
+			a.helmDetail.Set(&upd)
+		})
+	}()
+}
+
+func (a *App) fetchStateRawJSON(ctx context.Context, ins *inspectorState) (string, error) {
+	if ins.RawJSON != "" {
+		return ins.RawJSON, nil
+	}
+	if ins.Kind == "Event" {
+		if a.client != nil && ins.FallbackEvent != nil && ins.FallbackEvent.Name != "" {
+			if raw, err := a.client.FetchResourceJSON(ctx, "", "Event", ins.Namespace, ins.FallbackEvent.Name); err == nil && raw != "" {
+				return raw, nil
+			}
+		}
+		if ins.FallbackEvent != nil {
+			return kube.SynthesizeEventJSON(*ins.FallbackEvent), nil
+		}
+	}
+	if a.client == nil {
+		return "", fmt.Errorf("%s", a.t("dlg.pf.errNoCluster"))
+	}
+	if ins.CRInstance != nil {
+		return a.client.FetchCRInstanceJSON(ctx, *ins.CRInstance)
+	}
+	return a.client.FetchResourceJSON(ctx, ins.APIVersion, ins.Kind, ins.Namespace, ins.Name)
+}
+
+// loadInspectorRawJSON lazily fetches the inspected Kubernetes resource's full JSON
+// document from the API server only when a YAML, JSON, or Data tab needs it.
+func (a *App) loadInspectorRawJSON() {
+	ins := a.inspector.Peek()
+	if !ins.Open || ins.Kind == "HelmRelease" || ins.RawJSON != "" {
+		return
+	}
+	if a.client == nil && ins.FallbackEvent == nil {
+		return
+	}
+	if ins.Kind == "Event" && a.client == nil && ins.FallbackEvent != nil {
+		upd := *ins
+		upd.RawJSON = kube.SynthesizeEventJSON(*ins.FallbackEvent)
+		a.inspector.Set(&upd)
+		return
+	}
+
+	gen := a.contextGen.Load()
+	seq := a.inspRawSeq.Add(1)
+	snapIns := *ins
+	a.inspRawLoading.Set(true)
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		raw, err := a.fetchStateRawJSON(ctx, &snapIns)
+		a.postUI(func() {
+			if a.contextGen.Load() != gen || a.inspRawSeq.Load() != seq {
+				return
+			}
+			a.inspRawLoading.Set(false)
+			cur := a.inspector.Peek()
+			if !cur.Open || cur.Kind != snapIns.Kind || cur.Namespace != snapIns.Namespace || cur.Name != snapIns.Name {
+				return
+			}
+			if err != nil {
+				syncEditorBuffer(a.inspEditor, "# Error loading resource manifest: "+err.Error()+"\n", nil, true)
+				return
+			}
+			if cur.RawJSON == raw {
+				return
+			}
+			upd := *cur
+			upd.RawJSON = raw
+			if cur.Kind == "Node" {
+				upd.Unschedulable = kube.IsNodeUnschedulable(raw)
+			}
+			a.inspector.Set(&upd)
+		})
+	}()
+}
+
+func (a *App) openEventInspector(ev kube.EventItem) {
+	evCopy := ev
+	a.openInspectorState(inspectorState{
+		Kind:          "Event",
+		Namespace:     ev.Namespace,
+		Name:          ev.Object,
+		RawJSON:       ev.RawJSON,
+		FallbackEvent: &evCopy,
+	})
+}
+
+func (a *App) copyResourceYAML(apiVersion, kind, ns, name, rawJSON string) {
+	if rawJSON != "" {
+		a.copyText(kube.JSONToYAML(rawJSON, true), "YAML")
+		return
+	}
+	if a.client == nil {
+		return
+	}
+	cli := a.client
+	gen := a.contextGen.Load()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		raw, err := cli.FetchResourceJSON(ctx, apiVersion, kind, ns, name)
+		a.postUI(func() {
+			if a.contextGen.Load() != gen {
+				return
+			}
+			if err != nil {
+				a.toast(err.Error())
+				return
+			}
+			a.copyText(kube.JSONToYAML(raw, true), "YAML")
+		})
+	}()
+}
+
+func (a *App) copyEventYAML(ev kube.EventItem, clean bool) {
+	if ev.RawJSON != "" {
+		a.copyText(kube.JSONToYAML(ev.RawJSON, clean), "Event YAML")
+		return
+	}
+	evCopy := ev
+	cli := a.client
+	gen := a.contextGen.Load()
+	go func() {
+		raw := ""
+		if cli != nil && evCopy.Name != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			r, err := cli.FetchResourceJSON(ctx, "", "Event", evCopy.Namespace, evCopy.Name)
+			cancel()
+			if err == nil {
+				raw = r
+			}
+		}
+		if raw == "" {
+			raw = kube.SynthesizeEventJSON(evCopy)
+		}
+		a.postUI(func() {
+			if a.contextGen.Load() != gen {
+				return
+			}
+			a.copyText(kube.JSONToYAML(raw, clean), "Event YAML")
 		})
 	}()
 }
@@ -1309,6 +1535,15 @@ func (a *App) loadHelmDetail(ns, name string) {
 func (a *App) openInspectorState(st inspectorState) {
 	a.stopLogStream()
 	a.stopPodExecSession()
+	a.inspRawSeq.Add(1)
+	a.inspFormatSeq.Add(1)
+	a.helmDetailSeq.Add(1)
+	a.helmHistSeq.Add(1)
+	a.inspRawLoading.Set(false)
+	a.inspFormatting.Set(false)
+	a.helmHistLoading.Set(false)
+	a.helmHistLoaded = ""
+
 	st.Open = true
 	if st.Title == "" {
 		st.Title = st.Kind + ": " + st.Name
@@ -1316,6 +1551,23 @@ func (a *App) openInspectorState(st inspectorState) {
 			st.Title = fmt.Sprintf("%s: %s/%s", st.Kind, st.Namespace, st.Name)
 		}
 	}
+	if st.Kind == "HelmRelease" {
+		a.syncWatchInspectedTarget("", "", "")
+		a.podLogs.Set("")
+		clearEditorBuffer(a.inspEditor, nil)
+	} else {
+		a.syncWatchInspectedTarget(st.Kind, st.Namespace, st.Name)
+		a.helmDetail.Set(nil)
+		clearEditorBuffer(a.helmEditor, nil)
+		clearDiffBuffers(a.helmDiffEditor)
+		if st.Kind != "Pod" {
+			a.podLogs.Set("")
+		}
+		if st.RawJSON == "" {
+			clearEditorBuffer(a.inspEditor, nil)
+		}
+	}
+
 	a.inspFilter.Set("")
 	a.inspFilterOpen.Set(false)
 	a.inspActionsOpen.Set(false)
@@ -1349,6 +1601,8 @@ func (a *App) openInspectorState(st inspectorState) {
 	} else if st.Kind == "HelmRelease" {
 		a.helmInspTab.Set(0)
 		a.loadHelmDetail(st.Namespace, st.Name)
+	} else if st.RawJSON == "" {
+		a.loadInspectorRawJSON()
 	}
 }
 
@@ -1390,13 +1644,31 @@ func (a *App) clearTableSelections() {
 func (a *App) closeInspector() {
 	a.stopLogStream()
 	a.stopPodExecSession()
-	if a.inspector.Peek().Open {
+	a.inspRawSeq.Add(1)
+	a.inspFormatSeq.Add(1)
+	a.helmDetailSeq.Add(1)
+	a.helmHistSeq.Add(1)
+	a.inspEventsSeq.Add(1)
+	a.syncWatchInspectedTarget("", "", "")
+	wasOpen := a.inspector.Peek().Open
+	if wasOpen {
 		a.inspector.Set(&inspectorState{})
+	}
+	a.inspRawLoading.Set(false)
+	a.inspFormatting.Set(false)
+	a.helmLoading.Set(false)
+	a.helmHistLoading.Set(false)
+	a.helmHistLoaded = ""
+	a.podLogs.Set("")
+	a.helmDetail.Set(nil)
+	clearEditorBuffer(a.inspEditor, nil)
+	clearEditorBuffer(a.helmEditor, nil)
+	clearDiffBuffers(a.helmDiffEditor)
+	if wasOpen {
 		a.inspFilterOpen.Set(false)
 		a.inspActionsOpen.Set(false)
 		a.inspLogOptsOpen.Set(false)
 		a.inspDiffOptsOpen.Set(false)
-		a.inspEventsSeq.Add(1)
 		a.inspEventsLoaded = ""
 		emptyEvts := []kube.EventItem{}
 		a.inspEvents.Set(&emptyEvts)

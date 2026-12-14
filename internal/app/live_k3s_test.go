@@ -91,7 +91,7 @@ func TestLiveK3sCluster(t *testing.T) {
 		if sv.Namespace == "default" && sv.Name == "kubernetes" {
 			continue
 		}
-		ports := kube.ExtractTargetPorts(sv.RawJSON)
+		ports := sv.TargetPorts()
 		if len(ports) == 0 {
 			continue
 		}

@@ -286,7 +286,7 @@ func (a *App) overviewView() {
 					ui.Column().FocusGroup(ui.Vertical).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 						ui.For(func() []kube.EventItem { return stats.Get().recentWarns }, func(ev kube.EventItem) string { return ev.Key }, func(ev kube.EventItem) {
 							openEvt := func() {
-								a.openInspector("Event", ev.Namespace, ev.Object, ev.RawJSON, nil, 0)
+								a.openEventInspector(ev)
 							}
 							ui.Row().
 								Role(ui.RoleButton).

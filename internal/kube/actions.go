@@ -41,17 +41,35 @@ func buildPodLogsPath(namespace, pod, container string, tail int, previous, time
 	return fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/log?%s", url.PathEscape(namespace), url.PathEscape(pod), q.Encode())
 }
 
+const MaxFetchLogBytes = 1024 * 1024 // 1 MB rolling cap for non-streaming pod log fetches
+
 func (c *Client) FetchPodLogs(ctx context.Context, namespace, pod, container string, tail int, previous bool) (string, error) {
 	return c.FetchPodLogsWithOpts(ctx, namespace, pod, container, tail, previous, false)
 }
 
 func (c *Client) FetchPodLogsWithOpts(ctx context.Context, namespace, pod, container string, tail int, previous, timestamps bool) (string, error) {
 	path := buildPodLogsPath(namespace, pod, container, tail, previous, timestamps, false)
-	b, err := c.do(ctx, http.MethodGet, path)
+	body, err := c.openStream(ctx, path, "text/plain, */*")
 	if err != nil {
 		return "", err
 	}
-	return string(b), nil
+	defer body.Close()
+
+	var acc string
+	buf := make([]byte, 32*1024)
+	for {
+		n, rerr := body.Read(buf)
+		if n > 0 {
+			acc = AppendRollingLog(acc, string(buf[:n]), MaxFetchLogBytes)
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			return "", rerr
+		}
+	}
+	return acc, nil
 }
 
 // StreamPodLogs streams live pod logs (follow=true) and invokes onBatch with coalesced log chunks
@@ -86,10 +104,17 @@ func (c *Client) StreamPodLogs(ctx context.Context, namespace, pod, container st
 		for {
 			n, rerr := reader.Read(buf)
 			if n > 0 {
-				ch <- readRes{chunk: string(buf[:n])}
+				select {
+				case ch <- readRes{chunk: string(buf[:n])}:
+				case <-done:
+					return
+				}
 			}
 			if rerr != nil {
-				ch <- readRes{err: rerr}
+				select {
+				case ch <- readRes{err: rerr}:
+				case <-done:
+				}
 				return
 			}
 		}
@@ -377,9 +402,100 @@ func resourceAPIPath(kind, namespace, name string) (string, error) {
 		return fmt.Sprintf("/apis/apiextensions.k8s.io/v1/customresourcedefinitions/%s", url.PathEscape(name)), nil
 	case "Node":
 		return fmt.Sprintf("/api/v1/nodes/%s", url.PathEscape(name)), nil
+	case "Event":
+		if namespace == "" {
+			namespace = "default"
+		}
+		return fmt.Sprintf("/api/v1/namespaces/%s/events/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
 	default:
 		return "", fmt.Errorf("unsupported resource kind %q", kind)
 	}
+}
+
+// FetchResourceJSON fetches the live raw JSON representation of a single Kubernetes
+// resource on demand (for Inspector YAML/JSON/Data views or Edit & Apply YAML),
+// avoiding retaining multi-megabyte RawJSON blobs on every listed/watched item.
+func (c *Client) FetchResourceJSON(ctx context.Context, apiVersion, kind, namespace, name string) (string, error) {
+	if strings.TrimSpace(name) == "" {
+		return "", fmt.Errorf("resource name is required")
+	}
+	var (
+		path string
+		err  error
+	)
+	if strings.TrimSpace(apiVersion) != "" {
+		path, err = gvkResourcePath(apiVersion, kind, namespace, name)
+	} else {
+		path, err = resourceAPIPath(kind, namespace, name)
+	}
+	if err != nil {
+		return "", err
+	}
+	raw, err := c.do(ctx, http.MethodGet, path)
+	if err != nil {
+		return "", err
+	}
+	if apiVersion != "" {
+		return ensureGVKJSON(json.RawMessage(raw), apiVersion, kind), nil
+	}
+	return string(raw), nil
+}
+
+// FetchCRInstanceJSON fetches the live raw JSON of a Custom Resource instance on demand.
+func (c *Client) FetchCRInstanceJSON(ctx context.Context, cr CRInstanceItem) (string, error) {
+	if cr.Group == "" || cr.Version == "" || cr.Plural == "" || cr.Name == "" {
+		return "", fmt.Errorf("incomplete custom resource coordinates")
+	}
+	var path string
+	if cr.Namespace != "" && !strings.EqualFold(cr.Scope, "Cluster") {
+		path = fmt.Sprintf("/apis/%s/%s/namespaces/%s/%s/%s",
+			url.PathEscape(cr.Group), url.PathEscape(cr.Version),
+			url.PathEscape(cr.Namespace), url.PathEscape(cr.Plural), url.PathEscape(cr.Name))
+	} else {
+		path = fmt.Sprintf("/apis/%s/%s/%s/%s",
+			url.PathEscape(cr.Group), url.PathEscape(cr.Version),
+			url.PathEscape(cr.Plural), url.PathEscape(cr.Name))
+	}
+	raw, err := c.do(ctx, http.MethodGet, path)
+	if err != nil {
+		return "", err
+	}
+	return ensureGVKJSON(json.RawMessage(raw), cr.Group+"/"+cr.Version, cr.Kind), nil
+}
+
+// SynthesizeEventJSON builds a fallback Kubernetes Event JSON document from an
+// EventItem when an ephemeral Event has already expired from the API server (404).
+func SynthesizeEventJSON(ev EventItem) string {
+	obj := map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Event",
+		"metadata": map[string]any{
+			"name":      ev.Name,
+			"namespace": ev.Namespace,
+			"uid":       ev.Key,
+		},
+		"type":    ev.Type,
+		"reason":  ev.Reason,
+		"count":   ev.Count,
+		"message": ev.Message,
+		"involvedObject": map[string]any{
+			"kind":      ev.InvolvedKind,
+			"name":      ev.InvolvedName,
+			"namespace": ev.InvolvedNS,
+			"uid":       ev.InvolvedUID,
+		},
+	}
+	if ev.Source != "" {
+		obj["reportingComponent"] = ev.Source
+	}
+	if !ev.Timestamp.IsZero() {
+		obj["lastTimestamp"] = ev.Timestamp.UTC().Format(time.RFC3339)
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
 }
 
 func pluralizeKind(kind string) string {

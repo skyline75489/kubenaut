@@ -127,10 +127,10 @@ func (a *App) nodesView() {
 					a.confirmCordonNode(n.Name)
 				})
 			}
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(n.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Node", "", n.Name, n.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copyNodeName")).OnClick(func() { a.copyText(n.Name, "Node") })
-			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyText(kube.JSONToYAML(n.RawJSON, true), "YAML") })
+			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("", "Node", "", n.Name, n.RawJSON) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
 		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.nodeSel)
 	}, func() {
@@ -259,18 +259,18 @@ func (a *App) podsView() {
 				a.startPodExecSession()
 			})
 			m.Item(a.t("menu.portForward")).OnClick(func() {
-				a.openPortForwardModal("Pod", p.Namespace, p.Name, p.RawJSON)
+				a.openPortForwardModalWithPorts("Pod", p.Namespace, p.Name, p.TargetPorts())
 			})
 			m.Item(a.t("menu.viewYAML")).OnClick(func() {
 				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
 				a.inspTab.Set(2)
 			})
 			m.Item(a.t("common.editApply")).OnClick(func() {
-				a.openEditYAMLModal(p.RawJSON)
+				a.openEditYAMLForResource("", "Pod", p.Namespace, p.Name, p.RawJSON)
 			})
 			m.Separator()
 			m.Item(a.t("menu.copyPodName")).OnClick(func() { a.copyText(p.Name, "Pod") })
-			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyText(kube.JSONToYAML(p.RawJSON, true), "YAML") })
+			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("", "Pod", p.Namespace, p.Name, p.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.deletePod")).Danger().OnClick(func() {
 				a.confirmDeleteResource("Pod", p.Namespace, p.Name)
@@ -380,7 +380,7 @@ func (a *App) deploymentsView() {
 				a.confirmRestartWorkload("Deployment", d.Namespace, d.Name)
 			})
 			m.Item(a.t("common.editApply")).OnClick(func() {
-				a.openEditYAMLModal(d.RawJSON)
+				a.openEditYAMLForResource("", "Deployment", d.Namespace, d.Name, d.RawJSON)
 			})
 			m.Separator()
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(d.Name, "Deployment") })
@@ -487,7 +487,7 @@ func (a *App) statefulSetsView() {
 				a.confirmRestartWorkload("StatefulSet", st.Namespace, st.Name)
 			})
 			m.Item(a.t("common.editApply")).OnClick(func() {
-				a.openEditYAMLModal(st.RawJSON)
+				a.openEditYAMLForResource("", "StatefulSet", st.Namespace, st.Name, st.RawJSON)
 			})
 			m.Separator()
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(st.Name, "StatefulSet") })
@@ -605,7 +605,7 @@ func (a *App) daemonSetsView() {
 			m.Item(a.t("menu.rolloutRestart")).OnClick(func() {
 				a.confirmRestartWorkload("DaemonSet", ds.Namespace, ds.Name)
 			})
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(ds.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "DaemonSet", ds.Namespace, ds.Name, ds.RawJSON) })
 			m.Separator()
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(ds.Name, "DaemonSet") })
 			m.Item(a.t("menu.deleteDS")).Danger().OnClick(func() {
@@ -705,7 +705,7 @@ func (a *App) jobsView() {
 				a.drillDownFilter("job", j.Namespace, j.Name, sectionPods)
 			})
 			m.Separator()
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(j.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Job", j.Namespace, j.Name, j.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copyJobName")).OnClick(func() { a.copyText(j.Name, "Job") })
 			m.Item(a.t("menu.deleteJob")).Danger().OnClick(func() {
@@ -839,7 +839,7 @@ func (a *App) cronJobsView() {
 				})
 			}
 			m.Separator()
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(cj.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "CronJob", cj.Namespace, cj.Name, cj.RawJSON) })
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(cj.Name, "CronJob") })
 			m.Separator()
 			m.Item(a.t("menu.deleteCJ")).Danger().OnClick(func() {
@@ -909,7 +909,7 @@ func (a *App) eventsView() {
 		}
 		for _, ev := range a.snapshot.Peek().Events {
 			if ev.Key == sel {
-				a.openInspector("Event", ev.Namespace, ev.Object, ev.RawJSON, nil, 0)
+				a.openEventInspector(ev)
 				break
 			}
 		}
@@ -938,7 +938,7 @@ func (a *App) eventsView() {
 			return fmt.Sprintf("%s %s, %s/%s: %s", ev.Type, ev.Reason, ev.Namespace, ev.Object, ev.Message)
 		}).RoundRows().Sort(a.evtSort).Select(a.evtSel).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
 			m.Item(a.t("menu.copyMessage")).OnClick(func() { a.copyText(ev.Message, "Event") })
-			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyText(kube.JSONToYAML(ev.RawJSON, true), "YAML") })
+			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyEventYAML(ev, true) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
 		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.evtSel)
 	}, func() {

@@ -1,13 +1,20 @@
 package helm
 
 import (
+	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +28,7 @@ import (
 	"helm.sh/helm/v3/pkg/registry"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
+	"k8s.io/client-go/rest"
 )
 
 type Client struct {
@@ -30,6 +38,11 @@ type Client struct {
 	helmDriver     string
 	repoConfigPath string
 	repoCacheDir   string
+
+	restMu      sync.Mutex
+	restKey     string
+	restBaseURL string
+	restHTTP    *http.Client
 }
 
 func NewClient(kubeconfigPath, kubeContext string) *Client {
@@ -57,11 +70,59 @@ func NewClientWithPaths(helmDriver, repoConfigPath, repoCacheDir string) *Client
 
 func (h *Client) SetContext(kubeconfigPath, kubeContext string) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if kubeconfigPath != "" {
 		h.kubeconfigPath = kubeconfigPath
 	}
 	h.kubeContext = kubeContext
+	h.mu.Unlock()
+
+	h.restMu.Lock()
+	if h.restHTTP != nil {
+		h.restHTTP.CloseIdleConnections()
+	}
+	h.restHTTP = nil
+	h.restBaseURL = ""
+	h.restKey = ""
+	h.restMu.Unlock()
+}
+
+func (h *Client) kubeHTTPClient() (string, *http.Client, error) {
+	h.mu.RLock()
+	key := h.kubeconfigPath + "\x00" + h.kubeContext
+	h.mu.RUnlock()
+
+	h.restMu.Lock()
+	defer h.restMu.Unlock()
+	if h.restHTTP != nil && h.restKey == key {
+		return h.restBaseURL, h.restHTTP, nil
+	}
+
+	settings := h.newSettings("")
+	restCfg, err := settings.RESTClientGetter().ToRESTConfig()
+	if err != nil {
+		return "", nil, err
+	}
+	restCfg.Timeout = 30 * time.Second
+	hc, err := rest.HTTPClientFor(restCfg)
+	if err != nil {
+		return "", nil, err
+	}
+	host := strings.TrimSpace(restCfg.Host)
+	if host == "" {
+		return "", nil, fmt.Errorf("empty Kubernetes server host")
+	}
+	if !strings.Contains(host, "://") {
+		host = "https://" + host
+	}
+	baseURL := strings.TrimRight(host, "/") + strings.TrimRight(restCfg.APIPath, "/")
+
+	if h.restHTTP != nil {
+		h.restHTTP.CloseIdleConnections()
+	}
+	h.restKey = key
+	h.restBaseURL = baseURL
+	h.restHTTP = hc
+	return baseURL, hc, nil
 }
 
 func (h *Client) newSettings(namespace string) *cli.EnvSettings {
@@ -176,6 +237,348 @@ func FormatAges(items []ReleaseItem) []ReleaseItem {
 	return out
 }
 
+type jsonDiscard struct{}
+
+func (*jsonDiscard) UnmarshalJSON([]byte) error { return nil }
+
+type releaseSummaryPayload struct {
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	Version   int    `json:"version"`
+	Info      *struct {
+		Status       string    `json:"status"`
+		Description  string    `json:"description"`
+		LastDeployed time.Time `json:"last_deployed"`
+	} `json:"info"`
+	Chart *struct {
+		Metadata *struct {
+			Name       string `json:"name"`
+			Version    string `json:"version"`
+			AppVersion string `json:"appVersion"`
+		} `json:"metadata"`
+	} `json:"chart"`
+}
+
+func formatSummaryPayload(p *releaseSummaryPayload, fallbackNS string) ReleaseItem {
+	ns := p.Namespace
+	if ns == "" {
+		ns = fallbackNS
+	}
+	var status, desc, updatedStr string
+	var updatedAt time.Time
+	if p.Info != nil {
+		status = p.Info.Status
+		desc = p.Info.Description
+		if !p.Info.LastDeployed.IsZero() {
+			updatedAt = p.Info.LastDeployed
+			updatedStr = updatedAt.Local().Format("2006-01-02 15:04:05")
+		}
+	}
+	var chartName, chartVer, appVer, chartFull string
+	if p.Chart != nil && p.Chart.Metadata != nil {
+		chartName = p.Chart.Metadata.Name
+		chartVer = p.Chart.Metadata.Version
+		appVer = p.Chart.Metadata.AppVersion
+		if chartVer != "" {
+			chartFull = chartName + "-" + chartVer
+		} else {
+			chartFull = chartName
+		}
+	}
+	return ReleaseItem{
+		Name:         p.Name,
+		Namespace:    ns,
+		Revision:     p.Version,
+		Status:       status,
+		Chart:        chartFull,
+		ChartName:    chartName,
+		ChartVersion: chartVer,
+		AppVersion:   appVer,
+		Description:  desc,
+		UpdatedAt:    updatedAt,
+		Updated:      updatedStr,
+		Age:          formatAge(updatedAt),
+	}
+}
+
+// listReleasesStreaming streams non-superseded Helm release Secrets or ConfigMaps
+// directly from the Kubernetes API, reusing a single gzip.Reader and decoding only
+// the 9 summary metadata fields (skipping manifests, templates, chart files, and
+// values). This avoids Helm action.List's 200+ MB allocation spike on clusters
+// with many releases and historical revisions.
+func (h *Client) listReleasesStreaming(ns string) ([]ReleaseItem, bool, error) {
+	h.mu.RLock()
+	drv := strings.ToLower(strings.TrimSpace(h.helmDriver))
+	h.mu.RUnlock()
+
+	isSecret := drv == "" || drv == "secret" || drv == "secrets"
+	isConfigMap := drv == "configmap" || drv == "configmaps"
+	if !isSecret && !isConfigMap {
+		return nil, false, nil
+	}
+
+	baseURL, hc, err := h.kubeHTTPClient()
+	if err != nil {
+		return nil, false, nil
+	}
+
+	plural := "secrets"
+	if isConfigMap {
+		plural = "configmaps"
+	}
+	q := url.Values{}
+	q.Set("labelSelector", "owner=helm,status!=superseded")
+	var reqURL string
+	if ns != "" {
+		reqURL = fmt.Sprintf("%s/api/v1/namespaces/%s/%s?%s", baseURL, url.PathEscape(ns), plural, q.Encode())
+	} else {
+		reqURL = fmt.Sprintf("%s/api/v1/%s?%s", baseURL, plural, q.Encode())
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, false, nil
+	}
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, true, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, true, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+
+	dec := json.NewDecoder(bufio.NewReaderSize(resp.Body, 32*1024))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, true, err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, false, nil
+	}
+
+	type relKey struct {
+		ns   string
+		name string
+	}
+	latest := make(map[relKey]ReleaseItem, 32)
+	br := bufio.NewReaderSize(strings.NewReader(""), 4096)
+	var gz *gzip.Reader
+
+	decodeOneRelease := func(rawData, itemNS string, hintVer int) (ReleaseItem, bool) {
+		if rawData == "" {
+			return ReleaseItem{}, false
+		}
+		var r io.Reader = strings.NewReader(rawData)
+		if isSecret {
+			r = base64.NewDecoder(base64.StdEncoding, r)
+		}
+		r = base64.NewDecoder(base64.StdEncoding, r)
+		br.Reset(r)
+
+		var payloadReader io.Reader = br
+		if hdr, _ := br.Peek(3); len(hdr) == 3 && hdr[0] == 0x1f && hdr[1] == 0x8b && hdr[2] == 0x08 {
+			if gz == nil {
+				var gerr error
+				gz, gerr = gzip.NewReader(br)
+				if gerr != nil {
+					return ReleaseItem{}, false
+				}
+			} else if gerr := gz.Reset(br); gerr != nil {
+				return ReleaseItem{}, false
+			}
+			payloadReader = gz
+		}
+
+		rdec := json.NewDecoder(payloadReader)
+		openTok, err := rdec.Token()
+		if err != nil {
+			return ReleaseItem{}, false
+		}
+		if d, ok := openTok.(json.Delim); !ok || d != '{' {
+			return ReleaseItem{}, false
+		}
+
+		var p releaseSummaryPayload
+		p.Version = hintVer
+		var gotName, gotInfo, gotChartMeta bool
+
+		for rdec.More() {
+			kt, err := rdec.Token()
+			if err != nil {
+				break
+			}
+			k, _ := kt.(string)
+			switch k {
+			case "name":
+				if rdec.Decode(&p.Name) != nil {
+					return ReleaseItem{}, false
+				}
+				gotName = p.Name != ""
+			case "namespace":
+				_ = rdec.Decode(&p.Namespace)
+			case "version":
+				var v int
+				if rdec.Decode(&v) == nil && v > 0 {
+					p.Version = v
+				}
+			case "info":
+				if rdec.Decode(&p.Info) != nil {
+					return ReleaseItem{}, false
+				}
+				gotInfo = true
+			case "chart":
+				ctok, err := rdec.Token()
+				if err != nil {
+					return ReleaseItem{}, false
+				}
+				if ctok == nil {
+					gotChartMeta = true
+				} else if cd, ok := ctok.(json.Delim); ok && cd == '{' {
+					earlyStop := false
+					for rdec.More() {
+						ckt, err := rdec.Token()
+						if err != nil {
+							break
+						}
+						ck, _ := ckt.(string)
+						if ck == "metadata" {
+							p.Chart = &struct {
+								Metadata *struct {
+									Name       string `json:"name"`
+									Version    string `json:"version"`
+									AppVersion string `json:"appVersion"`
+								} `json:"metadata"`
+							}{}
+							if rdec.Decode(&p.Chart.Metadata) != nil {
+								return ReleaseItem{}, false
+							}
+							gotChartMeta = true
+							// In Helm's Release JSON, "name", "info", and "chart.metadata"
+							// precede all large fields ("templates", "values", "files",
+							// "config", "manifest", "hooks"). Stop immediately once summary
+							// metadata and version are known so we never gunzip or buffer
+							// megabytes of templates and rendered manifests.
+							if gotName && gotInfo && p.Version > 0 {
+								earlyStop = true
+								break
+							}
+						} else {
+							var skip jsonDiscard
+							if rdec.Decode(&skip) != nil {
+								break
+							}
+						}
+					}
+					if earlyStop {
+						return formatSummaryPayload(&p, itemNS), true
+					}
+					_, _ = rdec.Token() // consume '}'
+				}
+			default:
+				var skip jsonDiscard
+				if rdec.Decode(&skip) != nil {
+					break
+				}
+			}
+			if gotName && gotInfo && gotChartMeta && p.Version > 0 {
+				break
+			}
+		}
+
+		if p.Name == "" {
+			return ReleaseItem{}, false
+		}
+		return formatSummaryPayload(&p, itemNS), true
+	}
+
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return nil, true, err
+		}
+		key, _ := kt.(string)
+		if key != "items" {
+			var skip jsonDiscard
+			if err := dec.Decode(&skip); err != nil {
+				return nil, true, err
+			}
+			continue
+		}
+		arrTok, err := dec.Token()
+		if err != nil {
+			return nil, true, err
+		}
+		if arrTok == nil {
+			continue
+		}
+		if delim, ok := arrTok.(json.Delim); !ok || delim != '[' {
+			return nil, false, nil
+		}
+		for dec.More() {
+			var obj struct {
+				Metadata struct {
+					Name      string            `json:"name"`
+					Namespace string            `json:"namespace"`
+					Labels    map[string]string `json:"labels"`
+				} `json:"metadata"`
+				Data struct {
+					Release string `json:"release"`
+				} `json:"data"`
+			}
+			if err := dec.Decode(&obj); err != nil {
+				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+					return nil, true, err
+				}
+				var syn *json.SyntaxError
+				if errors.As(err, &syn) {
+					return nil, true, err
+				}
+				continue
+			}
+			hintVer, _ := strconv.Atoi(obj.Metadata.Labels["version"])
+			if hintVer <= 0 {
+				if i := strings.LastIndex(obj.Metadata.Name, ".v"); i >= 0 {
+					hintVer, _ = strconv.Atoi(obj.Metadata.Name[i+2:])
+				}
+			}
+			if relName := obj.Metadata.Labels["name"]; relName != "" && hintVer > 0 {
+				if prev, exists := latest[relKey{ns: obj.Metadata.Namespace, name: relName}]; exists && prev.Revision >= hintVer {
+					continue
+				}
+			}
+			if item, ok := decodeOneRelease(obj.Data.Release, obj.Metadata.Namespace, hintVer); ok {
+				rk := relKey{ns: item.Namespace, name: item.Name}
+				if prev, exists := latest[rk]; !exists || item.Revision > prev.Revision {
+					latest[rk] = item
+				}
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return nil, true, err
+		}
+	}
+
+	out := make([]ReleaseItem, 0, len(latest))
+	for _, it := range latest {
+		out = append(out, it)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Namespace != out[j].Namespace {
+			return out[i].Namespace < out[j].Namespace
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, true, nil
+}
+
 func (h *Client) ListReleases(namespace string) ([]ReleaseItem, error) {
 	ns := namespace
 	allNS := false
@@ -183,6 +586,11 @@ func (h *Client) ListReleases(namespace string) ([]ReleaseItem, error) {
 		ns = ""
 		allNS = true
 	}
+
+	if items, handled, err := h.listReleasesStreaming(ns); handled {
+		return items, err
+	}
+
 	cfg, _, err := h.newActionConfig(ns)
 	if err != nil {
 		return nil, err
@@ -241,17 +649,7 @@ func parseYAMLValues(raw string) (map[string]interface{}, error) {
 	return vals, nil
 }
 
-func (h *Client) GetReleaseDetail(namespace, name string) (*ReleaseDetail, error) {
-	cfg, _, err := h.newActionConfig(namespace)
-	if err != nil {
-		return nil, err
-	}
-	getAct := action.NewGet(cfg)
-	rel, err := getAct.Run(name)
-	if err != nil {
-		return nil, err
-	}
-
+func buildReleaseDetailFromRelease(rel *release.Release) *ReleaseDetail {
 	userVals := encodeYAMLMap(rel.Config)
 	computedVals := userVals
 	if rel.Chart != nil {
@@ -275,7 +673,7 @@ func (h *Client) GetReleaseDetail(namespace, name string) (*ReleaseDetail, error
 		notes = rel.Info.Notes
 	}
 
-	detail := &ReleaseDetail{
+	return &ReleaseDetail{
 		Name:               rel.Name,
 		Namespace:          rel.Namespace,
 		Revision:           rel.Version,
@@ -291,32 +689,84 @@ func (h *Client) GetReleaseDetail(namespace, name string) (*ReleaseDetail, error
 		ManifestYAML:       rel.Manifest,
 		HooksYAML:          hooksBuf.String(),
 	}
+}
 
-	histAct := action.NewHistory(cfg)
-	histAct.Max = 64
-	if revs, err := histAct.Run(name); err == nil {
-		sort.Slice(revs, func(i, j int) bool {
-			return revs[i].Version > revs[j].Version
-		})
-		for _, rv := range revs {
-			if rv == nil {
-				continue
-			}
-			rsum := formatReleaseSummary(rv)
-			detail.History = append(detail.History, RevisionItem{
-				Revision:       rv.Version,
-				Status:         rsum.Status,
-				Chart:          rsum.Chart,
-				AppVersion:     rsum.AppVersion,
-				Description:    rsum.Description,
-				UpdatedAt:      rsum.UpdatedAt,
-				Updated:        rsum.Updated,
-				UserValuesYAML: encodeYAMLMap(rv.Config),
-				ManifestYAML:   rv.Manifest,
-			})
-		}
+// GetReleaseUserValues fetches only the active revision's user-supplied values YAML
+// without decoding full revision history or coalesced chart defaults.
+func (h *Client) GetReleaseUserValues(namespace, name string) (string, error) {
+	cfg, _, err := h.newActionConfig(namespace)
+	if err != nil {
+		return "", err
 	}
+	rel, err := action.NewGet(cfg).Run(name)
+	if err != nil {
+		return "", err
+	}
+	return encodeYAMLMap(rel.Config), nil
+}
 
+// GetReleaseLatestDetail fetches only the active revision's details (Notes, Values,
+// Computed Values, Manifest, Hooks) without decoding historical revisions.
+func (h *Client) GetReleaseLatestDetail(namespace, name string) (*ReleaseDetail, error) {
+	cfg, _, err := h.newActionConfig(namespace)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := action.NewGet(cfg).Run(name)
+	if err != nil {
+		return nil, err
+	}
+	return buildReleaseDetailFromRelease(rel), nil
+}
+
+// GetReleaseHistory fetches up to maxRevs historical revisions (newest-first) on demand
+// when the user opens the History & Diff tab.
+func (h *Client) GetReleaseHistory(namespace, name string, maxRevs int) ([]RevisionItem, error) {
+	if maxRevs <= 0 {
+		maxRevs = 20
+	}
+	cfg, _, err := h.newActionConfig(namespace)
+	if err != nil {
+		return nil, err
+	}
+	histAct := action.NewHistory(cfg)
+	histAct.Max = maxRevs
+	revs, err := histAct.Run(name)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(revs, func(i, j int) bool {
+		return revs[i].Version > revs[j].Version
+	})
+	out := make([]RevisionItem, 0, len(revs))
+	for _, rv := range revs {
+		if rv == nil {
+			continue
+		}
+		rsum := formatReleaseSummary(rv)
+		out = append(out, RevisionItem{
+			Revision:       rv.Version,
+			Status:         rsum.Status,
+			Chart:          rsum.Chart,
+			AppVersion:     rsum.AppVersion,
+			Description:    rsum.Description,
+			UpdatedAt:      rsum.UpdatedAt,
+			Updated:        rsum.Updated,
+			UserValuesYAML: encodeYAMLMap(rv.Config),
+			ManifestYAML:   rv.Manifest,
+		})
+	}
+	return out, nil
+}
+
+func (h *Client) GetReleaseDetail(namespace, name string) (*ReleaseDetail, error) {
+	detail, err := h.GetReleaseLatestDetail(namespace, name)
+	if err != nil {
+		return nil, err
+	}
+	if hist, herr := h.GetReleaseHistory(namespace, name, 20); herr == nil {
+		detail.History = hist
+	}
 	return detail, nil
 }
 

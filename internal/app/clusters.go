@@ -97,10 +97,11 @@ func (a *App) SwitchToContext(ctxName string) {
 	// Clear old cluster resources immediately so data from the previous cluster never lingers.
 	emptySnap := &kube.ClusterSnapshot{Namespaces: []string{allNamespacesCanonical}}
 	emptyRels := []helm.ReleaseItem{}
+	a.filterCache = nil
 	a.snapshot.Set(emptySnap)
 	a.helmReleases.Set(&emptyRels)
 	a.helmErr.Set("")
-	a.activeCRD.Set(nil)
+	a.clearActiveCRD()
 	a.drillReturn.Set(nil)
 	a.gwRouteKind.Set(a.t("gw.routes.all"))
 	if defNS := strings.TrimSpace(a.client.DefaultNamespace()); defNS != "" {
@@ -167,10 +168,11 @@ func (a *App) reloadKubeconfigSources(extraPaths []string, preferredCtx string, 
 
 	emptySnap := &kube.ClusterSnapshot{Namespaces: []string{allNamespacesCanonical}}
 	emptyRels := []helm.ReleaseItem{}
+	a.filterCache = nil
 	a.snapshot.Set(emptySnap)
 	a.helmReleases.Set(&emptyRels)
 	a.helmErr.Set("")
-	a.activeCRD.Set(nil)
+	a.clearActiveCRD()
 	a.drillReturn.Set(nil)
 	a.gwRouteKind.Set(a.t("gw.routes.all"))
 	if defNS := strings.TrimSpace(newClient.DefaultNamespace()); defNS != "" {
@@ -702,6 +704,11 @@ func (a *App) clusterConnectingView() {
 
 // pasteKubeconfigDialogView renders a modal allowing users to paste a kubeconfig YAML directly into the application.
 func (a *App) pasteKubeconfigDialogView() {
+	ui.Watch(a.kcPasteOpen.Get, func(open, wasOpen bool) {
+		if wasOpen && !open {
+			clearEditorBuffer(a.kubeconfigPasteEditor, langYAML)
+		}
+	})
 	ui.Dialog(a.kcPasteOpen, func(panel ui.Element) {
 		panel.Style(stModal, s.Width(680))
 		ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Grow(1), s.MinHeight(0)).Children(func() {

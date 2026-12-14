@@ -337,17 +337,10 @@ func ResolveServicePodAndPort(ctx context.Context, client *Client, namespace, sv
 	podsPath := fmt.Sprintf("/api/v1/namespaces/%s/pods?labelSelector=%s",
 		url.PathEscape(namespace), url.QueryEscape(strings.Join(selParts, ",")))
 
-	podItems, _, err := client.fetchRawList(ctx, podsPath)
-	if err != nil {
-		return "", 0, fmt.Errorf("list backing pods: %w", err)
-	}
-	if len(podItems) == 0 {
-		return "", 0, fmt.Errorf("no pods match selector for service %s/%s", namespace, svcName)
-	}
-
 	var chosenPod string
 	var fallbackPod string
-	for _, raw := range podItems {
+	matchedCount := 0
+	_, err = client.streamKubeList(ctx, podsPath, func(dec *json.Decoder, _ stringInterner) error {
 		var p struct {
 			Metadata struct {
 				Name              string     `json:"name"`
@@ -369,8 +362,15 @@ func ResolveServicePodAndPort(ctx context.Context, client *Client, namespace, sv
 				} `json:"conditions"`
 			} `json:"status"`
 		}
-		if json.Unmarshal(raw, &p) != nil || p.Metadata.DeletionTimestamp != nil {
-			continue
+		if derr := dec.Decode(&p); derr != nil {
+			if isFatalDecodeErr(ctx, derr) {
+				return derr
+			}
+			return nil
+		}
+		matchedCount++
+		if chosenPod != "" || p.Metadata.DeletionTimestamp != nil {
+			return nil
 		}
 		if fallbackPod == "" && p.Status.Phase == "Running" {
 			fallbackPod = p.Metadata.Name
@@ -393,8 +393,14 @@ func ResolveServicePodAndPort(ctx context.Context, client *Client, namespace, sv
 					}
 				}
 			}
-			break
 		}
+		return nil
+	})
+	if err != nil {
+		return "", 0, fmt.Errorf("list backing pods: %w", err)
+	}
+	if matchedCount == 0 {
+		return "", 0, fmt.Errorf("no pods match selector for service %s/%s", namespace, svcName)
 	}
 
 	if chosenPod == "" {

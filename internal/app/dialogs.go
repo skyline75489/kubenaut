@@ -114,6 +114,77 @@ func (a *App) openEditYAMLModal(rawJSON string) {
 	a.openBuiltinYAMLModal(cleanYAML)
 }
 
+func (a *App) openEditYAMLForResource(apiVersion, kind, ns, name, rawJSON string) {
+	if rawJSON != "" {
+		a.openEditYAMLModal(rawJSON)
+		return
+	}
+	if a.client == nil {
+		return
+	}
+	cli := a.client
+	gen := a.contextGen.Load()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		raw, err := cli.FetchResourceJSON(ctx, apiVersion, kind, ns, name)
+		a.postUI(func() {
+			if a.contextGen.Load() != gen {
+				return
+			}
+			if err != nil {
+				a.toast(err.Error())
+				return
+			}
+			a.openEditYAMLModal(raw)
+		})
+	}()
+}
+
+func (a *App) openEditYAMLForCRInstance(cr kube.CRInstanceItem) {
+	if cr.RawJSON != "" {
+		a.openEditYAMLModal(cr.RawJSON)
+		return
+	}
+	if a.client == nil {
+		return
+	}
+	cli := a.client
+	gen := a.contextGen.Load()
+	crCopy := cr
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		raw, err := cli.FetchCRInstanceJSON(ctx, crCopy)
+		a.postUI(func() {
+			if a.contextGen.Load() != gen {
+				return
+			}
+			if err != nil {
+				a.toast(err.Error())
+				return
+			}
+			a.openEditYAMLModal(raw)
+		})
+	}()
+}
+
+func (a *App) openEditYAMLForInspector() {
+	ins := a.inspector.Peek()
+	if !ins.Open {
+		return
+	}
+	if ins.RawJSON != "" {
+		a.openEditYAMLModal(ins.RawJSON)
+		return
+	}
+	if ins.CRInstance != nil {
+		a.openEditYAMLForCRInstance(*ins.CRInstance)
+		return
+	}
+	a.openEditYAMLForResource(ins.APIVersion, ins.Kind, ins.Namespace, ins.Name, "")
+}
+
 func (a *App) openNewYAMLModal(templateYAML string) {
 	selID := a.externalEditor.Peek()
 	if selID != "" && selID != "builtin" && a.client != nil {
@@ -132,7 +203,7 @@ func (a *App) openScaleModal(kind, ns, name string, currentReplicas int) {
 	a.scaleOpen.Set(true)
 }
 
-func (a *App) openPortForwardModal(kind, ns, name, rawJSON string) {
+func (a *App) openPortForwardModalWithPorts(kind, ns, name string, ports []int) {
 	if ns == "" {
 		selNS := a.namespace.Peek()
 		if !isAllNamespaces(selNS) {
@@ -141,7 +212,6 @@ func (a *App) openPortForwardModal(kind, ns, name, rawJSON string) {
 			ns = "default"
 		}
 	}
-	ports := kube.ExtractTargetPorts(rawJSON)
 	remote := 80
 	if len(ports) > 0 {
 		remote = ports[0]
@@ -154,6 +224,35 @@ func (a *App) openPortForwardModal(kind, ns, name, rawJSON string) {
 	a.pfModalLocal.Set(float64(suggestLocalPort(remote)))
 	a.pfModalErr.Set("")
 	a.pfModalOpen.Set(true)
+}
+
+func (a *App) openPortForwardModal(kind, ns, name, rawJSON string) {
+	a.openPortForwardModalWithPorts(kind, ns, name, kube.ExtractTargetPorts(rawJSON))
+}
+
+func (a *App) openPortForwardForResource(kind, ns, name, rawJSON string) {
+	var ports []int
+	sn := a.snapshot.Peek()
+	switch kind {
+	case "Pod":
+		for _, p := range sn.Pods {
+			if p.Namespace == ns && p.Name == name {
+				ports = p.TargetPorts()
+				break
+			}
+		}
+	case "Service":
+		for _, sv := range sn.Services {
+			if sv.Namespace == ns && sv.Name == name {
+				ports = sv.TargetPorts()
+				break
+			}
+		}
+	}
+	if len(ports) == 0 && rawJSON != "" {
+		ports = kube.ExtractTargetPorts(rawJSON)
+	}
+	a.openPortForwardModalWithPorts(kind, ns, name, ports)
 }
 
 func (a *App) confirmDeleteResource(kind, ns, name string) {
@@ -530,6 +629,11 @@ func (a *App) scaleDialogView() {
 }
 
 func (a *App) yamlEditDialogView() {
+	ui.Watch(a.yamlEditOpen.Get, func(open, wasOpen bool) {
+		if wasOpen && !open {
+			clearEditorBuffer(a.yamlEditor, langYAML)
+		}
+	})
 	ui.Dialog(a.yamlEditOpen, func(panel ui.Element) {
 		panel.Style(stModal, s.Width(800))
 		titleEl := ui.Text(a.t("dlg.yaml.title")).Role(ui.RoleHeading).Level(1).Style(stTitle)
@@ -622,6 +726,11 @@ func (a *App) yamlEditDialogView() {
 }
 
 func (a *App) helmModalView() {
+	ui.Watch(a.helmModalOpen.Get, func(open, wasOpen bool) {
+		if wasOpen && !open {
+			clearEditorBuffer(a.helmValuesEditor, langYAML)
+		}
+	})
 	ui.Dialog(a.helmModalOpen, func(panel ui.Element) {
 		panel.Style(stModal, s.Width(760))
 

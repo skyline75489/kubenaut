@@ -29,6 +29,24 @@ func (h *Client) loadRepoFile() (*repo.File, string, string, error) {
 	return f, settings.RepositoryConfig, settings.RepositoryCache, nil
 }
 
+// countRepoChartsFast counts chart names in Helm's lightweight <repo>-charts.txt
+// sidecar file (a few KB) when present, avoiding unmarshaling multi-megabyte
+// <repo>-index.yaml files just to obtain ChartCount.
+func countRepoChartsFast(cacheDir, repoName string) (int, bool) {
+	txtPath := filepath.Join(cacheDir, helmpath.CacheChartsFile(repoName))
+	b, err := os.ReadFile(txtPath)
+	if err != nil {
+		return 0, false
+	}
+	cnt := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.TrimSpace(line) != "" {
+			cnt++
+		}
+	}
+	return cnt, true
+}
+
 func (h *Client) ListRepos() ([]RepoItem, error) {
 	rf, _, cacheDir, err := h.loadRepoFile()
 	if err != nil {
@@ -39,10 +57,12 @@ func (h *Client) ListRepos() ([]RepoItem, error) {
 		if entry == nil {
 			continue
 		}
-		cnt := 0
-		idxPath := filepath.Join(cacheDir, helmpath.CacheIndexFile(entry.Name))
-		if idx, err := repo.LoadIndexFile(idxPath); err == nil && idx != nil {
-			cnt = len(idx.Entries)
+		cnt, ok := countRepoChartsFast(cacheDir, entry.Name)
+		if !ok {
+			idxPath := filepath.Join(cacheDir, helmpath.CacheIndexFile(entry.Name))
+			if idx, err := repo.LoadIndexFile(idxPath); err == nil && idx != nil {
+				cnt = len(idx.Entries)
+			}
 		}
 		out = append(out, RepoItem{
 			Name:       entry.Name,
@@ -52,6 +72,84 @@ func (h *Client) ListRepos() ([]RepoItem, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// ListReposAndSearchCharts loads repository metadata and searches cached chart
+// indexes in a single pass, parsing each needed <repo>-index.yaml at most once.
+func (h *Client) ListReposAndSearchCharts(repoFilter, query string, maxResults int) ([]RepoItem, []ChartItem, error) {
+	rf, _, cacheDir, err := h.loadRepoFile()
+	if err != nil {
+		return nil, nil, err
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	if maxResults <= 0 {
+		maxResults = 300
+	}
+
+	repos := make([]RepoItem, 0, len(rf.Repositories))
+	var charts []ChartItem
+
+	for _, entry := range rf.Repositories {
+		if entry == nil {
+			continue
+		}
+		includeCharts := repoFilter == "" || repoFilter == "All Repositories" || entry.Name == repoFilter
+		if !includeCharts {
+			cnt, ok := countRepoChartsFast(cacheDir, entry.Name)
+			if !ok {
+				idxPath := filepath.Join(cacheDir, helmpath.CacheIndexFile(entry.Name))
+				if idx, lerr := repo.LoadIndexFile(idxPath); lerr == nil && idx != nil {
+					cnt = len(idx.Entries)
+				}
+			}
+			repos = append(repos, RepoItem{
+				Name:       entry.Name,
+				URL:        entry.URL,
+				ChartCount: cnt,
+			})
+			continue
+		}
+
+		idxPath := filepath.Join(cacheDir, helmpath.CacheIndexFile(entry.Name))
+		idx, lerr := repo.LoadIndexFile(idxPath)
+		cnt := 0
+		if lerr == nil && idx != nil {
+			cnt = len(idx.Entries)
+			for chartName, versions := range idx.Entries {
+				if len(versions) == 0 || versions[0] == nil {
+					continue
+				}
+				latest := versions[0]
+				ref := entry.Name + "/" + chartName
+				if q != "" {
+					if !strings.Contains(strings.ToLower(ref), q) && !strings.Contains(strings.ToLower(latest.Description), q) {
+						continue
+					}
+				}
+				charts = append(charts, ChartItem{
+					Repo:        entry.Name,
+					Ref:         ref,
+					Name:        chartName,
+					Version:     latest.Version,
+					AppVersion:  latest.AppVersion,
+					Description: latest.Description,
+					Home:        latest.Home,
+				})
+			}
+		}
+		repos = append(repos, RepoItem{
+			Name:       entry.Name,
+			URL:        entry.URL,
+			ChartCount: cnt,
+		})
+	}
+
+	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
+	sort.Slice(charts, func(i, j int) bool { return charts[i].Ref < charts[j].Ref })
+	if len(charts) > maxResults {
+		charts = charts[:maxResults]
+	}
+	return repos, charts, nil
 }
 
 func (h *Client) AddOrUpdateRepo(name, repoURL string) error {

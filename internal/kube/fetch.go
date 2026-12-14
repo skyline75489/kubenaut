@@ -1,32 +1,138 @@
 package kube
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/http"
+	"io"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-func (c *Client) fetchRawList(ctx context.Context, path string) ([]json.RawMessage, string, error) {
-	b, err := c.do(ctx, http.MethodGet, path)
+const maxConcurrentListFetches = 6
+
+type stringInterner map[string]string
+
+func (in stringInterner) get(s string) string {
+	if s == "" || in == nil {
+		return s
+	}
+	if v, ok := in[s]; ok {
+		return v
+	}
+	in[s] = s
+	return s
+}
+
+type jsonDiscard struct{}
+
+func (*jsonDiscard) UnmarshalJSON([]byte) error { return nil }
+
+func isFatalDecodeErr(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if ctx.Err() != nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var syn *json.SyntaxError
+	return errors.As(err, &syn)
+}
+
+// streamKubeList streams a Kubernetes List HTTP response token-by-token without
+// buffering the entire JSON payload in memory via io.ReadAll or []json.RawMessage.
+func (c *Client) streamKubeList(ctx context.Context, path string, onItem func(dec *json.Decoder, intern stringInterner) error) (string, error) {
+	body, err := c.openStream(ctx, path, "application/json")
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
-	var list struct {
-		Metadata struct {
-			ResourceVersion string `json:"resourceVersion"`
-		} `json:"metadata"`
-		Items []json.RawMessage `json:"items"`
+	defer body.Close()
+
+	dec := json.NewDecoder(bufio.NewReaderSize(body, 32*1024))
+	tok, err := dec.Token()
+	if err != nil {
+		return "", err
 	}
-	if err := json.Unmarshal(b, &list); err != nil {
-		return nil, "", err
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return "", fmt.Errorf("expected JSON object for list %s", path)
 	}
-	return list.Items, list.Metadata.ResourceVersion, nil
+
+	var rv string
+	intern := make(stringInterner, 64)
+
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return "", err
+		}
+		key, _ := keyTok.(string)
+		switch key {
+		case "metadata":
+			var meta struct {
+				ResourceVersion string `json:"resourceVersion"`
+			}
+			if err := dec.Decode(&meta); err != nil && isFatalDecodeErr(ctx, err) {
+				return "", err
+			}
+			rv = meta.ResourceVersion
+		case "items":
+			arrTok, err := dec.Token()
+			if err != nil {
+				return "", err
+			}
+			if arrTok == nil {
+				continue
+			}
+			if delim, ok := arrTok.(json.Delim); !ok || delim != '[' {
+				return "", fmt.Errorf("expected items array in %s", path)
+			}
+			for dec.More() {
+				if err := onItem(dec, intern); err != nil {
+					return "", err
+				}
+			}
+			if _, err := dec.Token(); err != nil {
+				return "", err
+			}
+		default:
+			var skip jsonDiscard
+			if err := dec.Decode(&skip); err != nil && isFatalDecodeErr(ctx, err) {
+				return "", err
+			}
+		}
+	}
+	return rv, nil
+}
+
+func formatPortsCSV(ports map[int]struct{}) string {
+	if len(ports) == 0 {
+		return ""
+	}
+	nums := make([]int, 0, len(ports))
+	for p := range ports {
+		if p > 0 {
+			nums = append(nums, p)
+		}
+	}
+	if len(nums) == 0 {
+		return ""
+	}
+	sort.Ints(nums)
+	var sb strings.Builder
+	for i, p := range nums {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		sb.WriteString(strconv.Itoa(p))
+	}
+	return sb.String()
 }
 
 func (c *Client) FetchSnapshot(ctx context.Context) ClusterSnapshot {
@@ -34,25 +140,27 @@ func (c *Client) FetchSnapshot(ctx context.Context) ClusterSnapshot {
 }
 
 func cloneSnapshotForEmit(src *ClusterSnapshot, nsSet map[string]struct{}, syncing bool, done, total int) ClusterSnapshot {
+	// Resource slices on src are assigned once per fetcher and never mutated in place,
+	// so sharing slice headers avoids redundant deep copies every 120ms during sync.
 	out := ClusterSnapshot{
-		Nodes:               append([]NodeItem(nil), src.Nodes...),
-		Pods:                append([]PodItem(nil), src.Pods...),
-		Deployments:         append([]DeploymentItem(nil), src.Deployments...),
-		StatefulSets:        append([]StatefulSetItem(nil), src.StatefulSets...),
-		DaemonSets:          append([]DaemonSetItem(nil), src.DaemonSets...),
-		Jobs:                append([]JobItem(nil), src.Jobs...),
-		CronJobs:            append([]CronJobItem(nil), src.CronJobs...),
-		Services:            append([]ServiceItem(nil), src.Services...),
-		Ingresses:           append([]IngressItem(nil), src.Ingresses...),
-		Gateways:            append([]GatewayItem(nil), src.Gateways...),
-		GatewayRoutes:       append([]GatewayRouteItem(nil), src.GatewayRoutes...),
-		GatewayClasses:      append([]GatewayClassItem(nil), src.GatewayClasses...),
+		Nodes:               src.Nodes,
+		Pods:                src.Pods,
+		Deployments:         src.Deployments,
+		StatefulSets:        src.StatefulSets,
+		DaemonSets:          src.DaemonSets,
+		Jobs:                src.Jobs,
+		CronJobs:            src.CronJobs,
+		Services:            src.Services,
+		Ingresses:           src.Ingresses,
+		Gateways:            src.Gateways,
+		GatewayRoutes:       src.GatewayRoutes,
+		GatewayClasses:      src.GatewayClasses,
 		GatewayAPIInstalled: src.GatewayAPIInstalled,
-		PVCs:                append([]PVCItem(nil), src.PVCs...),
-		ConfigMaps:          append([]ConfigMapItem(nil), src.ConfigMaps...),
-		Secrets:             append([]SecretItem(nil), src.Secrets...),
-		CRDs:                append([]CRDItem(nil), src.CRDs...),
-		Events:              append([]EventItem(nil), src.Events...),
+		PVCs:                src.PVCs,
+		ConfigMaps:          src.ConfigMaps,
+		Secrets:             src.Secrets,
+		CRDs:                src.CRDs,
+		Events:              src.Events,
 		ResourceVersions:    make(map[string]string, len(src.ResourceVersions)),
 		SyncDone:            done,
 		SyncTotal:           total,
@@ -386,6 +494,7 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 		}()
 	}
 
+	sem := make(chan struct{}, maxConcurrentListFetches)
 	wg.Add(totalTasks)
 	for _, fn := range tasks {
 		go func(f func()) {
@@ -396,6 +505,12 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 				mu.Unlock()
 				wg.Done()
 			}()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
 			f()
 		}(fn)
 	}
@@ -430,12 +545,9 @@ func (c *Client) FetchCRDInstances(ctx context.Context, crd CRDItem) ([]CRInstan
 		return nil, fmt.Errorf("incomplete CRD coordinates")
 	}
 	path := fmt.Sprintf("/apis/%s/%s/%s", url.PathEscape(crd.Group), url.PathEscape(crd.Version), url.PathEscape(crd.Plural))
-	items, _, err := c.fetchRawList(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]CRInstanceItem, 0, len(items))
-	for i, raw := range items {
+	var out []CRInstanceItem
+	idx := 0
+	_, err := c.streamKubeList(ctx, path, func(dec *json.Decoder, intern stringInterner) error {
 		var item struct {
 			Metadata struct {
 				UID               string    `json:"uid"`
@@ -453,8 +565,14 @@ func (c *Client) FetchCRDInstances(ctx context.Context, crd CRDItem) ([]CRInstan
 				} `json:"conditions"`
 			} `json:"status"`
 		}
-		if json.Unmarshal(raw, &item) != nil {
-			continue
+		if err := dec.Decode(&item); err != nil {
+			if isFatalDecodeErr(ctx, err) {
+				return err
+			}
+			return nil
+		}
+		if item.Metadata.Name == "" {
+			return nil
 		}
 		status := item.Status.Phase
 		if status == "" {
@@ -479,38 +597,50 @@ func (c *Client) FetchCRDInstances(ctx context.Context, crd CRDItem) ([]CRInstan
 		}
 		key := item.Metadata.UID
 		if key == "" {
-			key = fmt.Sprintf("%s/%s-%d", item.Metadata.Namespace, item.Metadata.Name, i)
+			key = fmt.Sprintf("%s/%s-%d", item.Metadata.Namespace, item.Metadata.Name, idx)
 		}
+		idx++
 		out = append(out, CRInstanceItem{
 			Key:       key,
 			Name:      item.Metadata.Name,
-			Namespace: item.Metadata.Namespace,
+			Namespace: intern.get(item.Metadata.Namespace),
 			Group:     crd.Group,
 			Version:   crd.Version,
 			Kind:      crd.Kind,
 			Plural:    crd.Plural,
 			Scope:     crd.Scope,
-			Status:    status,
+			Status:    intern.get(status),
 			CreatedAt: item.Metadata.CreationTimestamp,
-			Age:       FormatAge(item.Metadata.CreationTimestamp),
-			RawJSON:   prettyJSON(raw),
+			Age:       intern.get(FormatAge(item.Metadata.CreationTimestamp)),
 		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
-// --- Pure Resource Item Parsers (shared by LIST and WATCH) ---
+// --- Pure Resource Item Parsers (shared by streaming LIST and WATCH) ---
 
-func parseNamespaceName(raw json.RawMessage) (string, bool) {
+func decodeNamespaceName(dec *json.Decoder) (string, bool, error) {
 	var ns struct {
 		Metadata struct {
 			Name string `json:"name"`
 		} `json:"metadata"`
 	}
-	if json.Unmarshal(raw, &ns) != nil || ns.Metadata.Name == "" {
-		return "", false
+	if err := dec.Decode(&ns); err != nil {
+		return "", false, err
 	}
-	return ns.Metadata.Name, true
+	if ns.Metadata.Name == "" {
+		return "", false, nil
+	}
+	return ns.Metadata.Name, true, nil
+}
+
+func parseNamespaceName(raw json.RawMessage) (string, bool) {
+	name, ok, _ := decodeNamespaceName(json.NewDecoder(bytes.NewReader(raw)))
+	return name, ok
 }
 
 func formatKubeMemory(mem string) string {
@@ -565,7 +695,7 @@ func summarizeKeyMap(keys []string) string {
 	return strings.Join(keys[:4], ", ") + fmt.Sprintf(" (+%d)", len(keys)-4)
 }
 
-func parseNodeItem(raw json.RawMessage) (NodeItem, bool) {
+func decodeNodeItem(dec *json.Decoder, intern stringInterner) (NodeItem, bool, error) {
 	var n struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -594,8 +724,11 @@ func parseNodeItem(raw json.RawMessage) (NodeItem, bool) {
 			} `json:"nodeInfo"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &n) != nil || n.Metadata.Name == "" {
-		return NodeItem{}, false
+	if err := dec.Decode(&n); err != nil {
+		return NodeItem{}, false, err
+	}
+	if n.Metadata.Name == "" {
+		return NodeItem{}, false, nil
 	}
 	status := "NotReady"
 	for _, cond := range n.Status.Conditions {
@@ -629,18 +762,22 @@ func parseNodeItem(raw json.RawMessage) (NodeItem, bool) {
 	}
 	return NodeItem{
 		Name:          n.Metadata.Name,
-		Status:        status,
+		Status:        intern.get(status),
 		Unschedulable: n.Spec.Unschedulable,
-		Roles:         strings.Join(roles, ","),
-		Version:       n.Status.NodeInfo.KubeletVersion,
+		Roles:         intern.get(strings.Join(roles, ",")),
+		Version:       intern.get(n.Status.NodeInfo.KubeletVersion),
 		InternalIP:    ip,
-		CPU:           n.Status.Capacity.CPU,
-		Memory:        formatKubeMemory(n.Status.Capacity.Memory),
-		OSImage:       n.Status.NodeInfo.OSImage,
+		CPU:           intern.get(n.Status.Capacity.CPU),
+		Memory:        intern.get(formatKubeMemory(n.Status.Capacity.Memory)),
+		OSImage:       intern.get(n.Status.NodeInfo.OSImage),
 		CreatedAt:     n.Metadata.CreationTimestamp,
-		Age:           FormatAge(n.Metadata.CreationTimestamp),
-		RawJSON:       prettyJSON(raw),
-	}, true
+		Age:           intern.get(FormatAge(n.Metadata.CreationTimestamp)),
+	}, true, nil
+}
+
+func parseNodeItem(raw json.RawMessage) (NodeItem, bool) {
+	it, ok, _ := decodeNodeItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
 }
 
 // IsNodeUnschedulable reports whether a Node JSON document has spec.unschedulable=true.
@@ -788,9 +925,12 @@ func extractHelmRelease(labels, annotations map[string]string) string {
 	return ""
 }
 
-func parsePodItem(raw json.RawMessage) (PodItem, bool) {
+func decodePodItem(dec *json.Decoder, intern stringInterner) (PodItem, bool, error) {
 	type containerRef struct {
-		Name    string `json:"name"`
+		Name  string `json:"name"`
+		Ports []struct {
+			ContainerPort int `json:"containerPort"`
+		} `json:"ports"`
 		EnvFrom []struct {
 			ConfigMapRef *struct {
 				Name string `json:"name"`
@@ -868,8 +1008,11 @@ func parsePodItem(raw json.RawMessage) (PodItem, bool) {
 			} `json:"containerStatuses"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &p) != nil || p.Metadata.Name == "" {
-		return PodItem{}, false
+	if err := dec.Decode(&p); err != nil {
+		return PodItem{}, false, err
+	}
+	if p.Metadata.Name == "" {
+		return PodItem{}, false, nil
 	}
 	readyCount := 0
 	restarts := 0
@@ -895,8 +1038,19 @@ func parsePodItem(raw json.RawMessage) (PodItem, bool) {
 	cmSet := map[string]struct{}{}
 	secSet := map[string]struct{}{}
 	pvcSet := map[string]struct{}{}
-	collectContainerRefs := func(ctrs []containerRef) {
+	var portSet map[int]struct{}
+	collectContainerRefs := func(ctrs []containerRef, includePorts bool) {
 		for _, ctr := range ctrs {
+			if includePorts {
+				for _, cp := range ctr.Ports {
+					if cp.ContainerPort > 0 {
+						if portSet == nil {
+							portSet = make(map[int]struct{}, len(ctr.Ports))
+						}
+						portSet[cp.ContainerPort] = struct{}{}
+					}
+				}
+			}
 			for _, ef := range ctr.EnvFrom {
 				if ef.ConfigMapRef != nil && ef.ConfigMapRef.Name != "" {
 					cmSet[ef.ConfigMapRef.Name] = struct{}{}
@@ -918,8 +1072,8 @@ func parsePodItem(raw json.RawMessage) (PodItem, bool) {
 			}
 		}
 	}
-	collectContainerRefs(p.Spec.Containers)
-	collectContainerRefs(p.Spec.InitContainers)
+	collectContainerRefs(p.Spec.Containers, true)
+	collectContainerRefs(p.Spec.InitContainers, false)
 	for _, ips := range p.Spec.ImagePullSecrets {
 		if ips.Name != "" {
 			secSet[ips.Name] = struct{}{}
@@ -957,30 +1111,35 @@ func parsePodItem(raw json.RawMessage) (PodItem, bool) {
 	ownerKind, ownerName := primaryOwner(p.Metadata.OwnerReferences)
 	totalCount := len(p.Spec.Containers)
 	return PodItem{
-		Name:          p.Metadata.Name,
-		Namespace:     p.Metadata.Namespace,
-		Status:        status,
-		Ready:         fmt.Sprintf("%d/%d", readyCount, totalCount),
-		ReadyCount:    readyCount,
-		TotalCount:    totalCount,
-		Restarts:      restarts,
-		NodeName:      p.Spec.NodeName,
-		PodIP:         p.Status.PodIP,
-		CreatedAt:     p.Metadata.CreationTimestamp,
-		Age:           FormatAge(p.Metadata.CreationTimestamp),
-		ContainersCSV: strings.Join(containers, ","),
-		OwnerKind:     ownerKind,
-		OwnerName:     ownerName,
-		LabelsKV:      EncodeLabelMap(p.Metadata.Labels),
-		HelmRelease:   extractHelmRelease(p.Metadata.Labels, p.Metadata.Annotations),
-		ConfigMapsCSV: sortedUniqueCSV(cmSet),
-		SecretsCSV:    sortedUniqueCSV(secSet),
-		PVCsCSV:       sortedUniqueCSV(pvcSet),
-		RawJSON:       prettyJSON(raw),
-	}, true
+		Name:           p.Metadata.Name,
+		Namespace:      intern.get(p.Metadata.Namespace),
+		Status:         intern.get(status),
+		Ready:          intern.get(fmt.Sprintf("%d/%d", readyCount, totalCount)),
+		ReadyCount:     readyCount,
+		TotalCount:     totalCount,
+		Restarts:       restarts,
+		NodeName:       intern.get(p.Spec.NodeName),
+		PodIP:          p.Status.PodIP,
+		CreatedAt:      p.Metadata.CreationTimestamp,
+		Age:            intern.get(FormatAge(p.Metadata.CreationTimestamp)),
+		ContainersCSV:  intern.get(strings.Join(containers, ",")),
+		TargetPortsCSV: intern.get(formatPortsCSV(portSet)),
+		OwnerKind:      intern.get(ownerKind),
+		OwnerName:      intern.get(ownerName),
+		LabelsKV:       intern.get(EncodeLabelMap(p.Metadata.Labels)),
+		HelmRelease:    intern.get(extractHelmRelease(p.Metadata.Labels, p.Metadata.Annotations)),
+		ConfigMapsCSV:  intern.get(sortedUniqueCSV(cmSet)),
+		SecretsCSV:     intern.get(sortedUniqueCSV(secSet)),
+		PVCsCSV:        intern.get(sortedUniqueCSV(pvcSet)),
+	}, true, nil
 }
 
-func parseDeploymentItem(raw json.RawMessage) (DeploymentItem, bool) {
+func parsePodItem(raw json.RawMessage) (PodItem, bool) {
+	it, ok, _ := decodePodItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeDeploymentItem(dec *json.Decoder, intern stringInterner) (DeploymentItem, bool, error) {
 	var d struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -1001,8 +1160,11 @@ func parseDeploymentItem(raw json.RawMessage) (DeploymentItem, bool) {
 			AvailableReplicas int `json:"availableReplicas"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &d) != nil || d.Metadata.Name == "" {
-		return DeploymentItem{}, false
+	if err := dec.Decode(&d); err != nil {
+		return DeploymentItem{}, false, err
+	}
+	if d.Metadata.Name == "" {
+		return DeploymentItem{}, false, nil
 	}
 	desired := 1
 	if d.Spec.Replicas != nil {
@@ -1010,21 +1172,25 @@ func parseDeploymentItem(raw json.RawMessage) (DeploymentItem, bool) {
 	}
 	return DeploymentItem{
 		Name:            d.Metadata.Name,
-		Namespace:       d.Metadata.Namespace,
-		Ready:           fmt.Sprintf("%d/%d", d.Status.ReadyReplicas, desired),
+		Namespace:       intern.get(d.Metadata.Namespace),
+		Ready:           intern.get(fmt.Sprintf("%d/%d", d.Status.ReadyReplicas, desired)),
 		ReadyReplicas:   d.Status.ReadyReplicas,
 		DesiredReplicas: desired,
 		UpToDate:        d.Status.UpdatedReplicas,
 		Available:       d.Status.AvailableReplicas,
-		SelectorKV:      EncodeLabelMap(d.Spec.Selector.MatchLabels),
-		HelmRelease:     extractHelmRelease(d.Metadata.Labels, d.Metadata.Annotations),
+		SelectorKV:      intern.get(EncodeLabelMap(d.Spec.Selector.MatchLabels)),
+		HelmRelease:     intern.get(extractHelmRelease(d.Metadata.Labels, d.Metadata.Annotations)),
 		CreatedAt:       d.Metadata.CreationTimestamp,
-		Age:             FormatAge(d.Metadata.CreationTimestamp),
-		RawJSON:         prettyJSON(raw),
-	}, true
+		Age:             intern.get(FormatAge(d.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseStatefulSetItem(raw json.RawMessage) (StatefulSetItem, bool) {
+func parseDeploymentItem(raw json.RawMessage) (DeploymentItem, bool) {
+	it, ok, _ := decodeDeploymentItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeStatefulSetItem(dec *json.Decoder, intern stringInterner) (StatefulSetItem, bool, error) {
 	var st struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -1043,8 +1209,11 @@ func parseStatefulSetItem(raw json.RawMessage) (StatefulSetItem, bool) {
 			ReadyReplicas int `json:"readyReplicas"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &st) != nil || st.Metadata.Name == "" {
-		return StatefulSetItem{}, false
+	if err := dec.Decode(&st); err != nil {
+		return StatefulSetItem{}, false, err
+	}
+	if st.Metadata.Name == "" {
+		return StatefulSetItem{}, false, nil
 	}
 	desired := 1
 	if st.Spec.Replicas != nil {
@@ -1052,19 +1221,23 @@ func parseStatefulSetItem(raw json.RawMessage) (StatefulSetItem, bool) {
 	}
 	return StatefulSetItem{
 		Name:            st.Metadata.Name,
-		Namespace:       st.Metadata.Namespace,
-		Ready:           fmt.Sprintf("%d/%d", st.Status.ReadyReplicas, desired),
+		Namespace:       intern.get(st.Metadata.Namespace),
+		Ready:           intern.get(fmt.Sprintf("%d/%d", st.Status.ReadyReplicas, desired)),
 		ReadyReplicas:   st.Status.ReadyReplicas,
 		DesiredReplicas: desired,
-		SelectorKV:      EncodeLabelMap(st.Spec.Selector.MatchLabels),
-		HelmRelease:     extractHelmRelease(st.Metadata.Labels, st.Metadata.Annotations),
+		SelectorKV:      intern.get(EncodeLabelMap(st.Spec.Selector.MatchLabels)),
+		HelmRelease:     intern.get(extractHelmRelease(st.Metadata.Labels, st.Metadata.Annotations)),
 		CreatedAt:       st.Metadata.CreationTimestamp,
-		Age:             FormatAge(st.Metadata.CreationTimestamp),
-		RawJSON:         prettyJSON(raw),
-	}, true
+		Age:             intern.get(FormatAge(st.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseDaemonSetItem(raw json.RawMessage) (DaemonSetItem, bool) {
+func parseStatefulSetItem(raw json.RawMessage) (StatefulSetItem, bool) {
+	it, ok, _ := decodeStatefulSetItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeDaemonSetItem(dec *json.Decoder, intern stringInterner) (DaemonSetItem, bool, error) {
 	var ds struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -1091,8 +1264,11 @@ func parseDaemonSetItem(raw json.RawMessage) (DaemonSetItem, bool) {
 			NumberAvailable        int `json:"numberAvailable"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &ds) != nil || ds.Metadata.Name == "" {
-		return DaemonSetItem{}, false
+	if err := dec.Decode(&ds); err != nil {
+		return DaemonSetItem{}, false, err
+	}
+	if ds.Metadata.Name == "" {
+		return DaemonSetItem{}, false, nil
 	}
 	var sels []string
 	for k, v := range ds.Spec.Template.Spec.NodeSelector {
@@ -1105,22 +1281,26 @@ func parseDaemonSetItem(raw json.RawMessage) (DaemonSetItem, bool) {
 	}
 	return DaemonSetItem{
 		Name:         ds.Metadata.Name,
-		Namespace:    ds.Metadata.Namespace,
+		Namespace:    intern.get(ds.Metadata.Namespace),
 		Desired:      ds.Status.DesiredNumberScheduled,
 		Current:      ds.Status.CurrentNumberScheduled,
 		Ready:        ds.Status.NumberReady,
 		UpToDate:     ds.Status.UpdatedNumberScheduled,
 		Available:    ds.Status.NumberAvailable,
-		NodeSelector: nodeSel,
-		SelectorKV:   EncodeLabelMap(ds.Spec.Selector.MatchLabels),
-		HelmRelease:  extractHelmRelease(ds.Metadata.Labels, ds.Metadata.Annotations),
+		NodeSelector: intern.get(nodeSel),
+		SelectorKV:   intern.get(EncodeLabelMap(ds.Spec.Selector.MatchLabels)),
+		HelmRelease:  intern.get(extractHelmRelease(ds.Metadata.Labels, ds.Metadata.Annotations)),
 		CreatedAt:    ds.Metadata.CreationTimestamp,
-		Age:          FormatAge(ds.Metadata.CreationTimestamp),
-		RawJSON:      prettyJSON(raw),
-	}, true
+		Age:          intern.get(FormatAge(ds.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseJobItem(raw json.RawMessage) (JobItem, bool) {
+func parseDaemonSetItem(raw json.RawMessage) (DaemonSetItem, bool) {
+	it, ok, _ := decodeDaemonSetItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeJobItem(dec *json.Decoder, intern stringInterner) (JobItem, bool, error) {
 	var j struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -1149,8 +1329,11 @@ func parseJobItem(raw json.RawMessage) (JobItem, bool) {
 			} `json:"conditions"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &j) != nil || j.Metadata.Name == "" {
-		return JobItem{}, false
+	if err := dec.Decode(&j); err != nil {
+		return JobItem{}, false, err
+	}
+	if j.Metadata.Name == "" {
+		return JobItem{}, false, nil
 	}
 	target := 1
 	if j.Spec.Completions != nil {
@@ -1189,23 +1372,27 @@ func parseJobItem(raw json.RawMessage) (JobItem, bool) {
 	ownerKind, ownerName := primaryOwner(j.Metadata.OwnerReferences)
 	return JobItem{
 		Name:              j.Metadata.Name,
-		Namespace:         j.Metadata.Namespace,
-		Status:            status,
-		Completions:       fmt.Sprintf("%d/%d", j.Status.Succeeded, target),
+		Namespace:         intern.get(j.Metadata.Namespace),
+		Status:            intern.get(status),
+		Completions:       intern.get(fmt.Sprintf("%d/%d", j.Status.Succeeded, target)),
 		Succeeded:         j.Status.Succeeded,
 		TargetCompletions: target,
-		Duration:          dur,
-		OwnerKind:         ownerKind,
-		OwnerName:         ownerName,
-		SelectorKV:        EncodeLabelMap(j.Spec.Selector.MatchLabels),
-		HelmRelease:       extractHelmRelease(j.Metadata.Labels, j.Metadata.Annotations),
+		Duration:          intern.get(dur),
+		OwnerKind:         intern.get(ownerKind),
+		OwnerName:         intern.get(ownerName),
+		SelectorKV:        intern.get(EncodeLabelMap(j.Spec.Selector.MatchLabels)),
+		HelmRelease:       intern.get(extractHelmRelease(j.Metadata.Labels, j.Metadata.Annotations)),
 		CreatedAt:         j.Metadata.CreationTimestamp,
-		Age:               FormatAge(j.Metadata.CreationTimestamp),
-		RawJSON:           prettyJSON(raw),
-	}, true
+		Age:               intern.get(FormatAge(j.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseCronJobItem(raw json.RawMessage) (CronJobItem, bool) {
+func parseJobItem(raw json.RawMessage) (JobItem, bool) {
+	it, ok, _ := decodeJobItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeCronJobItem(dec *json.Decoder, intern stringInterner) (CronJobItem, bool, error) {
 	var cj struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -1219,12 +1406,15 @@ func parseCronJobItem(raw json.RawMessage) (CronJobItem, bool) {
 			Suspend  bool   `json:"suspend"`
 		} `json:"spec"`
 		Status struct {
-			Active           []json.RawMessage `json:"active"`
-			LastScheduleTime time.Time         `json:"lastScheduleTime"`
+			Active           []jsonDiscard `json:"active"`
+			LastScheduleTime time.Time     `json:"lastScheduleTime"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &cj) != nil || cj.Metadata.Name == "" {
-		return CronJobItem{}, false
+	if err := dec.Decode(&cj); err != nil {
+		return CronJobItem{}, false, err
+	}
+	if cj.Metadata.Name == "" {
+		return CronJobItem{}, false, nil
 	}
 	lastSched := "<none>"
 	if !cj.Status.LastScheduleTime.IsZero() {
@@ -1232,19 +1422,23 @@ func parseCronJobItem(raw json.RawMessage) (CronJobItem, bool) {
 	}
 	return CronJobItem{
 		Name:         cj.Metadata.Name,
-		Namespace:    cj.Metadata.Namespace,
-		Schedule:     cj.Spec.Schedule,
+		Namespace:    intern.get(cj.Metadata.Namespace),
+		Schedule:     intern.get(cj.Spec.Schedule),
 		Suspend:      cj.Spec.Suspend,
 		Active:       len(cj.Status.Active),
-		LastSchedule: lastSched,
-		HelmRelease:  extractHelmRelease(cj.Metadata.Labels, cj.Metadata.Annotations),
+		LastSchedule: intern.get(lastSched),
+		HelmRelease:  intern.get(extractHelmRelease(cj.Metadata.Labels, cj.Metadata.Annotations)),
 		CreatedAt:    cj.Metadata.CreationTimestamp,
-		Age:          FormatAge(cj.Metadata.CreationTimestamp),
-		RawJSON:      prettyJSON(raw),
-	}, true
+		Age:          intern.get(FormatAge(cj.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseServiceItem(raw json.RawMessage) (ServiceItem, bool) {
+func parseCronJobItem(raw json.RawMessage) (CronJobItem, bool) {
+	it, ok, _ := decodeCronJobItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeServiceItem(dec *json.Decoder, intern stringInterner) (ServiceItem, bool, error) {
 	var svc struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -1273,11 +1467,21 @@ func parseServiceItem(raw json.RawMessage) (ServiceItem, bool) {
 			} `json:"loadBalancer"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &svc) != nil || svc.Metadata.Name == "" {
-		return ServiceItem{}, false
+	if err := dec.Decode(&svc); err != nil {
+		return ServiceItem{}, false, err
+	}
+	if svc.Metadata.Name == "" {
+		return ServiceItem{}, false, nil
 	}
 	var ports []string
+	var portSet map[int]struct{}
 	for _, pt := range svc.Spec.Ports {
+		if pt.Port > 0 {
+			if portSet == nil {
+				portSet = make(map[int]struct{}, len(svc.Spec.Ports))
+			}
+			portSet[pt.Port] = struct{}{}
+		}
 		proto := pt.Protocol
 		if proto == "" {
 			proto = "TCP"
@@ -1303,21 +1507,26 @@ func parseServiceItem(raw json.RawMessage) (ServiceItem, bool) {
 		extIP = "<pending>"
 	}
 	return ServiceItem{
-		Name:        svc.Metadata.Name,
-		Namespace:   svc.Metadata.Namespace,
-		Type:        svc.Spec.Type,
-		ClusterIP:   svc.Spec.ClusterIP,
-		ExternalIP:  extIP,
-		Ports:       strings.Join(ports, ", "),
-		SelectorKV:  EncodeLabelMap(svc.Spec.Selector),
-		HelmRelease: extractHelmRelease(svc.Metadata.Labels, svc.Metadata.Annotations),
-		CreatedAt:   svc.Metadata.CreationTimestamp,
-		Age:         FormatAge(svc.Metadata.CreationTimestamp),
-		RawJSON:     prettyJSON(raw),
-	}, true
+		Name:           svc.Metadata.Name,
+		Namespace:      intern.get(svc.Metadata.Namespace),
+		Type:           intern.get(svc.Spec.Type),
+		ClusterIP:      intern.get(svc.Spec.ClusterIP),
+		ExternalIP:     intern.get(extIP),
+		Ports:          intern.get(strings.Join(ports, ", ")),
+		TargetPortsCSV: intern.get(formatPortsCSV(portSet)),
+		SelectorKV:     intern.get(EncodeLabelMap(svc.Spec.Selector)),
+		HelmRelease:    intern.get(extractHelmRelease(svc.Metadata.Labels, svc.Metadata.Annotations)),
+		CreatedAt:      svc.Metadata.CreationTimestamp,
+		Age:            intern.get(FormatAge(svc.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseIngressItem(raw json.RawMessage) (IngressItem, bool) {
+func parseServiceItem(raw json.RawMessage) (ServiceItem, bool) {
+	it, ok, _ := decodeServiceItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeIngressItem(dec *json.Decoder, intern stringInterner) (IngressItem, bool, error) {
 	var ing struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -1327,8 +1536,8 @@ func parseIngressItem(raw json.RawMessage) (IngressItem, bool) {
 			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
-			IngressClassName string            `json:"ingressClassName"`
-			TLS              []json.RawMessage `json:"tls"`
+			IngressClassName string        `json:"ingressClassName"`
+			TLS              []jsonDiscard `json:"tls"`
 			DefaultBackend   *struct {
 				Service *struct {
 					Name string `json:"name"`
@@ -1356,8 +1565,11 @@ func parseIngressItem(raw json.RawMessage) (IngressItem, bool) {
 			} `json:"loadBalancer"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &ing) != nil || ing.Metadata.Name == "" {
-		return IngressItem{}, false
+	if err := dec.Decode(&ing); err != nil {
+		return IngressItem{}, false, err
+	}
+	if ing.Metadata.Name == "" {
+		return IngressItem{}, false, nil
 	}
 	cls := ing.Spec.IngressClassName
 	if cls == "" && ing.Metadata.Annotations != nil {
@@ -1401,20 +1613,24 @@ func parseIngressItem(raw json.RawMessage) (IngressItem, bool) {
 	}
 	return IngressItem{
 		Name:        ing.Metadata.Name,
-		Namespace:   ing.Metadata.Namespace,
-		Class:       cls,
-		Hosts:       hostStr,
-		Address:     strings.Join(addrs, ", "),
+		Namespace:   intern.get(ing.Metadata.Namespace),
+		Class:       intern.get(cls),
+		Hosts:       intern.get(hostStr),
+		Address:     intern.get(strings.Join(addrs, ", ")),
 		Ports:       ports,
-		BackendsCSV: sortedUniqueCSV(backends),
-		HelmRelease: extractHelmRelease(ing.Metadata.Labels, ing.Metadata.Annotations),
+		BackendsCSV: intern.get(sortedUniqueCSV(backends)),
+		HelmRelease: intern.get(extractHelmRelease(ing.Metadata.Labels, ing.Metadata.Annotations)),
 		CreatedAt:   ing.Metadata.CreationTimestamp,
-		Age:         FormatAge(ing.Metadata.CreationTimestamp),
-		RawJSON:     prettyJSON(raw),
-	}, true
+		Age:         intern.get(FormatAge(ing.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parsePVCItem(raw json.RawMessage) (PVCItem, bool) {
+func parseIngressItem(raw json.RawMessage) (IngressItem, bool) {
+	it, ok, _ := decodeIngressItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodePVCItem(dec *json.Decoder, intern stringInterner) (PVCItem, bool, error) {
 	var pvc struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -1437,8 +1653,11 @@ func parsePVCItem(raw json.RawMessage) (PVCItem, bool) {
 			Capacity    map[string]string `json:"capacity"`
 		} `json:"status"`
 	}
-	if json.Unmarshal(raw, &pvc) != nil || pvc.Metadata.Name == "" {
-		return PVCItem{}, false
+	if err := dec.Decode(&pvc); err != nil {
+		return PVCItem{}, false, err
+	}
+	if pvc.Metadata.Name == "" {
+		return PVCItem{}, false, nil
 	}
 	capStr := pvc.Status.Capacity["storage"]
 	if capStr == "" {
@@ -1469,20 +1688,24 @@ func parsePVCItem(raw json.RawMessage) (PVCItem, bool) {
 	}
 	return PVCItem{
 		Name:         pvc.Metadata.Name,
-		Namespace:    pvc.Metadata.Namespace,
-		Status:       pvc.Status.Phase,
+		Namespace:    intern.get(pvc.Metadata.Namespace),
+		Status:       intern.get(pvc.Status.Phase),
 		Volume:       pvc.Spec.VolumeName,
-		Capacity:     capStr,
-		AccessModes:  strings.Join(shortModes, ","),
-		StorageClass: sc,
-		HelmRelease:  extractHelmRelease(pvc.Metadata.Labels, pvc.Metadata.Annotations),
+		Capacity:     intern.get(capStr),
+		AccessModes:  intern.get(strings.Join(shortModes, ",")),
+		StorageClass: intern.get(sc),
+		HelmRelease:  intern.get(extractHelmRelease(pvc.Metadata.Labels, pvc.Metadata.Annotations)),
 		CreatedAt:    pvc.Metadata.CreationTimestamp,
-		Age:          FormatAge(pvc.Metadata.CreationTimestamp),
-		RawJSON:      prettyJSON(raw),
-	}, true
+		Age:          intern.get(FormatAge(pvc.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseConfigMapItem(raw json.RawMessage) (ConfigMapItem, bool) {
+func parsePVCItem(raw json.RawMessage) (PVCItem, bool) {
+	it, ok, _ := decodePVCItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeConfigMapItem(dec *json.Decoder, intern stringInterner) (ConfigMapItem, bool, error) {
 	var cm struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -1491,13 +1714,16 @@ func parseConfigMapItem(raw json.RawMessage) (ConfigMapItem, bool) {
 			Annotations       map[string]string `json:"annotations"`
 			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
-		Data       map[string]string `json:"data"`
-		BinaryData map[string]string `json:"binaryData"`
+		Data       map[string]jsonDiscard `json:"data"`
+		BinaryData map[string]jsonDiscard `json:"binaryData"`
 	}
-	if json.Unmarshal(raw, &cm) != nil || cm.Metadata.Name == "" {
-		return ConfigMapItem{}, false
+	if err := dec.Decode(&cm); err != nil {
+		return ConfigMapItem{}, false, err
 	}
-	var keys []string
+	if cm.Metadata.Name == "" {
+		return ConfigMapItem{}, false, nil
+	}
+	keys := make([]string, 0, len(cm.Data)+len(cm.BinaryData))
 	for k := range cm.Data {
 		keys = append(keys, k)
 	}
@@ -1506,17 +1732,21 @@ func parseConfigMapItem(raw json.RawMessage) (ConfigMapItem, bool) {
 	}
 	return ConfigMapItem{
 		Name:        cm.Metadata.Name,
-		Namespace:   cm.Metadata.Namespace,
+		Namespace:   intern.get(cm.Metadata.Namespace),
 		KeysCount:   len(keys),
-		KeysPreview: summarizeKeyMap(keys),
-		HelmRelease: extractHelmRelease(cm.Metadata.Labels, cm.Metadata.Annotations),
+		KeysPreview: intern.get(summarizeKeyMap(keys)),
+		HelmRelease: intern.get(extractHelmRelease(cm.Metadata.Labels, cm.Metadata.Annotations)),
 		CreatedAt:   cm.Metadata.CreationTimestamp,
-		Age:         FormatAge(cm.Metadata.CreationTimestamp),
-		RawJSON:     prettyJSON(raw),
-	}, true
+		Age:         intern.get(FormatAge(cm.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseSecretItem(raw json.RawMessage) (SecretItem, bool) {
+func parseConfigMapItem(raw json.RawMessage) (ConfigMapItem, bool) {
+	it, ok, _ := decodeConfigMapItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeSecretItem(dec *json.Decoder, intern stringInterner) (SecretItem, bool, error) {
 	var sec struct {
 		Metadata struct {
 			Name              string            `json:"name"`
@@ -1525,13 +1755,16 @@ func parseSecretItem(raw json.RawMessage) (SecretItem, bool) {
 			Annotations       map[string]string `json:"annotations"`
 			CreationTimestamp time.Time         `json:"creationTimestamp"`
 		} `json:"metadata"`
-		Type string            `json:"type"`
-		Data map[string]string `json:"data"`
+		Type string                 `json:"type"`
+		Data map[string]jsonDiscard `json:"data"`
 	}
-	if json.Unmarshal(raw, &sec) != nil || sec.Metadata.Name == "" {
-		return SecretItem{}, false
+	if err := dec.Decode(&sec); err != nil {
+		return SecretItem{}, false, err
 	}
-	var keys []string
+	if sec.Metadata.Name == "" {
+		return SecretItem{}, false, nil
+	}
+	keys := make([]string, 0, len(sec.Data))
 	for k := range sec.Data {
 		keys = append(keys, k)
 	}
@@ -1541,18 +1774,22 @@ func parseSecretItem(raw json.RawMessage) (SecretItem, bool) {
 	}
 	return SecretItem{
 		Name:        sec.Metadata.Name,
-		Namespace:   sec.Metadata.Namespace,
-		Type:        secType,
+		Namespace:   intern.get(sec.Metadata.Namespace),
+		Type:        intern.get(secType),
 		KeysCount:   len(keys),
-		KeysPreview: summarizeKeyMap(keys),
-		HelmRelease: extractHelmRelease(sec.Metadata.Labels, sec.Metadata.Annotations),
+		KeysPreview: intern.get(summarizeKeyMap(keys)),
+		HelmRelease: intern.get(extractHelmRelease(sec.Metadata.Labels, sec.Metadata.Annotations)),
 		CreatedAt:   sec.Metadata.CreationTimestamp,
-		Age:         FormatAge(sec.Metadata.CreationTimestamp),
-		RawJSON:     prettyJSON(raw),
-	}, true
+		Age:         intern.get(FormatAge(sec.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseCRDItem(raw json.RawMessage) (CRDItem, bool) {
+func parseSecretItem(raw json.RawMessage) (SecretItem, bool) {
+	it, ok, _ := decodeSecretItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeCRDItem(dec *json.Decoder, intern stringInterner) (CRDItem, bool, error) {
 	var crd struct {
 		Metadata struct {
 			Name              string    `json:"name"`
@@ -1572,8 +1809,11 @@ func parseCRDItem(raw json.RawMessage) (CRDItem, bool) {
 			} `json:"versions"`
 		} `json:"spec"`
 	}
-	if json.Unmarshal(raw, &crd) != nil || crd.Metadata.Name == "" {
-		return CRDItem{}, false
+	if err := dec.Decode(&crd); err != nil {
+		return CRDItem{}, false, err
+	}
+	if crd.Metadata.Name == "" {
+		return CRDItem{}, false, nil
 	}
 	ver := ""
 	for _, v := range crd.Spec.Versions {
@@ -1595,18 +1835,22 @@ func parseCRDItem(raw json.RawMessage) (CRDItem, bool) {
 	}
 	return CRDItem{
 		Name:      crd.Metadata.Name,
-		Group:     crd.Spec.Group,
-		Version:   ver,
+		Group:     intern.get(crd.Spec.Group),
+		Version:   intern.get(ver),
 		Kind:      crd.Spec.Names.Kind,
 		Plural:    crd.Spec.Names.Plural,
-		Scope:     crd.Spec.Scope,
+		Scope:     intern.get(crd.Spec.Scope),
 		CreatedAt: crd.Metadata.CreationTimestamp,
-		Age:       FormatAge(crd.Metadata.CreationTimestamp),
-		RawJSON:   prettyJSON(raw),
-	}, true
+		Age:       intern.get(FormatAge(crd.Metadata.CreationTimestamp)),
+	}, true, nil
 }
 
-func parseEventItem(raw json.RawMessage) (EventItem, bool) {
+func parseCRDItem(raw json.RawMessage) (CRDItem, bool) {
+	it, ok, _ := decodeCRDItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
+}
+
+func decodeEventItem(dec *json.Decoder, intern stringInterner) (EventItem, bool, error) {
 	var ev struct {
 		Metadata struct {
 			UID               string    `json:"uid"`
@@ -1635,8 +1879,11 @@ func parseEventItem(raw json.RawMessage) (EventItem, bool) {
 			UID       string `json:"uid"`
 		} `json:"involvedObject"`
 	}
-	if json.Unmarshal(raw, &ev) != nil || (ev.Metadata.UID == "" && ev.Metadata.Name == "") {
-		return EventItem{}, false
+	if err := dec.Decode(&ev); err != nil {
+		return EventItem{}, false, err
+	}
+	if ev.Metadata.UID == "" && ev.Metadata.Name == "" {
+		return EventItem{}, false, nil
 	}
 	ts := ev.LastTimestamp
 	if !ev.Series.LastObservedTime.IsZero() && ev.Series.LastObservedTime.After(ts) {
@@ -1665,21 +1912,26 @@ func parseEventItem(raw json.RawMessage) (EventItem, bool) {
 	}
 	return EventItem{
 		Key:          key,
-		Type:         ev.Type,
-		Reason:       ev.Reason,
-		Namespace:    ev.Metadata.Namespace,
+		Name:         ev.Metadata.Name,
+		Type:         intern.get(ev.Type),
+		Reason:       intern.get(ev.Reason),
+		Namespace:    intern.get(ev.Metadata.Namespace),
 		Object:       ev.InvolvedObject.Kind + "/" + ev.InvolvedObject.Name,
-		InvolvedKind: ev.InvolvedObject.Kind,
+		InvolvedKind: intern.get(ev.InvolvedObject.Kind),
 		InvolvedName: ev.InvolvedObject.Name,
-		InvolvedNS:   ev.InvolvedObject.Namespace,
+		InvolvedNS:   intern.get(ev.InvolvedObject.Namespace),
 		InvolvedUID:  ev.InvolvedObject.UID,
-		Source:       src,
+		Source:       intern.get(src),
 		Count:        cnt,
 		Message:      strings.TrimSpace(ev.Message),
 		Timestamp:    ts,
-		Age:          FormatAge(ts),
-		RawJSON:      prettyJSON(raw),
-	}, true
+		Age:          intern.get(FormatAge(ts)),
+	}, true, nil
+}
+
+func parseEventItem(raw json.RawMessage) (EventItem, bool) {
+	it, ok, _ := decodeEventItem(json.NewDecoder(bytes.NewReader(raw)), nil)
+	return it, ok
 }
 
 // NormalizeEventKind maps UI shorthand kinds (such as "PVC" or "CRD") to their
@@ -1766,198 +2018,85 @@ func MergeResourceEvents(live, fetched []EventItem) []EventItem {
 
 // --- List Fetchers ---
 
-func (c *Client) fetchNamespaces(ctx context.Context) ([]string, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/api/v1/namespaces")
+func fetchTypedList[T any](ctx context.Context, c *Client, path string, decode func(*json.Decoder, stringInterner) (T, bool, error)) ([]T, string, error) {
+	var out []T
+	rv, err := c.streamKubeList(ctx, path, func(dec *json.Decoder, intern stringInterner) error {
+		it, ok, derr := decode(dec, intern)
+		if derr != nil {
+			if isFatalDecodeErr(ctx, derr) {
+				return derr
+			}
+			return nil
+		}
+		if ok {
+			out = append(out, it)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, "", err
 	}
-	out := make([]string, 0, len(items))
-	for _, raw := range items {
-		if name, ok := parseNamespaceName(raw); ok {
-			out = append(out, name)
-		}
-	}
 	return out, rv, nil
+}
+
+func (c *Client) fetchNamespaces(ctx context.Context) ([]string, string, error) {
+	return fetchTypedList(ctx, c, "/api/v1/namespaces", func(dec *json.Decoder, _ stringInterner) (string, bool, error) {
+		return decodeNamespaceName(dec)
+	})
 }
 
 func (c *Client) fetchNodes(ctx context.Context) ([]NodeItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/api/v1/nodes")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]NodeItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseNodeItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/api/v1/nodes", decodeNodeItem)
 }
 
 func (c *Client) fetchPods(ctx context.Context) ([]PodItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/api/v1/pods")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]PodItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parsePodItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/api/v1/pods", decodePodItem)
 }
 
 func (c *Client) fetchDeployments(ctx context.Context) ([]DeploymentItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/apis/apps/v1/deployments")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]DeploymentItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseDeploymentItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/apis/apps/v1/deployments", decodeDeploymentItem)
 }
 
 func (c *Client) fetchStatefulSets(ctx context.Context) ([]StatefulSetItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/apis/apps/v1/statefulsets")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]StatefulSetItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseStatefulSetItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/apis/apps/v1/statefulsets", decodeStatefulSetItem)
 }
 
 func (c *Client) fetchDaemonSets(ctx context.Context) ([]DaemonSetItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/apis/apps/v1/daemonsets")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]DaemonSetItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseDaemonSetItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/apis/apps/v1/daemonsets", decodeDaemonSetItem)
 }
 
 func (c *Client) fetchJobs(ctx context.Context) ([]JobItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/apis/batch/v1/jobs")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]JobItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseJobItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/apis/batch/v1/jobs", decodeJobItem)
 }
 
 func (c *Client) fetchCronJobs(ctx context.Context) ([]CronJobItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/apis/batch/v1/cronjobs")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]CronJobItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseCronJobItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/apis/batch/v1/cronjobs", decodeCronJobItem)
 }
 
 func (c *Client) fetchServices(ctx context.Context) ([]ServiceItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/api/v1/services")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]ServiceItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseServiceItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/api/v1/services", decodeServiceItem)
 }
 
 func (c *Client) fetchIngresses(ctx context.Context) ([]IngressItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/apis/networking.k8s.io/v1/ingresses")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]IngressItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseIngressItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/apis/networking.k8s.io/v1/ingresses", decodeIngressItem)
 }
 
 func (c *Client) fetchPVCs(ctx context.Context) ([]PVCItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/api/v1/persistentvolumeclaims")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]PVCItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parsePVCItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/api/v1/persistentvolumeclaims", decodePVCItem)
 }
 
 func (c *Client) fetchConfigMaps(ctx context.Context) ([]ConfigMapItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/api/v1/configmaps")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]ConfigMapItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseConfigMapItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/api/v1/configmaps", decodeConfigMapItem)
 }
 
 func (c *Client) fetchSecrets(ctx context.Context) ([]SecretItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/api/v1/secrets")
-	if err != nil {
-		return nil, "", err
-	}
-	out := make([]SecretItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseSecretItem(raw); ok {
-			out = append(out, it)
-		}
-	}
-	return out, rv, nil
+	return fetchTypedList(ctx, c, "/api/v1/secrets", decodeSecretItem)
 }
 
 func (c *Client) fetchCRDs(ctx context.Context) ([]CRDItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/apis/apiextensions.k8s.io/v1/customresourcedefinitions")
+	out, rv, err := fetchTypedList(ctx, c, "/apis/apiextensions.k8s.io/v1/customresourcedefinitions", decodeCRDItem)
 	if err != nil {
 		return nil, "", err
-	}
-	out := make([]CRDItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseCRDItem(raw); ok {
-			out = append(out, it)
-		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Group != out[j].Group {
@@ -1969,15 +2108,9 @@ func (c *Client) fetchCRDs(ctx context.Context) ([]CRDItem, string, error) {
 }
 
 func (c *Client) fetchEvents(ctx context.Context) ([]EventItem, string, error) {
-	items, rv, err := c.fetchRawList(ctx, "/api/v1/events?limit=200")
+	out, rv, err := fetchTypedList(ctx, c, "/api/v1/events?limit=200", decodeEventItem)
 	if err != nil {
 		return nil, "", err
-	}
-	out := make([]EventItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseEventItem(raw); ok {
-			out = append(out, it)
-		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Timestamp.After(out[j].Timestamp)
@@ -2000,15 +2133,22 @@ func (c *Client) FetchResourceEvents(ctx context.Context, kind, namespace, name 
 	} else {
 		apiPath = fmt.Sprintf("/api/v1/events?fieldSelector=%s", url.QueryEscape(selector))
 	}
-	items, _, err := c.fetchRawList(ctx, apiPath)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]EventItem, 0, len(items))
-	for _, raw := range items {
-		if it, ok := parseEventItem(raw); ok && EventMatchesResource(it, apiKind, namespace, name) {
+	var out []EventItem
+	_, err := c.streamKubeList(ctx, apiPath, func(dec *json.Decoder, intern stringInterner) error {
+		it, ok, derr := decodeEventItem(dec, intern)
+		if derr != nil {
+			if isFatalDecodeErr(ctx, derr) {
+				return derr
+			}
+			return nil
+		}
+		if ok && EventMatchesResource(it, apiKind, namespace, name) {
 			out = append(out, it)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].Timestamp.Equal(out[j].Timestamp) {

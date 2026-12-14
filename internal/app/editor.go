@@ -147,3 +147,39 @@ func formatEditorStatus(st *editor.State, langLabel string) string {
 	lines := st.Buffer.LineCount()
 	return fmt.Sprintf("Ln %d, Col %d · %d lines · %s", pos.Line+1, pos.Col+1, lines, langLabel)
 }
+
+// clearEditorBuffer releases retained text, syntax tokens, and undo state when an
+// editor panel or modal is closed.
+func clearEditorBuffer(st *editor.State, keepLang *editor.Language) {
+	if st == nil || st.Buffer == nil {
+		return
+	}
+	if st.Buffer.String() == "" && st.Buffer.Language() == keepLang {
+		return
+	}
+	st.Buffer.SetLanguage(keepLang)
+	st.Buffer.Reset("")
+	st.ScrollTo(0)
+	st.Refresh()
+}
+
+// clearDiffBuffers releases retained Old/New diff documents and computed diff hunks.
+func clearDiffBuffers(d *editor.DiffState) {
+	if d == nil {
+		return
+	}
+	changed := false
+	if d.Old != nil && (d.Old.String() != "" || d.Old.Language() != nil) {
+		d.Old.SetLanguage(nil)
+		d.Old.Reset("")
+		changed = true
+	}
+	if d.New != nil && (d.New.String() != "" || d.New.Language() != nil) {
+		d.New.SetLanguage(nil)
+		d.New.Reset("")
+		changed = true
+	}
+	if changed {
+		d.Refresh()
+	}
+}

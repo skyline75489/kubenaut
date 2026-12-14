@@ -139,8 +139,8 @@ func (a *App) helmReleasesView() {
 				go func() {
 					vals := ""
 					if hc != nil {
-						if det, err := hc.GetReleaseDetail(r.Namespace, r.Name); err == nil {
-							vals = det.UserValuesYAML
+						if v, err := hc.GetReleaseUserValues(r.Namespace, r.Name); err == nil {
+							vals = v
 						}
 					}
 					a.postUI(func() {

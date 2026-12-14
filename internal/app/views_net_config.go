@@ -105,9 +105,9 @@ func (a *App) servicesView() {
 			})
 			m.Separator()
 			m.Item(a.t("menu.portForward")).OnClick(func() {
-				a.openPortForwardModal("Service", sv.Namespace, sv.Name, sv.RawJSON)
+				a.openPortForwardModalWithPorts("Service", sv.Namespace, sv.Name, sv.TargetPorts())
 			})
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(sv.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Service", sv.Namespace, sv.Name, sv.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copySvcName")).OnClick(func() { a.copyText(sv.Name, "Service") })
 			m.Item(a.t("menu.deleteSvc")).Danger().OnClick(func() {
@@ -212,7 +212,7 @@ func (a *App) ingressesView() {
 				a.drillDownFilter("ingress", ing.Namespace, ing.Name, sectionServices)
 			})
 			m.Separator()
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(ing.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Ingress", ing.Namespace, ing.Name, ing.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copyHosts")).OnClick(func() { a.copyText(ing.Hosts, "Hosts") })
 			m.Item(a.t("menu.deleteIng")).Danger().OnClick(func() {
@@ -538,7 +538,7 @@ func (a *App) gatewaysView() {
 					a.viewGatewayRoutes(gw.Name)
 				}).CellMenu(func(m *ui.Menu, gw kube.GatewayItem, _ int) {
 					m.Item(a.t("menu.viewRoutes")).OnClick(func() { a.viewGatewayRoutes(gw.Name) })
-					m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(gw.RawJSON) })
+					m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource(gw.APIVersion, "Gateway", gw.Namespace, gw.Name, gw.RawJSON) })
 					m.Separator()
 					m.Item(a.t("menu.copyAddresses")).
 						Disabled(gw.Addresses == "" || gw.Addresses == "<pending>").
@@ -580,7 +580,7 @@ func (a *App) gatewaysView() {
 				}).Label(a.t("sec.gatewayRoutes")).RowLabel(func(rt kube.GatewayRouteItem) string {
 					return fmt.Sprintf("%s %s/%s, %s", rt.Kind, rt.Namespace, rt.Name, rt.Status)
 				}).RoundRows().Sort(a.gwRouteSort).Select(a.gwRouteSel).CellMenu(func(m *ui.Menu, rt kube.GatewayRouteItem, _ int) {
-					m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(rt.RawJSON) })
+					m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource(rt.APIVersion, rt.Kind, rt.Namespace, rt.Name, rt.RawJSON) })
 					m.Separator()
 					m.Item(a.t("menu.copyHostnames")).
 						Disabled(rt.Hostnames == "" || rt.Hostnames == "-").
@@ -630,7 +630,7 @@ func (a *App) gatewaysView() {
 						a.drillDownGatewayClass(gc.Name)
 					})
 					m.Separator()
-					m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(gc.RawJSON) })
+					m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource(gc.APIVersion, "GatewayClass", "", gc.Name, gc.RawJSON) })
 					m.Separator()
 					m.Item(a.t("menu.copyController")).OnClick(func() { a.copyText(gc.Controller, "Controller") })
 					m.Item(a.t("menu.deleteGatewayClass")).Danger().OnClick(func() {
@@ -940,7 +940,7 @@ func (a *App) pvcsView() {
 				a.drillDownFilter("pvc", pvc.Namespace, pvc.Name, sectionPods)
 			})
 			m.Separator()
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(pvc.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "PVC", pvc.Namespace, pvc.Name, pvc.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copyPVCName")).OnClick(func() { a.copyText(pvc.Name, "PVC") })
 			m.Item(a.t("menu.deletePVC")).Danger().OnClick(func() {
@@ -1046,7 +1046,7 @@ func (a *App) configMapsView() {
 				a.drillDownFilter("configmap", cm.Namespace, cm.Name, sectionPods)
 			})
 			m.Separator()
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(cm.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "ConfigMap", cm.Namespace, cm.Name, cm.RawJSON) })
 			m.Separator()
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(cm.Name, "ConfigMap") })
 			m.Item(a.t("menu.deleteCM")).Danger().OnClick(func() {
@@ -1162,7 +1162,7 @@ func (a *App) secretsView() {
 				a.openInspector("Secret", sec.Namespace, sec.Name, sec.RawJSON, nil, 0)
 				a.secretReveal.Set(true)
 			})
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(sec.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Secret", sec.Namespace, sec.Name, sec.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.copySecretName")).OnClick(func() { a.copyText(sec.Name, "Secret") })
 			m.Item(a.t("menu.deleteSecret")).Danger().OnClick(func() {
@@ -1319,7 +1319,7 @@ func (a *App) crdInstancesView() {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(220)).Children(func() {
 			ui.Button(a.t("btn.allCRDs")).Style(s.NoShrink(true)).OnClick(func() {
-				a.activeCRD.Set(nil)
+				a.clearActiveCRD()
 				a.closeInspector()
 				a.clearTableSelections()
 			})
@@ -1466,7 +1466,7 @@ func (a *App) crdInstancesView() {
 			}
 			return fmt.Sprintf("%s, %s", it.Name, it.Status)
 		}).RoundRows().Sort(a.crdInstSort).Select(a.crdInstSel).CellMenu(func(m *ui.Menu, it kube.CRInstanceItem, _ int) {
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLModal(it.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForCRInstance(it) })
 			m.Separator()
 			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(it.Name, it.Kind) })
 			m.Item(a.tf("menu.deleteKind", it.Kind)).Danger().OnClick(func() {

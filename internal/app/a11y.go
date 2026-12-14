@@ -88,10 +88,13 @@ func (a *App) selectSection(id int) {
 		if id == sectionCRDs && a.activeCRD.Peek() != nil {
 			a.closeInspector()
 			a.clearTableSelections()
-			a.activeCRD.Set(nil)
+			a.clearActiveCRD()
 			a.announce(ui.Untrack(a.currentSectionTitle))
 		}
 		return
+	}
+	if a.activeCRD.Peek() != nil && id != sectionCRDs {
+		a.clearActiveCRD()
 	}
 	a.closeInspector()
 	a.clearTableSelections()
