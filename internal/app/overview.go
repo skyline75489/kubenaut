@@ -13,6 +13,8 @@ import (
 type overviewStats struct {
 	nodesTotal    int
 	nodesReady    int
+	nodesCPUCap   int64 // total node CPU capacity (millicores)
+	nodesMemCap   int64 // total node Memory capacity (bytes)
 	podsTotal     int
 	podsRunning   int
 	podsUnhealthy int
@@ -57,6 +59,8 @@ func (a *App) overviewView() {
 			if strings.HasPrefix(n.Status, "Ready") {
 				st.nodesReady++
 			}
+			st.nodesCPUCap += kube.ParseCPUQuantity(n.CPU)
+			st.nodesMemCap += kube.ParseMemoryQuantity(n.Memory)
 		}
 		for _, p := range sn.Pods {
 			if !matchNS(p.Namespace) {
@@ -175,6 +179,84 @@ func (a *App) overviewView() {
 				return s.Palette.Success
 			},
 		)
+
+		ui.Show(func() bool {
+			m := a.metrics.Get()
+			return m != nil && m.Available && len(m.Nodes) > 0
+		}, func() {
+			metricCard(a.t("overview.card.cpuUsage"), sectionNodes,
+				func(st *overviewStats) string {
+					m := a.metrics.Get()
+					if m == nil || !m.Available {
+						return "-"
+					}
+					if st.nodesCPUCap > 0 {
+						pct := int((m.TotalCPU * 100) / st.nodesCPUCap)
+						return fmt.Sprintf("%d%%", pct)
+					}
+					return kube.FormatCPUMilli(m.TotalCPU)
+				},
+				func(st *overviewStats) string {
+					m := a.metrics.Get()
+					if m == nil || !m.Available {
+						return ""
+					}
+					if st.nodesCPUCap > 0 {
+						return fmt.Sprintf("%s / %s", kube.FormatCPUMilli(m.TotalCPU), kube.FormatCPUMilli(st.nodesCPUCap))
+					}
+					return kube.FormatCPUMilli(m.TotalCPU)
+				},
+				func(st *overviewStats) s.Color {
+					m := a.metrics.Get()
+					if m != nil && st.nodesCPUCap > 0 {
+						pct := (m.TotalCPU * 100) / st.nodesCPUCap
+						if pct >= 85 {
+							return s.Palette.Danger
+						}
+						if pct >= 70 {
+							return s.Palette.Warning
+						}
+					}
+					return s.Palette.Success
+				},
+			)
+			metricCard(a.t("overview.card.memUsage"), sectionNodes,
+				func(st *overviewStats) string {
+					m := a.metrics.Get()
+					if m == nil || !m.Available {
+						return "-"
+					}
+					if st.nodesMemCap > 0 {
+						pct := int((m.TotalMem * 100) / st.nodesMemCap)
+						return fmt.Sprintf("%d%%", pct)
+					}
+					return kube.FormatMemoryBytes(m.TotalMem)
+				},
+				func(st *overviewStats) string {
+					m := a.metrics.Get()
+					if m == nil || !m.Available {
+						return ""
+					}
+					if st.nodesMemCap > 0 {
+						return fmt.Sprintf("%s / %s", kube.FormatMemoryBytes(m.TotalMem), kube.FormatMemoryBytes(st.nodesMemCap))
+					}
+					return kube.FormatMemoryBytes(m.TotalMem)
+				},
+				func(st *overviewStats) s.Color {
+					m := a.metrics.Get()
+					if m != nil && st.nodesMemCap > 0 {
+						pct := (m.TotalMem * 100) / st.nodesMemCap
+						if pct >= 85 {
+							return s.Palette.Danger
+						}
+						if pct >= 70 {
+							return s.Palette.Warning
+						}
+					}
+					return s.Palette.Success
+				},
+			)
+		})
 
 		metricCard(a.t("overview.card.pods"), sectionPods,
 			func(st *overviewStats) string { return fmt.Sprintf("%d", st.podsTotal) },

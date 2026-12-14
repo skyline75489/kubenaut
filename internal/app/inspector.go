@@ -69,9 +69,12 @@ func isCodeEditorInspectorTab(kind string, tab int) bool {
 
 func isDeletableKind(kind string) bool {
 	switch kind {
-	case "Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Service", "Ingress",
+	case "Pod", "Deployment", "ReplicaSet", "StatefulSet", "DaemonSet", "Job", "CronJob",
+		"HorizontalPodAutoscaler", "HPA", "PodDisruptionBudget", "PDB",
+		"Service", "Ingress",
 		"Gateway", "GatewayClass", "HTTPRoute", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute",
-		"PVC", "ConfigMap", "Secret":
+		"PVC", "PersistentVolumeClaim", "PV", "PersistentVolume", "StorageClass",
+		"ConfigMap", "Secret":
 		return true
 	}
 	return false
@@ -499,6 +502,12 @@ func (a *App) kubeInspectorBody() {
 						a.confirmRestartWorkload(cur.Kind, cur.Namespace, cur.Name)
 					})
 					hasTop = true
+				case "ReplicaSet":
+					m.Item(a.t("insp.scale")).OnClick(func() {
+						cur := a.inspector.Peek()
+						a.openScaleModal(cur.Kind, cur.Namespace, cur.Name, cur.Replicas)
+					})
+					hasTop = true
 				case "DaemonSet":
 					m.Item(a.t("insp.restart")).OnClick(func() {
 						cur := a.inspector.Peek()
@@ -644,6 +653,7 @@ func (a *App) kubeInspectorBody() {
 
 			ui.Spacer()
 
+			inspIconButton(iconDownload, a.t("insp.saveLogs"), a.t("insp.saveLogsTip"), a.savePodLogsToFile)
 			inspIconButton(iconRefresh, a.t("insp.reload"), a.t("insp.reload"), a.loadPodLogs)
 
 			ui.Button("").
@@ -681,6 +691,7 @@ func (a *App) kubeInspectorBody() {
 							a.loadPodLogs()
 						})
 					m.Separator()
+					m.Item(a.t("insp.saveLogs")).OnClick(a.savePodLogsToFile)
 					m.Item(a.t("insp.reload")).OnClick(a.loadPodLogs)
 					m.Item(a.t("insp.clear")).OnClick(a.clearPodLogs)
 				}, ui.PopoverMenuButtonOptions{

@@ -190,7 +190,6 @@ func (a *App) helmReposView() {
 			ui.MenuButton(a.t("btn.quickAddRepo"), func(m *ui.Menu) {
 				presets := []struct{ name, url string }{
 					{"bitnami", "https://charts.bitnami.com/bitnami"},
-					{"ingress-nginx", "https://kubernetes.github.io/ingress-nginx"},
 					{"prometheus-community", "https://prometheus-community.github.io/helm-charts"},
 					{"grafana", "https://grafana.github.io/helm-charts"},
 					{"jetstack", "https://charts.jetstack.io"},

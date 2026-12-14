@@ -435,6 +435,27 @@ func (a *App) sidebarView() {
 							}
 							return cnt
 						}))
+						navBtn(sectionReplicaSets, a.t("nav.replicasets"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.ReplicaSets)
+								}
+								cnt := 0
+								for _, rs := range sn.ReplicaSets {
+									if idx.matchesNS(rs.Namespace) {
+										cnt++
+									}
+								}
+								return cnt
+							}
+							cnt := 0
+							for _, rs := range sn.ReplicaSets {
+								if idx.matchReplicaSet(rs) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
 						navBtn(sectionStatefulSets, a.t("nav.statefulsets"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
 							if !idx.q.HasScope() {
 								if idx.ns == "" {
@@ -514,6 +535,48 @@ func (a *App) sidebarView() {
 							cnt := 0
 							for _, cj := range sn.CronJobs {
 								if idx.matchCronJob(cj) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionHPAs, a.t("nav.hpas"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.HPAs)
+								}
+								cnt := 0
+								for _, h := range sn.HPAs {
+									if idx.matchesNS(h.Namespace) {
+										cnt++
+									}
+								}
+								return cnt
+							}
+							cnt := 0
+							for _, h := range sn.HPAs {
+								if idx.matchHPA(h) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionPDBs, a.t("nav.pdbs"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.PDBs)
+								}
+								cnt := 0
+								for _, p := range sn.PDBs {
+									if idx.matchesNS(p.Namespace) {
+										cnt++
+									}
+								}
+								return cnt
+							}
+							cnt := 0
+							for _, p := range sn.PDBs {
+								if idx.matchPDB(p) {
 									cnt++
 								}
 							}
@@ -619,6 +682,24 @@ func (a *App) sidebarView() {
 								}
 							}
 							return cnt
+						}))
+						navBtn(sectionPVs, a.t("nav.pvs"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								return len(sn.PVs)
+							}
+							cnt := 0
+							for _, pv := range sn.PVs {
+								if idx.matchPV(pv) {
+									cnt++
+								}
+							}
+							return cnt
+						}))
+						navBtn(sectionStorageClasses, a.t("nav.storageclasses"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								return len(sn.StorageClasses)
+							}
+							return 0
 						}))
 
 						ui.Text(a.t("nav.group.config")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
@@ -939,15 +1020,20 @@ func (a *App) mainSectionHost() {
 				ui.Show(func() bool { return a.section.Get() == sectionCRDs }, a.crdsView)
 				ui.Show(func() bool { return a.section.Get() == sectionPods }, a.podsView)
 				ui.Show(func() bool { return a.section.Get() == sectionDeployments }, a.deploymentsView)
+				ui.Show(func() bool { return a.section.Get() == sectionReplicaSets }, a.replicaSetsView)
 				ui.Show(func() bool { return a.section.Get() == sectionStatefulSets }, a.statefulSetsView)
 				ui.Show(func() bool { return a.section.Get() == sectionDaemonSets }, a.daemonSetsView)
 				ui.Show(func() bool { return a.section.Get() == sectionJobs }, a.jobsView)
 				ui.Show(func() bool { return a.section.Get() == sectionCronJobs }, a.cronJobsView)
+				ui.Show(func() bool { return a.section.Get() == sectionHPAs }, a.hpasView)
+				ui.Show(func() bool { return a.section.Get() == sectionPDBs }, a.pdbsView)
 				ui.Show(func() bool { return a.section.Get() == sectionServices }, a.servicesView)
 				ui.Show(func() bool { return a.section.Get() == sectionIngresses }, a.ingressesView)
 				ui.Show(func() bool { return a.section.Get() == sectionGateways }, a.gatewaysView)
 				ui.Show(func() bool { return a.section.Get() == sectionPortForwards }, a.portForwardsView)
 				ui.Show(func() bool { return a.section.Get() == sectionPVCs }, a.pvcsView)
+				ui.Show(func() bool { return a.section.Get() == sectionPVs }, a.pvsView)
+				ui.Show(func() bool { return a.section.Get() == sectionStorageClasses }, a.storageClassesView)
 				ui.Show(func() bool { return a.section.Get() == sectionConfigMaps }, a.configMapsView)
 				ui.Show(func() bool { return a.section.Get() == sectionSecrets }, a.secretsView)
 				ui.Show(func() bool { return a.section.Get() == sectionHelmReleases }, a.helmReleasesView)

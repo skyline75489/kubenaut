@@ -2941,3 +2941,116 @@ func TestResourceMutationsConfirmDialogsAndCopyHelpers(t *testing.T) {
 		t.Fatalf("untracked signal reads: %v", untracked)
 	}
 }
+
+func TestMetricsViewsExtraResourcesAndSaveLogs(t *testing.T) {
+	a := New(nil, nil)
+	a.autoRefresh.Set(false)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "prod"},
+		Nodes: []kube.NodeItem{
+			{Name: "node-1", Status: "Ready", Roles: "worker", CPU: "4", Memory: "16.0 Gi", Age: "5d"},
+		},
+		Pods: []kube.PodItem{
+			{Name: "web-0", Namespace: "prod", Status: "Running", Ready: "1/1", ReadyCount: 1, TotalCount: 1, NodeName: "node-1", ContainersCSV: "web", Age: "1h"},
+			{Name: "api-0", Namespace: "prod", Status: "Running", Ready: "1/1", ReadyCount: 1, TotalCount: 1, NodeName: "node-1", ContainersCSV: "api", Age: "2h"},
+		},
+		ReplicaSets: []kube.ReplicaSetItem{
+			{Name: "web-rs", Namespace: "prod", DesiredReplicas: 2, CurrentReplicas: 2, ReadyReplicas: 2, Ready: "2/2", OwnerKind: "Deployment", OwnerName: "web", Age: "1h"},
+		},
+		HPAs: []kube.HPAItem{
+			{Name: "web-hpa", Namespace: "prod", Target: "Deployment/web", TargetKind: "Deployment", TargetName: "web", MinReplicas: 2, MaxReplicas: 8, Replicas: 3, Targets: "cpu: 50%/80%", Age: "1h"},
+		},
+		PDBs: []kube.PDBItem{
+			{Name: "web-pdb", Namespace: "prod", MinAvailable: "2", MaxUnavailable: "-", AllowedDisruptions: 1, CurrentHealthy: 3, DesiredHealthy: 2, ExpectedPods: 3, Age: "1h"},
+		},
+		PVs: []kube.PVItem{
+			{Name: "pv-data", Status: "Bound", Capacity: "20Gi", AccessModes: "RWO", ReclaimPolicy: "Retain", StorageClass: "fast-ssd", Claim: "prod/data-pvc", Age: "3d"},
+		},
+		StorageClasses: []kube.StorageClassItem{
+			{Name: "fast-ssd", Provisioner: "rancher.io/local-path", ReclaimPolicy: "Delete", VolumeBindingMode: "WaitForFirstConsumer", AllowVolumeExpansion: true, IsDefault: true, Age: "10d"},
+		},
+	})
+	a.metrics.Set(&kube.MetricsSnapshot{
+		Available: true,
+		Nodes: map[string]kube.NodeMetric{
+			"node-1": {CPUMilli: 1000, MemBytes: 4 * 1024 * 1024 * 1024, CPUDisplay: "1.00", MemDisplay: "4.0 Gi"},
+		},
+		Pods: map[string]kube.PodMetric{
+			"prod/web-0": {CPUMilli: 250, MemBytes: 256 * 1024 * 1024, CPUDisplay: "250m", MemDisplay: "256 Mi"},
+			"prod/api-0": {CPUMilli: 50, MemBytes: 64 * 1024 * 1024, CPUDisplay: "50m", MemDisplay: "64 Mi"},
+		},
+		TotalCPU: 1000,
+		TotalMem: 4 * 1024 * 1024 * 1024,
+	})
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+
+	hasText := func(needle string) bool {
+		_, ok := tester.Find(needle)
+		return ok
+	}
+
+	// 1. Overview shows live CPU & Memory Usage cards (25% of 4 cores / 16 Gi)
+	if !hasText("CPU USAGE") || !hasText("MEMORY USAGE") || !hasText("25%") {
+		t.Fatalf("expected Overview to render live CPU & Memory Usage cards")
+	}
+
+	// 2. Nodes view shows live usage / capacity
+	a.selectSection(sectionNodes)
+	tester.Frame()
+	if !hasText("1.00 / 4") || !hasText("4.0 Gi / 16.0 Gi") {
+		t.Fatalf("expected Nodes table to display live usage / capacity")
+	}
+
+	// 3. Pods view shows live CPU & Memory columns and sorts by CPU cleanly
+	a.selectSection(sectionPods)
+	a.podSort.Set(ui.SortOrder{Column: "cpu", Descending: true})
+	tester.Frame()
+	if !hasText("250m") || !hasText("256 Mi") {
+		t.Fatalf("expected Pods table to display live CPU & Memory metrics")
+	}
+
+	// 4. All 5 new resource views render their items cleanly
+	for _, tc := range []struct {
+		sec  int
+		want string
+	}{
+		{sectionReplicaSets, "web-rs"},
+		{sectionHPAs, "web-hpa"},
+		{sectionPDBs, "web-pdb"},
+		{sectionPVs, "pv-data"},
+		{sectionStorageClasses, "fast-ssd"},
+	} {
+		a.selectSection(tc.sec)
+		tester.Frame()
+		if !hasText(tc.want) {
+			t.Fatalf("expected section %d to render %q", tc.sec, tc.want)
+		}
+	}
+
+	// 5. One-click Save Pod Logs helpers + toolbar button
+	fn := defaultPodLogFilename("prod", "web-0", "web", time.Date(2026, 12, 14, 18, 30, 0, 0, time.UTC))
+	if fn != "prod-web-0-web-20261214-183000.log" {
+		t.Fatalf("unexpected defaultPodLogFilename: %q", fn)
+	}
+	outPath := filepath.Join(t.TempDir(), "sub", fn)
+	if err := writePodLogsFile(outPath, "line1\nline2\n"); err != nil {
+		t.Fatalf("writePodLogsFile failed: %v", err)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil || string(raw) != "line1\nline2\n" {
+		t.Fatalf("saved log mismatch: %q, %v", string(raw), err)
+	}
+
+	a.openInspector("Pod", "prod", "web-0", `{"kind":"Pod","metadata":{"name":"web-0","namespace":"prod"}}`, []string{"web"}, 0)
+	a.inspTab.Set(podTabLogs)
+	tester.Frame()
+	a.closeInspector()
+	tester.Frame()
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}

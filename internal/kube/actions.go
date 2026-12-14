@@ -231,6 +231,8 @@ func (c *Client) ScaleWorkload(ctx context.Context, kind, namespace, name string
 	switch kind {
 	case "Deployment":
 		plural = "deployments"
+	case "ReplicaSet":
+		plural = "replicasets"
 	case "StatefulSet":
 		plural = "statefulsets"
 	default:
@@ -399,6 +401,8 @@ func resourceAPIPath(kind, namespace, name string) (string, error) {
 		return fmt.Sprintf("/api/v1/namespaces/%s/pods/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
 	case "Deployment":
 		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/deployments/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
+	case "ReplicaSet":
+		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/replicasets/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
 	case "StatefulSet":
 		return fmt.Sprintf("/apis/apps/v1/namespaces/%s/statefulsets/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
 	case "DaemonSet":
@@ -407,6 +411,10 @@ func resourceAPIPath(kind, namespace, name string) (string, error) {
 		return fmt.Sprintf("/apis/batch/v1/namespaces/%s/jobs/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
 	case "CronJob":
 		return fmt.Sprintf("/apis/batch/v1/namespaces/%s/cronjobs/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
+	case "HPA", "HorizontalPodAutoscaler":
+		return fmt.Sprintf("/apis/autoscaling/v2/namespaces/%s/horizontalpodautoscalers/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
+	case "PDB", "PodDisruptionBudget":
+		return fmt.Sprintf("/apis/policy/v1/namespaces/%s/poddisruptionbudgets/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
 	case "Service":
 		return fmt.Sprintf("/api/v1/namespaces/%s/services/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
 	case "Ingress":
@@ -427,6 +435,10 @@ func resourceAPIPath(kind, namespace, name string) (string, error) {
 		return fmt.Sprintf("/apis/gateway.networking.k8s.io/v1alpha2/namespaces/%s/udproutes/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
 	case "PVC", "PersistentVolumeClaim":
 		return fmt.Sprintf("/api/v1/namespaces/%s/persistentvolumeclaims/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
+	case "PV", "PersistentVolume":
+		return fmt.Sprintf("/api/v1/persistentvolumes/%s", url.PathEscape(name)), nil
+	case "StorageClass":
+		return fmt.Sprintf("/apis/storage.k8s.io/v1/storageclasses/%s", url.PathEscape(name)), nil
 	case "ConfigMap":
 		return fmt.Sprintf("/api/v1/namespaces/%s/configmaps/%s", url.PathEscape(namespace), url.PathEscape(name)), nil
 	case "Secret":

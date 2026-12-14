@@ -146,10 +146,13 @@ func cloneSnapshotForEmit(src *ClusterSnapshot, nsSet map[string]struct{}, synci
 		Nodes:               src.Nodes,
 		Pods:                src.Pods,
 		Deployments:         src.Deployments,
+		ReplicaSets:         src.ReplicaSets,
 		StatefulSets:        src.StatefulSets,
 		DaemonSets:          src.DaemonSets,
 		Jobs:                src.Jobs,
 		CronJobs:            src.CronJobs,
+		HPAs:                src.HPAs,
+		PDBs:                src.PDBs,
 		Services:            src.Services,
 		Ingresses:           src.Ingresses,
 		Gateways:            src.Gateways,
@@ -157,6 +160,8 @@ func cloneSnapshotForEmit(src *ClusterSnapshot, nsSet map[string]struct{}, synci
 		GatewayClasses:      src.GatewayClasses,
 		GatewayAPIInstalled: src.GatewayAPIInstalled,
 		PVCs:                src.PVCs,
+		PVs:                 src.PVs,
+		StorageClasses:      src.StorageClasses,
 		ConfigMaps:          src.ConfigMaps,
 		Secrets:             src.Secrets,
 		CRDs:                src.CRDs,
@@ -457,6 +462,70 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 			mu.Lock()
 			snap.Events = evts
 			snap.ResourceVersions["events"] = rv
+			mu.Unlock()
+		},
+		func() {
+			rss, rv, err := c.fetchReplicaSets(ctx)
+			if err != nil {
+				return
+			}
+			recordOK()
+			mu.Lock()
+			snap.ReplicaSets = rss
+			snap.ResourceVersions["replicasets"] = rv
+			for _, rs := range rss {
+				addNS(rs.Namespace)
+			}
+			mu.Unlock()
+		},
+		func() {
+			hpas, rv, err := c.fetchHPAs(ctx)
+			if err != nil {
+				return
+			}
+			recordOK()
+			mu.Lock()
+			snap.HPAs = hpas
+			snap.ResourceVersions["hpas"] = rv
+			for _, h := range hpas {
+				addNS(h.Namespace)
+			}
+			mu.Unlock()
+		},
+		func() {
+			pdbs, rv, err := c.fetchPDBs(ctx)
+			if err != nil {
+				return
+			}
+			recordOK()
+			mu.Lock()
+			snap.PDBs = pdbs
+			snap.ResourceVersions["pdbs"] = rv
+			for _, p := range pdbs {
+				addNS(p.Namespace)
+			}
+			mu.Unlock()
+		},
+		func() {
+			pvs, rv, err := c.fetchPVs(ctx)
+			if err != nil {
+				return
+			}
+			recordOK()
+			mu.Lock()
+			snap.PVs = pvs
+			snap.ResourceVersions["pvs"] = rv
+			mu.Unlock()
+		},
+		func() {
+			scs, rv, err := c.fetchStorageClasses(ctx)
+			if err != nil {
+				return
+			}
+			recordOK()
+			mu.Lock()
+			snap.StorageClasses = scs
+			snap.ResourceVersions["storageclasses"] = rv
 			mu.Unlock()
 		},
 	}
@@ -1940,6 +2009,12 @@ func NormalizeEventKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "pvc":
 		return "PersistentVolumeClaim"
+	case "pv":
+		return "PersistentVolume"
+	case "hpa":
+		return "HorizontalPodAutoscaler"
+	case "pdb":
+		return "PodDisruptionBudget"
 	case "crd":
 		return "CustomResourceDefinition"
 	default:

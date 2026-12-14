@@ -231,6 +231,80 @@ type GatewayRouteItem struct {
 	RawJSON     string
 }
 
+type ReplicaSetItem struct {
+	Name            string
+	Namespace       string
+	DesiredReplicas int
+	CurrentReplicas int
+	ReadyReplicas   int
+	Ready           string
+	OwnerKind       string
+	OwnerName       string
+	SelectorKV      string
+	HelmRelease     string
+	CreatedAt       time.Time
+	Age             string
+	RawJSON         string
+}
+
+type HPAItem struct {
+	Name        string
+	Namespace   string
+	Target      string // e.g. "Deployment/web"
+	TargetKind  string
+	TargetName  string
+	MinReplicas int
+	MaxReplicas int
+	Replicas    int
+	Targets     string // e.g. "cpu: 45%/80%"
+	HelmRelease string
+	CreatedAt   time.Time
+	Age         string
+	RawJSON     string
+}
+
+type PDBItem struct {
+	Name               string
+	Namespace          string
+	MinAvailable       string
+	MaxUnavailable     string
+	AllowedDisruptions int
+	CurrentHealthy     int
+	DesiredHealthy     int
+	ExpectedPods       int
+	SelectorKV         string
+	HelmRelease        string
+	CreatedAt          time.Time
+	Age                string
+	RawJSON            string
+}
+
+type PVItem struct {
+	Name          string
+	Status        string
+	Capacity      string
+	AccessModes   string
+	ReclaimPolicy string
+	StorageClass  string
+	Claim         string // "namespace/name" or "-"
+	VolumeMode    string
+	CreatedAt     time.Time
+	Age           string
+	RawJSON       string
+}
+
+type StorageClassItem struct {
+	Name                 string
+	Provisioner          string
+	ReclaimPolicy        string
+	VolumeBindingMode    string
+	AllowVolumeExpansion bool
+	IsDefault            bool
+	CreatedAt            time.Time
+	Age                  string
+	RawJSON              string
+}
+
 type PVCItem struct {
 	Name         string
 	Namespace    string
@@ -357,16 +431,21 @@ type SnapshotGens struct {
 	Nodes          uint64
 	Pods           uint64
 	Deployments    uint64
+	ReplicaSets    uint64
 	StatefulSets   uint64
 	DaemonSets     uint64
 	Jobs           uint64
 	CronJobs       uint64
+	HPAs           uint64
+	PDBs           uint64
 	Services       uint64
 	Ingresses      uint64
 	Gateways       uint64
 	GatewayRoutes  uint64
 	GatewayClasses uint64
 	PVCs           uint64
+	PVs            uint64
+	StorageClasses uint64
 	ConfigMaps     uint64
 	Secrets        uint64
 	CRDs           uint64
@@ -378,10 +457,13 @@ type ClusterSnapshot struct {
 	Nodes               []NodeItem
 	Pods                []PodItem
 	Deployments         []DeploymentItem
+	ReplicaSets         []ReplicaSetItem
 	StatefulSets        []StatefulSetItem
 	DaemonSets          []DaemonSetItem
 	Jobs                []JobItem
 	CronJobs            []CronJobItem
+	HPAs                []HPAItem
+	PDBs                []PDBItem
 	Services            []ServiceItem
 	Ingresses           []IngressItem
 	Gateways            []GatewayItem
@@ -390,6 +472,8 @@ type ClusterSnapshot struct {
 	GatewayAPIInstalled bool
 	GatewayAPIVersions  map[string]string
 	PVCs                []PVCItem
+	PVs                 []PVItem
+	StorageClasses      []StorageClassItem
 	ConfigMaps          []ConfigMapItem
 	Secrets             []SecretItem
 	CRDs                []CRDItem

@@ -120,6 +120,9 @@ type App struct {
 
 	// Cluster & Helm data
 	snapshot        *ui.Signal[*kube.ClusterSnapshot]
+	metrics         *ui.Signal[*kube.MetricsSnapshot]
+	metricsMu       sync.Mutex
+	metricsFetching bool
 	helmReleases    *ui.Signal[*[]helm.ReleaseItem]
 	helmListLoading *ui.Signal[bool]
 	helmErr         *ui.Signal[string]
@@ -139,6 +142,8 @@ type App struct {
 	podSel   *ui.Signal[string]
 	depSort  *ui.Signal[ui.SortOrder]
 	depSel   *ui.Signal[string]
+	rsSort   *ui.Signal[ui.SortOrder]
+	rsSel    *ui.Signal[string]
 	stsSort  *ui.Signal[ui.SortOrder]
 	stsSel   *ui.Signal[string]
 	dsSort   *ui.Signal[ui.SortOrder]
@@ -147,6 +152,10 @@ type App struct {
 	jobSel   *ui.Signal[string]
 	cjSort   *ui.Signal[ui.SortOrder]
 	cjSel    *ui.Signal[string]
+	hpaSort  *ui.Signal[ui.SortOrder]
+	hpaSel   *ui.Signal[string]
+	pdbSort  *ui.Signal[ui.SortOrder]
+	pdbSel   *ui.Signal[string]
 	svcSort  *ui.Signal[ui.SortOrder]
 	svcSel   *ui.Signal[string]
 	ingSort     *ui.Signal[ui.SortOrder]
@@ -161,6 +170,10 @@ type App struct {
 	gwClassSel  *ui.Signal[string]
 	pvcSort     *ui.Signal[ui.SortOrder]
 	pvcSel   *ui.Signal[string]
+	pvSort   *ui.Signal[ui.SortOrder]
+	pvSel    *ui.Signal[string]
+	scSort   *ui.Signal[ui.SortOrder]
+	scSel    *ui.Signal[string]
 	cmSort   *ui.Signal[ui.SortOrder]
 	cmSel    *ui.Signal[string]
 	secSort  *ui.Signal[ui.SortOrder]
@@ -379,6 +392,7 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		extEditErr:      ui.NewSignal(""),
 
 		snapshot:        ui.NewSignal(&kube.ClusterSnapshot{Namespaces: []string{"All Namespaces"}}),
+		metrics:         ui.NewSignal(&kube.MetricsSnapshot{}),
 		helmReleases:    ui.NewSignal(&emptyRels),
 		helmListLoading: ui.NewSignal(false),
 		helmErr:         ui.NewSignal(""),
@@ -392,6 +406,8 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		podSel:   ui.NewSignal(""),
 		depSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
 		depSel:   ui.NewSignal(""),
+		rsSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
+		rsSel:    ui.NewSignal(""),
 		stsSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
 		stsSel:   ui.NewSignal(""),
 		dsSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
@@ -400,6 +416,10 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		jobSel:   ui.NewSignal(""),
 		cjSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
 		cjSel:    ui.NewSignal(""),
+		hpaSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
+		hpaSel:   ui.NewSignal(""),
+		pdbSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
+		pdbSel:   ui.NewSignal(""),
 		svcSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
 		svcSel:   ui.NewSignal(""),
 		ingSort:     ui.NewSignal(ui.SortOrder{Column: "name"}),
@@ -414,6 +434,10 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		gwClassSel:  ui.NewSignal(""),
 		pvcSort:     ui.NewSignal(ui.SortOrder{Column: "name"}),
 		pvcSel:   ui.NewSignal(""),
+		pvSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
+		pvSel:    ui.NewSignal(""),
+		scSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
+		scSel:    ui.NewSignal(""),
 		cmSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
 		cmSel:    ui.NewSignal(""),
 		secSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
@@ -896,6 +920,70 @@ func (a *App) startWatchers() {
 		}
 	})
 	go hub.Run(ctx)
+	go a.runMetricsPoller(ctx, gen)
+}
+
+func (a *App) refreshMetricsAsync() {
+	if a.client == nil {
+		return
+	}
+	gen := a.contextGen.Load()
+	client := a.client
+	a.metricsMu.Lock()
+	if a.metricsFetching {
+		a.metricsMu.Unlock()
+		return
+	}
+	a.metricsFetching = true
+	a.metricsMu.Unlock()
+
+	go func() {
+		defer func() {
+			a.metricsMu.Lock()
+			a.metricsFetching = false
+			a.metricsMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		m := client.FetchMetrics(ctx)
+		if ctx.Err() != nil || a.contextGen.Load() != gen {
+			return
+		}
+		mCopy := m
+		a.postUI(func() {
+			if a.contextGen.Load() != gen {
+				return
+			}
+			a.metrics.Set(&mCopy)
+		})
+	}()
+}
+
+// runMetricsPoller refreshes CPU/Memory metrics every 15s only when live watch is
+// enabled, metrics-server is supported, and the user is on a metrics-consuming view
+// (Overview, Nodes, or Pods), avoiding any background overhead on large clusters.
+func (a *App) runMetricsPoller(ctx context.Context, gen uint64) {
+	a.refreshMetricsAsync()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if a.contextGen.Load() != gen || !a.autoRefresh.Peek() {
+				continue
+			}
+			if cur := a.metrics.Peek(); cur != nil && cur.Unsupported {
+				continue
+			}
+			sec := a.section.Peek()
+			if sec != sectionOverview && sec != sectionNodes && sec != sectionPods {
+				continue
+			}
+			a.refreshMetricsAsync()
+		}
+	}
 }
 
 func (a *App) stopWatchers() {
@@ -1113,8 +1201,9 @@ func (a *App) Refresh() {
 		}
 	})
 
-	// Fetch Helm releases independently in parallel so slow Helm secrets never block Kubernetes resources.
+	// Fetch Helm releases and live CPU/Memory metrics independently in parallel so they never block core K8s resources.
 	a.refreshHelmAsync()
+	a.refreshMetricsAsync()
 
 	go func() {
 		defer func() {

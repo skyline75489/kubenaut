@@ -1224,3 +1224,168 @@ func TestWatchHubApplyAllResourceEvents(t *testing.T) {
 		t.Fatalf("expected CoW generations to advance for all watched resource types: %+v", snap.Gens)
 	}
 }
+
+func TestMetricsParsingAndFetch(t *testing.T) {
+	if got := ParseCPUQuantity("250m"); got != 250 {
+		t.Fatalf("ParseCPUQuantity(250m) = %d", got)
+	}
+	if got := ParseCPUQuantity("125000000n"); got != 125 {
+		t.Fatalf("ParseCPUQuantity(125000000n) = %d", got)
+	}
+	if got := ParseCPUQuantity("50000u"); got != 50 {
+		t.Fatalf("ParseCPUQuantity(50000u) = %d", got)
+	}
+	if got := ParseCPUQuantity("4"); got != 4000 {
+		t.Fatalf("ParseCPUQuantity(4) = %d", got)
+	}
+	if got := ParseCPUQuantity("0.5"); got != 500 {
+		t.Fatalf("ParseCPUQuantity(0.5) = %d", got)
+	}
+	if got := FormatCPUMilli(245); got != "245m" {
+		t.Fatalf("FormatCPUMilli(245) = %q", got)
+	}
+	if got := FormatCPUMilli(1500); got != "1.50" {
+		t.Fatalf("FormatCPUMilli(1500) = %q", got)
+	}
+
+	if got := ParseMemoryQuantity("512Mi"); got != 512*1024*1024 {
+		t.Fatalf("ParseMemoryQuantity(512Mi) = %d", got)
+	}
+	if got := ParseMemoryQuantity("2Gi"); got != 2*1024*1024*1024 {
+		t.Fatalf("ParseMemoryQuantity(2Gi) = %d", got)
+	}
+	if got := ParseMemoryQuantity("16.0 Gi"); got != 16*1024*1024*1024 {
+		t.Fatalf("ParseMemoryQuantity(16.0 Gi) = %d", got)
+	}
+	if got := FormatMemoryBytes(2 * 1024 * 1024 * 1024); got != "2.0 Gi" {
+		t.Fatalf("FormatMemoryBytes(2Gi) = %q", got)
+	}
+
+	// 1. Live metrics-server mock serving GA metrics.k8s.io/v1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/metrics.k8s.io/v1/nodes":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"node-1"},"usage":{"cpu":"500m","memory":"2048Mi"}}]}`))
+		case "/apis/metrics.k8s.io/v1/pods":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"web-0","namespace":"prod"},"containers":[{"usage":{"cpu":"100m","memory":"128Mi"}},{"usage":{"cpu":"50m","memory":"64Mi"}}]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cli := &Client{Server: srv.URL, httpClient: srv.Client()}
+	ms := cli.FetchMetrics(context.Background())
+	if !ms.Available || ms.Unsupported || cli.metricsAPIVer != "v1" {
+		t.Fatalf("expected Available=true with v1 cached, got %+v (ver=%q)", ms, cli.metricsAPIVer)
+	}
+	if nm := ms.Nodes["node-1"]; nm.CPUMilli != 500 || nm.CPUDisplay != "500m" || nm.MemDisplay != "2.0 Gi" {
+		t.Fatalf("unexpected node metric: %+v", nm)
+	}
+	if pm := ms.Pods["prod/web-0"]; pm.CPUMilli != 150 || pm.CPUDisplay != "150m" || pm.MemDisplay != "192 Mi" {
+		t.Fatalf("unexpected aggregated pod metric: %+v", pm)
+	}
+	if ms.TotalCPU != 500 || ms.TotalMem != 2048*1024*1024 {
+		t.Fatalf("unexpected totals: cpu=%d mem=%d", ms.TotalCPU, ms.TotalMem)
+	}
+
+	// 2. Older cluster serving only metrics.k8s.io/v1beta1 falls back & caches v1beta1
+	srvBeta := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/metrics.k8s.io/v1beta1/nodes":
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"legacy-1"},"usage":{"cpu":"250m","memory":"1024Mi"}}]}`))
+		case "/apis/metrics.k8s.io/v1beta1/pods":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srvBeta.Close()
+	cliBeta := &Client{Server: srvBeta.URL, httpClient: srvBeta.Client()}
+	msBeta := cliBeta.FetchMetrics(context.Background())
+	if !msBeta.Available || cliBeta.metricsAPIVer != "v1beta1" || msBeta.TotalCPU != 250 {
+		t.Fatalf("expected v1beta1 fallback to succeed, got %+v (ver=%q)", msBeta, cliBeta.metricsAPIVer)
+	}
+
+	// 3. Missing metrics-server (404 on both v1 and v1beta1) sets Unsupported=true for clean backoff
+	srv404 := httptest.NewServer(http.NotFoundHandler())
+	defer srv404.Close()
+	cli404 := &Client{Server: srv404.URL, httpClient: srv404.Client()}
+	ms404 := cli404.FetchMetrics(context.Background())
+	if ms404.Available || !ms404.Unsupported {
+		t.Fatalf("expected Available=false Unsupported=true on 404, got %+v", ms404)
+	}
+}
+
+func TestExtraResourcesDecodeAndWatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/apps/v1/replicasets":
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"10"},"items":[{"metadata":{"name":"web-abc","namespace":"prod","ownerReferences":[{"kind":"Deployment","name":"web","controller":true}]},"spec":{"replicas":3,"selector":{"matchLabels":{"app":"web"}}},"status":{"replicas":3,"readyReplicas":2}}]}`))
+		case "/apis/autoscaling/v2/horizontalpodautoscalers":
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"11"},"items":[{"metadata":{"name":"web-hpa","namespace":"prod"},"spec":{"scaleTargetRef":{"kind":"Deployment","name":"web"},"minReplicas":2,"maxReplicas":10,"metrics":[{"type":"Resource","resource":{"name":"cpu","target":{"type":"Utilization","averageUtilization":80}}}]},"status":{"currentReplicas":3,"currentMetrics":[{"type":"Resource","resource":{"name":"cpu","current":{"averageUtilization":45}}}]}}]}`))
+		case "/apis/policy/v1/poddisruptionbudgets":
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"12"},"items":[{"metadata":{"name":"web-pdb","namespace":"prod"},"spec":{"minAvailable":2,"selector":{"matchLabels":{"app":"web"}}},"status":{"disruptionsAllowed":1,"currentHealthy":3,"desiredHealthy":2,"expectedPods":3}}]}`))
+		case "/api/v1/persistentvolumes":
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"13"},"items":[{"metadata":{"name":"pv-data-0"},"spec":{"capacity":{"storage":"20Gi"},"accessModes":["ReadWriteOnce"],"persistentVolumeReclaimPolicy":"Retain","storageClassName":"fast-ssd","claimRef":{"namespace":"prod","name":"data-pvc"}},"status":{"phase":"Bound"}}]}`))
+		case "/apis/storage.k8s.io/v1/storageclasses":
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"14"},"items":[{"metadata":{"name":"fast-ssd","annotations":{"storageclass.kubernetes.io/is-default-class":"true"}},"provisioner":"rancher.io/local-path","reclaimPolicy":"Delete","volumeBindingMode":"WaitForFirstConsumer","allowVolumeExpansion":true}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"1"},"items":[]}`))
+		}
+	}))
+	defer srv.Close()
+
+	cli := &Client{Server: srv.URL, httpClient: srv.Client()}
+	snap := cli.FetchSnapshot(context.Background())
+
+	if len(snap.ReplicaSets) != 1 || snap.ReplicaSets[0].Ready != "2/3" || snap.ReplicaSets[0].OwnerName != "web" {
+		t.Fatalf("unexpected ReplicaSets: %+v", snap.ReplicaSets)
+	}
+	if len(snap.HPAs) != 1 || snap.HPAs[0].Target != "Deployment/web" || snap.HPAs[0].Targets != "cpu: 45%/80%" {
+		t.Fatalf("unexpected HPAs: %+v", snap.HPAs)
+	}
+	if len(snap.PDBs) != 1 || snap.PDBs[0].MinAvailable != "2" || snap.PDBs[0].AllowedDisruptions != 1 {
+		t.Fatalf("unexpected PDBs: %+v", snap.PDBs)
+	}
+	if len(snap.PVs) != 1 || snap.PVs[0].AccessModes != "RWO" || snap.PVs[0].Claim != "prod/data-pvc" {
+		t.Fatalf("unexpected PVs: %+v", snap.PVs)
+	}
+	if len(snap.StorageClasses) != 1 || !snap.StorageClasses[0].IsDefault || !snap.StorageClasses[0].AllowVolumeExpansion {
+		t.Fatalf("unexpected StorageClasses: %+v", snap.StorageClasses)
+	}
+
+	// Verify WatchHub apply + delete + CoW generations
+	hub := NewWatchHub(cli, nil, nil, nil)
+	hub.SyncSnapshot(snap)
+	hub.applyReplicaSetEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"prod","name":"web-abc"}}`))
+	hub.applyHPAEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"prod","name":"web-hpa"}}`))
+	hub.applyPDBEvent("DELETED", json.RawMessage(`{"metadata":{"namespace":"prod","name":"web-pdb"}}`))
+	hub.applyPVEvent("DELETED", json.RawMessage(`{"metadata":{"name":"pv-data-0"}}`))
+	hub.applyStorageClassEvent("DELETED", json.RawMessage(`{"metadata":{"name":"fast-ssd"}}`))
+	hub.mu.Lock()
+	after, _ := hub.cloneLocked(false)
+	hub.mu.Unlock()
+	if len(after.ReplicaSets) != 0 || len(after.HPAs) != 0 || len(after.PDBs) != 0 || len(after.PVs) != 0 {
+		t.Fatalf("expected watch deletions to clear extra resources")
+	}
+
+	// Verify resourceAPIPath for all 5 kinds
+	for _, tc := range []struct {
+		kind, ns, name, want string
+	}{
+		{"ReplicaSet", "prod", "rs1", "/apis/apps/v1/namespaces/prod/replicasets/rs1"},
+		{"HorizontalPodAutoscaler", "prod", "hpa1", "/apis/autoscaling/v2/namespaces/prod/horizontalpodautoscalers/hpa1"},
+		{"PodDisruptionBudget", "prod", "pdb1", "/apis/policy/v1/namespaces/prod/poddisruptionbudgets/pdb1"},
+		{"PersistentVolume", "", "pv1", "/api/v1/persistentvolumes/pv1"},
+		{"StorageClass", "", "sc1", "/apis/storage.k8s.io/v1/storageclasses/sc1"},
+	} {
+		got, err := resourceAPIPath(tc.kind, tc.ns, tc.name)
+		if err != nil || got != tc.want {
+			t.Fatalf("resourceAPIPath(%s) = %q, %v (want %q)", tc.kind, got, err, tc.want)
+		}
+	}
+}

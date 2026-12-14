@@ -1315,6 +1315,94 @@ func (idx *smartFilterIndex) matchPVC(pvc kube.PVCItem) bool {
 	return matchesTerms(idx.q.Terms, pvc.Name, pvc.Namespace, pvc.Status, pvc.Volume, pvc.StorageClass, pvc.Capacity)
 }
 
+func (idx *smartFilterIndex) matchReplicaSet(rs kube.ReplicaSetItem) bool {
+	if !idx.matchesNS(rs.Namespace) {
+		return false
+	}
+	if idx.q.HasScope() {
+		switch idx.q.ScopeKind {
+		case "deployment":
+			if rs.OwnerKind != "Deployment" || rs.OwnerName != idx.q.ScopeValue {
+				return false
+			}
+		case "helm":
+			if rs.HelmRelease != idx.q.ScopeValue {
+				return false
+			}
+		default:
+			if !idx.hasScopedPodMatchingSelector(rs.Namespace, rs.SelectorKV) {
+				return false
+			}
+		}
+	}
+	return matchesTerms(idx.q.Terms, rs.Name, rs.Namespace, rs.OwnerKind, rs.OwnerName, rs.Ready)
+}
+
+func (idx *smartFilterIndex) matchHPA(h kube.HPAItem) bool {
+	if !idx.matchesNS(h.Namespace) {
+		return false
+	}
+	if idx.q.HasScope() {
+		switch idx.q.ScopeKind {
+		case "deployment":
+			if !strings.EqualFold(h.TargetKind, "Deployment") || h.TargetName != idx.q.ScopeValue {
+				return false
+			}
+		case "statefulset":
+			if !strings.EqualFold(h.TargetKind, "StatefulSet") || h.TargetName != idx.q.ScopeValue {
+				return false
+			}
+		case "helm":
+			if h.HelmRelease != idx.q.ScopeValue {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return matchesTerms(idx.q.Terms, h.Name, h.Namespace, h.Target, h.Targets)
+}
+
+func (idx *smartFilterIndex) matchPDB(p kube.PDBItem) bool {
+	if !idx.matchesNS(p.Namespace) {
+		return false
+	}
+	if idx.q.HasScope() {
+		switch idx.q.ScopeKind {
+		case "helm":
+			if p.HelmRelease != idx.q.ScopeValue {
+				return false
+			}
+		default:
+			if !idx.hasScopedPodMatchingSelector(p.Namespace, p.SelectorKV) {
+				return false
+			}
+		}
+	}
+	return matchesTerms(idx.q.Terms, p.Name, p.Namespace, p.MinAvailable, p.MaxUnavailable)
+}
+
+func (idx *smartFilterIndex) matchPV(pv kube.PVItem) bool {
+	if idx.q.HasScope() {
+		switch idx.q.ScopeKind {
+		case "pvc":
+			if !strings.HasSuffix(pv.Claim, "/"+idx.q.ScopeValue) && pv.Claim != idx.q.ScopeValue {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return matchesTerms(idx.q.Terms, pv.Name, pv.Status, pv.Capacity, pv.AccessModes, pv.ReclaimPolicy, pv.StorageClass, pv.Claim)
+}
+
+func (idx *smartFilterIndex) matchStorageClass(sc kube.StorageClassItem) bool {
+	if idx.q.HasScope() {
+		return false
+	}
+	return matchesTerms(idx.q.Terms, sc.Name, sc.Provisioner, sc.ReclaimPolicy, sc.VolumeBindingMode)
+}
+
 func (idx *smartFilterIndex) matchConfigMap(cm kube.ConfigMapItem) bool {
 	if !idx.matchesNS(cm.Namespace) {
 		return false

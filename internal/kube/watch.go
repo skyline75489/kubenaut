@@ -175,16 +175,21 @@ type WatchHub struct {
 	nodes          watchList[NodeItem]
 	pods           watchList[PodItem]
 	deployments    watchList[DeploymentItem]
+	replicaSets    watchList[ReplicaSetItem]
 	statefulSets   watchList[StatefulSetItem]
 	daemonSets     watchList[DaemonSetItem]
 	jobs           watchList[JobItem]
 	cronJobs       watchList[CronJobItem]
+	hpas           watchList[HPAItem]
+	pdbs           watchList[PDBItem]
 	services       watchList[ServiceItem]
 	ingresses      watchList[IngressItem]
 	gateways       watchList[GatewayItem]
 	gatewayRoutes  watchList[GatewayRouteItem]
 	gatewayClasses watchList[GatewayClassItem]
 	pvcs           watchList[PVCItem]
+	pvs            watchList[PVItem]
+	storageClasses watchList[StorageClassItem]
 	configMaps     watchList[ConfigMapItem]
 	secrets        watchList[SecretItem]
 	crds           watchList[CRDItem]
@@ -212,16 +217,21 @@ func NewWatchHub(
 		nodes:            newWatchList(func(x NodeItem) string { return x.Name }),
 		pods:             newWatchList(func(x PodItem) string { return x.Namespace + "/" + x.Name }),
 		deployments:      newWatchList(func(x DeploymentItem) string { return x.Namespace + "/" + x.Name }),
+		replicaSets:      newWatchList(func(x ReplicaSetItem) string { return x.Namespace + "/" + x.Name }),
 		statefulSets:     newWatchList(func(x StatefulSetItem) string { return x.Namespace + "/" + x.Name }),
 		daemonSets:       newWatchList(func(x DaemonSetItem) string { return x.Namespace + "/" + x.Name }),
 		jobs:             newWatchList(func(x JobItem) string { return x.Namespace + "/" + x.Name }),
 		cronJobs:         newWatchList(func(x CronJobItem) string { return x.Namespace + "/" + x.Name }),
+		hpas:             newWatchList(func(x HPAItem) string { return x.Namespace + "/" + x.Name }),
+		pdbs:             newWatchList(func(x PDBItem) string { return x.Namespace + "/" + x.Name }),
 		services:         newWatchList(func(x ServiceItem) string { return x.Namespace + "/" + x.Name }),
 		ingresses:        newWatchList(func(x IngressItem) string { return x.Namespace + "/" + x.Name }),
 		gateways:         newWatchList(func(x GatewayItem) string { return x.Namespace + "/" + x.Name }),
 		gatewayRoutes:    newWatchList(func(x GatewayRouteItem) string { return x.Key }),
 		gatewayClasses:   newWatchList(func(x GatewayClassItem) string { return x.Name }),
 		pvcs:             newWatchList(func(x PVCItem) string { return x.Namespace + "/" + x.Name }),
+		pvs:              newWatchList(func(x PVItem) string { return x.Name }),
+		storageClasses:   newWatchList(func(x StorageClassItem) string { return x.Name }),
 		configMaps:       newWatchList(func(x ConfigMapItem) string { return x.Namespace + "/" + x.Name }),
 		secrets:          newWatchList(func(x SecretItem) string { return x.Namespace + "/" + x.Name }),
 		crds:             newWatchList(func(x CRDItem) string { return x.Name }),
@@ -257,16 +267,21 @@ func (w *WatchHub) SyncSnapshot(snap ClusterSnapshot) {
 	w.nodes.reset(snap.Nodes)
 	w.pods.reset(snap.Pods)
 	w.deployments.reset(snap.Deployments)
+	w.replicaSets.reset(snap.ReplicaSets)
 	w.statefulSets.reset(snap.StatefulSets)
 	w.daemonSets.reset(snap.DaemonSets)
 	w.jobs.reset(snap.Jobs)
 	w.cronJobs.reset(snap.CronJobs)
+	w.hpas.reset(snap.HPAs)
+	w.pdbs.reset(snap.PDBs)
 	w.services.reset(snap.Services)
 	w.ingresses.reset(snap.Ingresses)
 	w.gateways.reset(snap.Gateways)
 	w.gatewayRoutes.reset(snap.GatewayRoutes)
 	w.gatewayClasses.reset(snap.GatewayClasses)
 	w.pvcs.reset(snap.PVCs)
+	w.pvs.reset(snap.PVs)
+	w.storageClasses.reset(snap.StorageClasses)
 	w.configMaps.reset(snap.ConfigMaps)
 	w.secrets.reset(snap.Secrets)
 	w.crds.reset(snap.CRDs)
@@ -714,6 +729,105 @@ func (w *WatchHub) Run(ctx context.Context) {
 				})
 			}
 		}
+	}
+
+	for _, st := range []struct {
+		key      string
+		listPath string
+		relist   func(context.Context) (string, error)
+		apply    func(evType string, raw json.RawMessage)
+	}{
+		{
+			key:      "replicasets",
+			listPath: "/apis/apps/v1/replicasets",
+			relist: func(c context.Context) (string, error) {
+				items, rv, err := w.client.fetchReplicaSets(c)
+				if err != nil {
+					return "", err
+				}
+				w.mu.Lock()
+				w.replicaSets.reset(items)
+				for _, it := range items {
+					w.addNamespaceLocked(it.Namespace)
+				}
+				w.dirty = true
+				w.mu.Unlock()
+				return rv, nil
+			},
+			apply: w.applyReplicaSetEvent,
+		},
+		{
+			key:      "hpas",
+			listPath: "/apis/autoscaling/v2/horizontalpodautoscalers",
+			relist: func(c context.Context) (string, error) {
+				items, rv, err := w.client.fetchHPAs(c)
+				if err != nil {
+					return "", err
+				}
+				w.mu.Lock()
+				w.hpas.reset(items)
+				for _, it := range items {
+					w.addNamespaceLocked(it.Namespace)
+				}
+				w.dirty = true
+				w.mu.Unlock()
+				return rv, nil
+			},
+			apply: w.applyHPAEvent,
+		},
+		{
+			key:      "pdbs",
+			listPath: "/apis/policy/v1/poddisruptionbudgets",
+			relist: func(c context.Context) (string, error) {
+				items, rv, err := w.client.fetchPDBs(c)
+				if err != nil {
+					return "", err
+				}
+				w.mu.Lock()
+				w.pdbs.reset(items)
+				for _, it := range items {
+					w.addNamespaceLocked(it.Namespace)
+				}
+				w.dirty = true
+				w.mu.Unlock()
+				return rv, nil
+			},
+			apply: w.applyPDBEvent,
+		},
+		{
+			key:      "pvs",
+			listPath: "/api/v1/persistentvolumes",
+			relist: func(c context.Context) (string, error) {
+				items, rv, err := w.client.fetchPVs(c)
+				if err != nil {
+					return "", err
+				}
+				w.mu.Lock()
+				w.pvs.reset(items)
+				w.dirty = true
+				w.mu.Unlock()
+				return rv, nil
+			},
+			apply: w.applyPVEvent,
+		},
+		{
+			key:      "storageclasses",
+			listPath: "/apis/storage.k8s.io/v1/storageclasses",
+			relist: func(c context.Context) (string, error) {
+				items, rv, err := w.client.fetchStorageClasses(c)
+				if err != nil {
+					return "", err
+				}
+				w.mu.Lock()
+				w.storageClasses.reset(items)
+				w.dirty = true
+				w.mu.Unlock()
+				return rv, nil
+			},
+			apply: w.applyStorageClassEvent,
+		},
+	} {
+		streams = append(streams, st)
 	}
 
 	for _, st := range streams {
@@ -1318,6 +1432,99 @@ func (w *WatchHub) applyKubeEvent(evType string, raw json.RawMessage) {
 	w.mu.Unlock()
 }
 
+func (w *WatchHub) applyReplicaSetEvent(evType string, raw json.RawMessage) {
+	item, ok := parseReplicaSetItem(raw)
+	if !ok {
+		return
+	}
+	w.mu.Lock()
+	if evType == "DELETED" {
+		w.replicaSets.remove(item.Namespace + "/" + item.Name)
+	} else {
+		w.replicaSets.upsert(item)
+		w.addNamespaceLocked(item.Namespace)
+	}
+	w.dirty = true
+	w.mu.Unlock()
+	if evType == "MODIFIED" {
+		w.notifyModified("ReplicaSet", item.Namespace, item.Name, raw, "")
+	}
+}
+
+func (w *WatchHub) applyHPAEvent(evType string, raw json.RawMessage) {
+	item, ok := parseHPAItem(raw)
+	if !ok {
+		return
+	}
+	w.mu.Lock()
+	if evType == "DELETED" {
+		w.hpas.remove(item.Namespace + "/" + item.Name)
+	} else {
+		w.hpas.upsert(item)
+		w.addNamespaceLocked(item.Namespace)
+	}
+	w.dirty = true
+	w.mu.Unlock()
+	if evType == "MODIFIED" {
+		w.notifyModified("HorizontalPodAutoscaler", item.Namespace, item.Name, raw, "autoscaling/v2")
+	}
+}
+
+func (w *WatchHub) applyPDBEvent(evType string, raw json.RawMessage) {
+	item, ok := parsePDBItem(raw)
+	if !ok {
+		return
+	}
+	w.mu.Lock()
+	if evType == "DELETED" {
+		w.pdbs.remove(item.Namespace + "/" + item.Name)
+	} else {
+		w.pdbs.upsert(item)
+		w.addNamespaceLocked(item.Namespace)
+	}
+	w.dirty = true
+	w.mu.Unlock()
+	if evType == "MODIFIED" {
+		w.notifyModified("PodDisruptionBudget", item.Namespace, item.Name, raw, "policy/v1")
+	}
+}
+
+func (w *WatchHub) applyPVEvent(evType string, raw json.RawMessage) {
+	item, ok := parsePVItem(raw)
+	if !ok {
+		return
+	}
+	w.mu.Lock()
+	if evType == "DELETED" {
+		w.pvs.remove(item.Name)
+	} else {
+		w.pvs.upsert(item)
+	}
+	w.dirty = true
+	w.mu.Unlock()
+	if evType == "MODIFIED" {
+		w.notifyModified("PersistentVolume", "", item.Name, raw, "v1")
+	}
+}
+
+func (w *WatchHub) applyStorageClassEvent(evType string, raw json.RawMessage) {
+	item, ok := parseStorageClassItem(raw)
+	if !ok {
+		return
+	}
+	w.mu.Lock()
+	if evType == "DELETED" {
+		w.storageClasses.remove(item.Name)
+	} else {
+		w.storageClasses.upsert(item)
+	}
+	w.dirty = true
+	w.mu.Unlock()
+	if evType == "MODIFIED" {
+		w.notifyModified("StorageClass", "", item.Name, raw, "storage.k8s.io/v1")
+	}
+}
+
 func (w *WatchHub) cloneLocked(recomputeAges bool) (ClusterSnapshot, bool) {
 	anyAgeChanged := false
 	if recomputeAges {
@@ -1330,6 +1537,9 @@ func (w *WatchHub) cloneLocked(recomputeAges bool) (ClusterSnapshot, bool) {
 		if w.deployments.refreshAges(func(x DeploymentItem) string { return x.Age }, func(x DeploymentItem) time.Time { return x.CreatedAt }, func(x *DeploymentItem, a string) { x.Age = a }) {
 			anyAgeChanged = true
 		}
+		if w.replicaSets.refreshAges(func(x ReplicaSetItem) string { return x.Age }, func(x ReplicaSetItem) time.Time { return x.CreatedAt }, func(x *ReplicaSetItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
 		if w.statefulSets.refreshAges(func(x StatefulSetItem) string { return x.Age }, func(x StatefulSetItem) time.Time { return x.CreatedAt }, func(x *StatefulSetItem, a string) { x.Age = a }) {
 			anyAgeChanged = true
 		}
@@ -1340,6 +1550,12 @@ func (w *WatchHub) cloneLocked(recomputeAges bool) (ClusterSnapshot, bool) {
 			anyAgeChanged = true
 		}
 		if w.cronJobs.refreshAges(func(x CronJobItem) string { return x.Age }, func(x CronJobItem) time.Time { return x.CreatedAt }, func(x *CronJobItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.hpas.refreshAges(func(x HPAItem) string { return x.Age }, func(x HPAItem) time.Time { return x.CreatedAt }, func(x *HPAItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.pdbs.refreshAges(func(x PDBItem) string { return x.Age }, func(x PDBItem) time.Time { return x.CreatedAt }, func(x *PDBItem, a string) { x.Age = a }) {
 			anyAgeChanged = true
 		}
 		if w.services.refreshAges(func(x ServiceItem) string { return x.Age }, func(x ServiceItem) time.Time { return x.CreatedAt }, func(x *ServiceItem, a string) { x.Age = a }) {
@@ -1358,6 +1574,12 @@ func (w *WatchHub) cloneLocked(recomputeAges bool) (ClusterSnapshot, bool) {
 			anyAgeChanged = true
 		}
 		if w.pvcs.refreshAges(func(x PVCItem) string { return x.Age }, func(x PVCItem) time.Time { return x.CreatedAt }, func(x *PVCItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.pvs.refreshAges(func(x PVItem) string { return x.Age }, func(x PVItem) time.Time { return x.CreatedAt }, func(x *PVItem, a string) { x.Age = a }) {
+			anyAgeChanged = true
+		}
+		if w.storageClasses.refreshAges(func(x StorageClassItem) string { return x.Age }, func(x StorageClassItem) time.Time { return x.CreatedAt }, func(x *StorageClassItem, a string) { x.Age = a }) {
 			anyAgeChanged = true
 		}
 		if w.configMaps.refreshAges(func(x ConfigMapItem) string { return x.Age }, func(x ConfigMapItem) time.Time { return x.CreatedAt }, func(x *ConfigMapItem, a string) { x.Age = a }) {
@@ -1402,16 +1624,21 @@ func (w *WatchHub) cloneLocked(recomputeAges bool) (ClusterSnapshot, bool) {
 	clone.Nodes, clone.Gens.Nodes = w.nodes.publish()
 	clone.Pods, clone.Gens.Pods = w.pods.publish()
 	clone.Deployments, clone.Gens.Deployments = w.deployments.publish()
+	clone.ReplicaSets, clone.Gens.ReplicaSets = w.replicaSets.publish()
 	clone.StatefulSets, clone.Gens.StatefulSets = w.statefulSets.publish()
 	clone.DaemonSets, clone.Gens.DaemonSets = w.daemonSets.publish()
 	clone.Jobs, clone.Gens.Jobs = w.jobs.publish()
 	clone.CronJobs, clone.Gens.CronJobs = w.cronJobs.publish()
+	clone.HPAs, clone.Gens.HPAs = w.hpas.publish()
+	clone.PDBs, clone.Gens.PDBs = w.pdbs.publish()
 	clone.Services, clone.Gens.Services = w.services.publish()
 	clone.Ingresses, clone.Gens.Ingresses = w.ingresses.publish()
 	clone.Gateways, clone.Gens.Gateways = w.gateways.publish()
 	clone.GatewayRoutes, clone.Gens.GatewayRoutes = w.gatewayRoutes.publish()
 	clone.GatewayClasses, clone.Gens.GatewayClasses = w.gatewayClasses.publish()
 	clone.PVCs, clone.Gens.PVCs = w.pvcs.publish()
+	clone.PVs, clone.Gens.PVs = w.pvs.publish()
+	clone.StorageClasses, clone.Gens.StorageClasses = w.storageClasses.publish()
 	clone.ConfigMaps, clone.Gens.ConfigMaps = w.configMaps.publish()
 	clone.Secrets, clone.Gens.Secrets = w.secrets.publish()
 	clone.CRDs, clone.Gens.CRDs = w.crds.publish()

@@ -2,9 +2,15 @@ package app
 
 import (
 	"bytes"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 )
@@ -271,4 +277,92 @@ func (a *App) searchPodLogsPrev() {
 	if term != nil {
 		term.SearchPrevious()
 	}
+}
+
+func defaultPodLogFilename(ns, pod, container string, now time.Time) string {
+	parts := make([]string, 0, 4)
+	if s := sanitizeFileHint(ns); s != "" {
+		parts = append(parts, s)
+	}
+	if s := sanitizeFileHint(pod); s != "" {
+		parts = append(parts, s)
+	}
+	if s := sanitizeFileHint(container); s != "" && s != sanitizeFileHint(pod) {
+		parts = append(parts, s)
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "pod")
+	}
+	parts = append(parts, now.Format("20060102-150405"))
+	return strings.Join(parts, "-") + ".log"
+}
+
+func writePodLogsFile(path, content string) error {
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("destination path is empty")
+	}
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, []byte(content), 0o644)
+}
+
+func (a *App) savePodLogsToFile() {
+	ins := a.inspector.Peek()
+	if ins.Kind != "Pod" || ins.Name == "" {
+		return
+	}
+	content := a.getPodLogsText()
+	if strings.TrimSpace(content) == "" {
+		a.toast(a.t("toast.noLogsToSave"))
+		return
+	}
+
+	a.trayMu.Lock()
+	win := a.mainWin
+	a.trayMu.Unlock()
+
+	fileName := defaultPodLogFilename(ins.Namespace, ins.Name, a.podContainer.Peek(), time.Now())
+	defaultPath := fileName
+	if home, err := os.UserHomeDir(); err == nil {
+		dl := filepath.Join(home, "Downloads")
+		if info, serr := os.Stat(dl); serr == nil && info.IsDir() {
+			defaultPath = filepath.Join(dl, fileName)
+		} else {
+			defaultPath = filepath.Join(home, fileName)
+		}
+	}
+
+	title := a.t("insp.saveLogs")
+	go func() {
+		chosen, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent:            win,
+			Title:             title,
+			DefaultPath:       defaultPath,
+			CreateDirectories: true,
+			Filters: []mygo.FileFilter{
+				{Name: "Log Files", Extensions: []string{"log", "txt"}},
+			},
+		})
+		if err != nil {
+			a.postUI(func() {
+				a.toast(a.tf("toast.saveLogsErr", err.Error()))
+			})
+			return
+		}
+		if strings.TrimSpace(chosen) == "" {
+			return
+		}
+		if werr := writePodLogsFile(chosen, content); werr != nil {
+			a.postUI(func() {
+				a.toast(a.tf("toast.saveLogsErr", werr.Error()))
+			})
+			return
+		}
+		a.postUI(func() {
+			a.toast(a.tf("toast.savedLogs", filepath.Base(chosen)))
+		})
+	}()
 }

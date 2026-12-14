@@ -17,19 +17,27 @@ func (a *App) nodesView() {
 		{Title: a.t("col.name"), ID: "name", Width: 170, MinWidth: 100, Sortable: true},
 		{Title: a.t("col.status"), ID: "status", Width: 130, MinWidth: 95, Sortable: true},
 		{Title: a.t("col.roles"), ID: "roles", Width: 145, MinWidth: 90, Sortable: true},
-		{Title: a.t("col.cpu"), ID: "cpu", Width: 60, MinWidth: 48, Align: s.End, Sortable: true},
-		{Title: a.t("col.memory"), ID: "mem", Width: 85, MinWidth: 65, Align: s.End, Sortable: true},
+		{Title: a.t("col.cpu"), ID: "cpu", Width: 105, MinWidth: 65, Align: s.End, Sortable: true},
+		{Title: a.t("col.memory"), ID: "mem", Width: 130, MinWidth: 85, Align: s.End, Sortable: true},
 		{Title: a.t("col.version"), ID: "version", Width: 135, MinWidth: 90, Sortable: true},
 		{Title: a.t("col.internalIP"), ID: "ip", Width: 125, MinWidth: 90, Sortable: true},
 		{Title: a.t("col.osImage"), ID: "os", Width: 0, MinWidth: 120, Sortable: true},
 		{Title: a.t("col.age"), ID: "age", Width: 65, MinWidth: 50, Align: s.End, Sortable: true},
 	}
 
-	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.NodeItem) {
+	type nodeViewKey struct {
+		base    resourceViewKey
+		metrics *kube.MetricsSnapshot
+	}
+	itemsFn := memoViewItems(func() (nodeViewKey, func() []kube.NodeItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
 		ord := a.nodeSort.Get()
-		return makeResourceViewKey(sn, sn.Gens.Nodes, idx, ord), func() []kube.NodeItem {
+		var ms *kube.MetricsSnapshot
+		if ord.Column == "cpu" || ord.Column == "mem" {
+			ms = a.metrics.Get()
+		}
+		return nodeViewKey{base: makeResourceViewKey(sn, sn.Gens.Nodes, idx, ord), metrics: ms}, func() []kube.NodeItem {
 			out := make([]kube.NodeItem, 0, len(sn.Nodes))
 			for _, n := range sn.Nodes {
 				if idx.matchNode(n) {
@@ -44,9 +52,17 @@ func (a *App) nodesView() {
 				case "roles":
 					c = cmp.Compare(x.Roles, y.Roles)
 				case "cpu":
-					c = cmp.Compare(x.CPU, y.CPU)
+					if ms != nil && ms.Available {
+						c = cmp.Compare(ms.Nodes[x.Name].CPUMilli, ms.Nodes[y.Name].CPUMilli)
+					} else {
+						c = cmp.Compare(kube.ParseCPUQuantity(x.CPU), kube.ParseCPUQuantity(y.CPU))
+					}
 				case "mem":
-					c = cmp.Compare(x.Memory, y.Memory)
+					if ms != nil && ms.Available {
+						c = cmp.Compare(ms.Nodes[x.Name].MemBytes, ms.Nodes[y.Name].MemBytes)
+					} else {
+						c = cmp.Compare(kube.ParseMemoryQuantity(x.Memory), kube.ParseMemoryQuantity(y.Memory))
+					}
 				case "version":
 					c = cmp.Compare(x.Version, y.Version)
 				case "ip":
@@ -97,9 +113,27 @@ func (a *App) nodesView() {
 			case 2:
 				cellText(n.Roles, stMuted)
 			case 3:
-				cellText(n.CPU, stMono)
+				nodeName := n.Name
+				nodeCap := n.CPU
+				cellTextDyn(func() string {
+					if m := a.metrics.Get(); m != nil && m.Available {
+						if nm, ok := m.Nodes[nodeName]; ok {
+							return nm.CPUDisplay + " / " + nodeCap
+						}
+					}
+					return nodeCap
+				}, stMono)
 			case 4:
-				cellText(n.Memory, stMono)
+				nodeName := n.Name
+				nodeMem := n.Memory
+				cellTextDyn(func() string {
+					if m := a.metrics.Get(); m != nil && m.Available {
+						if nm, ok := m.Nodes[nodeName]; ok {
+							return nm.MemDisplay + " / " + nodeMem
+						}
+					}
+					return nodeMem
+				}, stMono)
 			case 5:
 				cellText(n.Version, stMuted)
 			case 6:
@@ -141,21 +175,31 @@ func (a *App) nodesView() {
 
 func (a *App) podsView() {
 	cols := []ui.TableColumn{
-		{Title: a.t("col.namespace"), ID: "ns", Width: 130, MinWidth: 85, Sortable: true},
-		{Title: a.t("col.name"), ID: "name", Width: 0, MinWidth: 160, Sortable: true},
-		{Title: a.t("col.status"), ID: "status", Width: 160, MinWidth: 100, Sortable: true},
-		{Title: a.t("col.ready"), ID: "ready", Width: 70, MinWidth: 55, Align: s.Center, Sortable: true},
-		{Title: a.t("col.restarts"), ID: "restarts", Width: 80, MinWidth: 65, Align: s.End, Sortable: true},
-		{Title: a.t("col.node"), ID: "node", Width: 135, MinWidth: 85, Sortable: true},
-		{Title: a.t("col.podIP"), ID: "ip", Width: 120, MinWidth: 90, Sortable: true},
-		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
+		{Title: a.t("col.namespace"), ID: "ns", Width: 125, MinWidth: 80, Sortable: true},
+		{Title: a.t("col.name"), ID: "name", Width: 0, MinWidth: 150, Sortable: true},
+		{Title: a.t("col.status"), ID: "status", Width: 145, MinWidth: 95, Sortable: true},
+		{Title: a.t("col.ready"), ID: "ready", Width: 65, MinWidth: 52, Align: s.Center, Sortable: true},
+		{Title: a.t("col.restarts"), ID: "restarts", Width: 75, MinWidth: 60, Align: s.End, Sortable: true},
+		{Title: a.t("col.cpu"), ID: "cpu", Width: 72, MinWidth: 54, Align: s.End, Sortable: true},
+		{Title: a.t("col.memory"), ID: "mem", Width: 82, MinWidth: 64, Align: s.End, Sortable: true},
+		{Title: a.t("col.node"), ID: "node", Width: 125, MinWidth: 80, Sortable: true},
+		{Title: a.t("col.podIP"), ID: "ip", Width: 115, MinWidth: 85, Sortable: true},
+		{Title: a.t("col.age"), ID: "age", Width: 65, MinWidth: 50, Align: s.End, Sortable: true},
 	}
 
-	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.PodItem) {
+	type podViewKey struct {
+		base    resourceViewKey
+		metrics *kube.MetricsSnapshot
+	}
+	itemsFn := memoViewItems(func() (podViewKey, func() []kube.PodItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
 		ord := a.podSort.Get()
-		return makeResourceViewKey(sn, sn.Gens.Pods, idx, ord), func() []kube.PodItem {
+		var ms *kube.MetricsSnapshot
+		if ord.Column == "cpu" || ord.Column == "mem" {
+			ms = a.metrics.Get()
+		}
+		return podViewKey{base: makeResourceViewKey(sn, sn.Gens.Pods, idx, ord), metrics: ms}, func() []kube.PodItem {
 			var out []kube.PodItem
 			if idx.q.HasScope() {
 				if len(idx.q.Terms) == 0 {
@@ -188,6 +232,14 @@ func (a *App) podsView() {
 					c = cmp.Compare(x.ReadyCount, y.ReadyCount)
 				case "restarts":
 					c = cmp.Compare(x.Restarts, y.Restarts)
+				case "cpu":
+					if ms != nil && ms.Available {
+						c = cmp.Compare(ms.Pods[x.Namespace+"/"+x.Name].CPUMilli, ms.Pods[y.Namespace+"/"+y.Name].CPUMilli)
+					}
+				case "mem":
+					if ms != nil && ms.Available {
+						c = cmp.Compare(ms.Pods[x.Namespace+"/"+x.Name].MemBytes, ms.Pods[y.Namespace+"/"+y.Name].MemBytes)
+					}
 				case "node":
 					c = cmp.Compare(x.NodeName, y.NodeName)
 				case "ip":
@@ -241,10 +293,30 @@ func (a *App) podsView() {
 			case 4:
 				cellText(fmt.Sprintf("%d", p.Restarts), stMono)
 			case 5:
-				cellText(p.NodeName, stMuted)
+				podKey := p.Namespace + "/" + p.Name
+				cellTextDyn(func() string {
+					if m := a.metrics.Get(); m != nil && m.Available {
+						if pm, ok := m.Pods[podKey]; ok {
+							return pm.CPUDisplay
+						}
+					}
+					return "-"
+				}, stMono)
 			case 6:
-				cellText(p.PodIP, stMono)
+				podKey := p.Namespace + "/" + p.Name
+				cellTextDyn(func() string {
+					if m := a.metrics.Get(); m != nil && m.Available {
+						if pm, ok := m.Pods[podKey]; ok {
+							return pm.MemDisplay
+						}
+					}
+					return "-"
+				}, stMono)
 			case 7:
+				cellText(p.NodeName, stMuted)
+			case 8:
+				cellText(p.PodIP, stMono)
+			case 9:
 				cellText(p.Age, stMuted)
 			}
 		}).Label(a.t("sec.pods")).RowLabel(func(p kube.PodItem) string {

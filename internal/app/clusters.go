@@ -99,6 +99,7 @@ func (a *App) SwitchToContext(ctxName string) {
 	emptyRels := []helm.ReleaseItem{}
 	a.filterCache = nil
 	a.snapshot.Set(emptySnap)
+	a.metrics.Set(&kube.MetricsSnapshot{})
 	a.helmReleases.Set(&emptyRels)
 	a.helmErr.Set("")
 	a.clearActiveCRD()
@@ -170,6 +171,7 @@ func (a *App) reloadKubeconfigSources(extraPaths []string, preferredCtx string, 
 	emptyRels := []helm.ReleaseItem{}
 	a.filterCache = nil
 	a.snapshot.Set(emptySnap)
+	a.metrics.Set(&kube.MetricsSnapshot{})
 	a.helmReleases.Set(&emptyRels)
 	a.helmErr.Set("")
 	a.clearActiveCRD()
@@ -260,6 +262,7 @@ func (a *App) RemoveKubeconfigFile(target string) {
 		a.clusterSwitching.Set(false)
 		emptySnap := &kube.ClusterSnapshot{Namespaces: []string{allNamespacesCanonical}}
 		a.snapshot.Set(emptySnap)
+	a.metrics.Set(&kube.MetricsSnapshot{})
 		a.syncClientSignals()
 		a.kubeconfigErr.Set(err.Error())
 		a.refreshTray()

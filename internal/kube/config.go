@@ -48,8 +48,9 @@ type Client struct {
 	basicUser    string
 	basicPass    string
 	execCfg      *execPluginConfig
-	cachedTok    string
-	cachedExp    time.Time
+	cachedTok     string
+	cachedExp     time.Time
+	metricsAPIVer string
 
 	merged kubeConfigYAML
 }
@@ -457,6 +458,7 @@ func (c *Client) SwitchContext(targetCtx string) error {
 	c.execCfg = execCfg
 	c.cachedTok = ""
 	c.cachedExp = time.Time{}
+	c.metricsAPIVer = ""
 	c.transport = transport
 	c.httpClient = &http.Client{
 		Timeout:   30 * time.Second,

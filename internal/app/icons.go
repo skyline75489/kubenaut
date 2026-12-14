@@ -48,17 +48,22 @@ var (
 	iconNodes        = parseStrokeIcon(`<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><line x1="7" y1="7" x2="7.01" y2="7"/><line x1="7" y1="17" x2="7.01" y2="17"/>`)
 	iconEvents       = parseStrokeIcon(`<polyline points="22 12 18 12 15 20 9 4 6 12 2 12"/>`)
 	iconCRDs         = parseStrokeIcon(`<path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 17l9 5 9-5"/><path d="M3 12l9 5 9-5"/>`)
-	iconPods         = parseStrokeIcon(`<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>`)
-	iconDeployments  = parseStrokeIcon(`<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M14 7h4a2 2 0 0 1 2 2v1"/><path d="M10 17H6a2 2 0 0 1-2-2v-1"/>`)
-	iconStatefulSets = parseStrokeIcon(`<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>`)
-	iconDaemonSets   = parseStrokeIcon(`<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><line x1="6.7" y1="6.7" x2="9.8" y2="9.8"/><line x1="17.3" y1="6.7" x2="14.2" y2="9.8"/><line x1="6.7" y1="17.3" x2="9.8" y2="14.2"/><line x1="17.3" y1="17.3" x2="14.2" y2="14.2"/>`)
-	iconJobs         = parseStrokeIcon(`<circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/>`)
-	iconCronJobs     = parseStrokeIcon(`<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>`)
-	iconServices     = parseStrokeIcon(`<circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>`)
-	iconIngresses    = parseStrokeIcon(`<path d="M15 3h6v6"/><path d="M10 14L21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>`)
-	iconGateways     = parseStrokeIcon(`<rect x="3" y="4" width="5" height="16" rx="1.5"/><path d="M8 12h4"/><path d="M12 12c2 0 2-6 5-6h4"/><path d="M12 12c2 0 2 6 5 6h4"/><polyline points="18 3 21 6 18 9"/><polyline points="18 15 21 18 18 21"/>`)
-	iconPortForwards = parseStrokeIcon(`<polyline points="17 2 21 6 17 10"/><line x1="3" y1="6" x2="21" y2="6"/><polyline points="7 22 3 18 7 14"/><line x1="21" y1="18" x2="3" y2="18"/>`)
-	iconPVCs         = parseStrokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><line x1="3" y1="13" x2="21" y2="13"/><line x1="7" y1="16" x2="7.01" y2="16"/><line x1="11" y1="16" x2="11.01" y2="16"/>`)
+	iconPods           = parseStrokeIcon(`<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>`)
+	iconDeployments    = parseStrokeIcon(`<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M14 7h4a2 2 0 0 1 2 2v1"/><path d="M10 17H6a2 2 0 0 1-2-2v-1"/>`)
+	iconReplicaSets    = parseStrokeIcon(`<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2h8c1.1 0 2 .9 2 2"/>`)
+	iconStatefulSets   = parseStrokeIcon(`<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>`)
+	iconDaemonSets     = parseStrokeIcon(`<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><line x1="6.7" y1="6.7" x2="9.8" y2="9.8"/><line x1="17.3" y1="6.7" x2="14.2" y2="9.8"/><line x1="6.7" y1="17.3" x2="9.8" y2="14.2"/><line x1="17.3" y1="17.3" x2="14.2" y2="14.2"/>`)
+	iconJobs           = parseStrokeIcon(`<circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/>`)
+	iconCronJobs       = parseStrokeIcon(`<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>`)
+	iconHPAs           = parseStrokeIcon(`<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>`)
+	iconPDBs           = parseStrokeIcon(`<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>`)
+	iconServices       = parseStrokeIcon(`<circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>`)
+	iconIngresses      = parseStrokeIcon(`<path d="M15 3h6v6"/><path d="M10 14L21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>`)
+	iconGateways       = parseStrokeIcon(`<rect x="3" y="4" width="5" height="16" rx="1.5"/><path d="M8 12h4"/><path d="M12 12c2 0 2-6 5-6h4"/><path d="M12 12c2 0 2 6 5 6h4"/><polyline points="18 3 21 6 18 9"/><polyline points="18 15 21 18 18 21"/>`)
+	iconPortForwards   = parseStrokeIcon(`<polyline points="17 2 21 6 17 10"/><line x1="3" y1="6" x2="21" y2="6"/><polyline points="7 22 3 18 7 14"/><line x1="21" y1="18" x2="3" y2="18"/>`)
+	iconPVCs           = parseStrokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><line x1="3" y1="13" x2="21" y2="13"/><line x1="7" y1="16" x2="7.01" y2="16"/><line x1="11" y1="16" x2="11.01" y2="16"/>`)
+	iconPVs            = parseStrokeIcon(`<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6"/>`)
+	iconStorageClasses = parseStrokeIcon(`<rect x="3" y="4" width="18" height="5" rx="1.5"/><rect x="3" y="10" width="18" height="5" rx="1.5"/><rect x="3" y="16" width="18" height="5" rx="1.5"/>`)
 	iconConfigMaps   = parseStrokeIcon(`<line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="11" cy="18" r="2" fill="currentColor"/>`)
 	iconSecrets      = parseStrokeIcon(`<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1"/>`)
 	iconHelmReleases = parseStrokeIcon(`<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/><line x1="4.9" y1="4.9" x2="7.8" y2="7.8"/><line x1="16.2" y1="16.2" x2="19.1" y2="19.1"/><line x1="19.1" y1="4.9" x2="16.2" y2="7.8"/><line x1="7.8" y1="16.2" x2="4.9" y2="19.1"/>`)
@@ -82,6 +87,7 @@ var (
 	iconPalette     = parseStrokeIcon(`<circle cx="13.5" cy="6.5" r="0.8" fill="currentColor"/><circle cx="17.5" cy="10.5" r="0.8" fill="currentColor"/><circle cx="8.5" cy="7.5" r="0.8" fill="currentColor"/><circle cx="6.5" cy="12.5" r="0.8" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9z"/>`)
 	iconTerminal    = parseStrokeIcon(`<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>`)
 	iconInfo        = parseStrokeIcon(`<circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>`)
+	iconDownload    = parseStrokeIcon(`<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>`)
 )
 
 func sectionIcon(sec int) *ui.SVG {
@@ -98,6 +104,8 @@ func sectionIcon(sec int) *ui.SVG {
 		return iconPods
 	case sectionDeployments:
 		return iconDeployments
+	case sectionReplicaSets:
+		return iconReplicaSets
 	case sectionStatefulSets:
 		return iconStatefulSets
 	case sectionDaemonSets:
@@ -106,6 +114,10 @@ func sectionIcon(sec int) *ui.SVG {
 		return iconJobs
 	case sectionCronJobs:
 		return iconCronJobs
+	case sectionHPAs:
+		return iconHPAs
+	case sectionPDBs:
+		return iconPDBs
 	case sectionServices:
 		return iconServices
 	case sectionIngresses:
@@ -116,6 +128,10 @@ func sectionIcon(sec int) *ui.SVG {
 		return iconPortForwards
 	case sectionPVCs:
 		return iconPVCs
+	case sectionPVs:
+		return iconPVs
+	case sectionStorageClasses:
+		return iconStorageClasses
 	case sectionConfigMaps:
 		return iconConfigMaps
 	case sectionSecrets:
@@ -133,13 +149,13 @@ func allAppIcons() []*ui.SVG {
 	return []*ui.SVG{
 		iconBrand, iconBrandTemplate,
 		iconOverview, iconNodes, iconEvents, iconCRDs,
-		iconPods, iconDeployments, iconStatefulSets, iconDaemonSets, iconJobs, iconCronJobs,
-		iconServices, iconIngresses, iconGateways, iconPortForwards, iconPVCs,
+		iconPods, iconDeployments, iconReplicaSets, iconStatefulSets, iconDaemonSets, iconJobs, iconCronJobs, iconHPAs, iconPDBs,
+		iconServices, iconIngresses, iconGateways, iconPortForwards, iconPVCs, iconPVs, iconStorageClasses,
 		iconConfigMaps, iconSecrets, iconHelmReleases, iconHelmRepos,
 		iconRefresh, iconSettings, iconCheck, iconWarning, iconFilter,
 		iconSearch, iconCopy, iconMore, iconSliders, iconClose,
-		iconChevronDown, iconFolderOpen, iconClipboard,
-		iconPalette, iconTerminal, iconInfo,
+		iconChevronDown, iconChevronUp, iconFolderOpen, iconClipboard,
+		iconPalette, iconTerminal, iconInfo, iconDownload,
 	}
 }
 

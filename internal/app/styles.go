@@ -75,15 +75,20 @@ const (
 	sectionCRDs
 	sectionPods
 	sectionDeployments
+	sectionReplicaSets
 	sectionStatefulSets
 	sectionDaemonSets
 	sectionJobs
 	sectionCronJobs
+	sectionHPAs
+	sectionPDBs
 	sectionServices
 	sectionIngresses
 	sectionGateways
 	sectionPortForwards
 	sectionPVCs
+	sectionPVs
+	sectionStorageClasses
 	sectionConfigMaps
 	sectionSecrets
 	sectionHelmReleases
@@ -192,6 +197,10 @@ func (a *App) searchField(query *ui.Signal[string], placeholder, label string, b
 // and shows the full text in a native tooltip when truncated.
 func cellText(val string, attrs ...s.Attr) ui.Element {
 	return ui.Text(val).Style(s.SingleLine(true), s.Of(attrs...)).TooltipTruncated()
+}
+
+func cellTextDyn(fn func() string, attrs ...s.Attr) ui.Element {
+	return ui.Text(fn).Style(s.SingleLine(true), s.Of(attrs...)).TooltipTruncated()
 }
 
 // statusPill renders a compact single-line status badge with a colored dot and
