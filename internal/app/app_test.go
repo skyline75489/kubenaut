@@ -3206,6 +3206,33 @@ func TestConfigMapDataKeySelectorSyntaxAndCerts(t *testing.T) {
 		t.Fatalf("expected All keys view to include multiple keys")
 	}
 
+	// 6. Large 120-key ConfigMap -> searchable, bounded-height popover filters cleanly
+	manyData := make(map[string]string, 120)
+	for i := 0; i < 120; i++ {
+		manyData[fmt.Sprintf("service-%03d.yaml", i)] = fmt.Sprintf("id: %d\n", i)
+	}
+	bigCM, err := json.Marshal(map[string]any{
+		"apiVersion": "v1",
+		"kind":       "ConfigMap",
+		"metadata":   map[string]any{"name": "large-cm", "namespace": "prod"},
+		"data":       manyData,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.openInspector("ConfigMap", "prod", "large-cm", string(bigCM), nil, 0)
+	a.inspTab.Set(dataTabIndex)
+	a.cmKeyPickerOpen.Set(true)
+	a.cmKeySearch.Set("099")
+	tester.Frame()
+	if !tester.HasText("service-099.yaml") {
+		t.Fatalf("expected searchable popover to match service-099.yaml among 120 keys")
+	}
+	if tester.HasText("service-001.yaml") {
+		t.Fatalf("expected non-matching key service-001.yaml to be filtered out")
+	}
+	a.cmKeyPickerOpen.Set(false)
+
 	a.closeInspector()
 	tester.Frame()
 

@@ -926,19 +926,151 @@ func (a *App) kubeInspectorBody() {
 	}, func() {
 		ui.Row().Style(stInspSubBar).Children(func() {
 			ui.Text(a.t("insp.cm.key")).Style(stSmallMute, s.NoShrink(true))
-			ui.Select(a.cmSelectedKey, func() []string {
-				entries := cmEntriesMemo.Get().entries
-				opts := make([]string, 0, len(entries)+1)
-				for _, e := range entries {
-					opts = append(opts, e.Key)
-				}
-				if len(entries) > 1 {
-					opts = append(opts, cmAllKeysLabel(entries))
-				}
-				return opts
-			}).Label(a.t("a11y.cmKeySelect")).Style(s.MinWidth(180), s.MaxWidth(320), s.Shrink(1)).OnChange(func() {
+
+			selectCMKey := func(k string) {
+				a.cmSelectedKey.Set(k)
 				a.cmCertViewMode.Set(0)
+				a.cmKeyPickerOpen.Set(false)
 				a.inspEditor.ScrollTo(0)
+			}
+
+			keyAnchor := ui.Button("").
+				Label(func() string {
+					return a.t("a11y.cmKeySelect") + ": " + a.cmSelectedKey.Get()
+				}).
+				HasPopup(ui.PopupListBox).
+				Expanded(a.cmKeyPickerOpen).
+				Style(s.MinWidth(140), s.MaxWidth(320), s.Shrink(1)).
+				OnClick(func() {
+					next := !a.cmKeyPickerOpen.Peek()
+					if next {
+						a.cmKeySearch.Set("")
+					}
+					a.cmKeyPickerOpen.Set(next)
+				}).
+				Children(func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
+						ui.Text(a.cmSelectedKey).Style(s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).TooltipTruncated()
+						ui.Show(func() bool { return len(cmEntriesMemo.Get().entries) > 1 }, func() {
+							ui.Badge(func() string { return fmt.Sprintf("%d", len(cmEntriesMemo.Get().entries)) })
+						})
+						ui.Icon(iconChevronDown).AccessHidden(true).Style(s.Size(12, 12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+					})
+				})
+
+			ui.Popover(keyAnchor, a.cmKeyPickerOpen, func(panel ui.Element) {
+				panel.Label(a.t("a11y.cmKeySelect")).Style(
+					s.Width(340),
+					s.MaxWidth(s.Percent(90)),
+					s.Padding(8),
+					s.Gap(6),
+					s.Radius(10),
+					s.Background(s.Palette.Surface),
+					s.BorderWidth(1),
+					s.BorderColor(s.Palette.Border),
+				)
+
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+					// Search box when ConfigMap has many keys (> 8)
+					ui.Show(func() bool { return len(cmEntriesMemo.Get().entries) > 8 }, func() {
+						a.searchField(a.cmKeySearch, a.t("insp.cm.filterPh"), a.t("a11y.cmKeySelect"), s.Width(s.Fill))
+					})
+
+					filteredEntries := func() []kube.ConfigMapEntry {
+						all := cmEntriesMemo.Get().entries
+						q := strings.ToLower(strings.TrimSpace(a.cmKeySearch.Get()))
+						if q == "" {
+							return all
+						}
+						out := make([]kube.ConfigMapEntry, 0, min(len(all), 32))
+						for _, e := range all {
+							if strings.Contains(strings.ToLower(e.Key), q) {
+								out = append(out, e)
+							}
+						}
+						return out
+					}
+
+					// Pinned "All keys (N)" option when >1 key and search is empty
+					ui.Show(func() bool {
+						return len(cmEntriesMemo.Get().entries) > 1 && strings.TrimSpace(a.cmKeySearch.Get()) == ""
+					}, func() {
+						allLbl := func() string { return cmAllKeysLabel(cmEntriesMemo.Get().entries) }
+						isAll := func() bool { return a.cmSelectedKey.Get() == allLbl() }
+						chooseAll := func() { selectCMKey(allLbl()) }
+						ui.Row().
+							Role(ui.RoleOption).
+							Focusable().
+							AccessSelected(isAll).
+							Style(s.Dynamic(func() s.Attr {
+								if isAll() {
+									return s.Of(stNavAct, s.Padding(6, 8))
+								}
+								return s.Of(stNavItem, s.Padding(6, 8))
+							})).
+							OnClick(chooseAll).
+							OnKey(onActivateKey(chooseAll)).
+							Children(func() {
+								ui.Text(allLbl).Style(s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true), s.Grow(1))
+								ui.Show(isAll, func() {
+									ui.Icon(iconCheck).AccessHidden(true).Style(s.Size(14, 14), s.TextColor(s.Palette.AccentText), s.NoShrink(true))
+								})
+							})
+					})
+
+					ui.Show(func() bool { return len(filteredEntries()) > 0 }, func() {
+						ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(280)).Children(func() {
+							ui.Column().
+								Role(ui.RoleListBox).
+								Label(a.t("a11y.cmKeySelect")).
+								FocusGroup(ui.Vertical).
+								Style(s.Width(s.Fill), s.Gap(2)).
+								Children(func() {
+									ui.For(filteredEntries, func(e kube.ConfigMapEntry) string { return e.Key }, func(e kube.ConfigMapEntry) {
+										keyName := e.Key
+										isSel := func() bool { return a.cmSelectedKey.Get() == keyName }
+										choose := func() { selectCMKey(keyName) }
+										hint := formatByteSize(e.Size)
+										if e.Binary {
+											hint = "bin · " + hint
+										} else if kube.IsCertificateKeyName(e.Key) {
+											hint = "PEM · " + hint
+										} else if _, lbl := detectDataLanguage(e.Key, ""); lbl != "" {
+											hint = lbl + " · " + hint
+										}
+										ui.Row().
+											Role(ui.RoleOption).
+											Focusable().
+											AccessSelected(isSel).
+											Style(s.Dynamic(func() s.Attr {
+												if isSel() {
+													return s.Of(stNavAct, s.Padding(6, 8))
+												}
+												return s.Of(stNavItem, s.Padding(6, 8))
+											})).
+											OnClick(choose).
+											OnKey(onActivateKey(choose)).
+											Children(func() {
+												ui.Text(keyName).Style(s.FontSize(12), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).TooltipTruncated()
+												ui.Text(hint).Style(s.FontSize(10), s.SingleLine(true), s.NoShrink(true), s.Dynamic(func() s.Attr {
+													if isSel() {
+														return s.TextColor(s.Palette.AccentText)
+													}
+													return s.TextColor(s.Palette.TextMuted)
+												}))
+												ui.Show(isSel, func() {
+													ui.Icon(iconCheck).AccessHidden(true).Style(s.Size(14, 14), s.TextColor(s.Palette.AccentText), s.NoShrink(true))
+												})
+											})
+									})
+								})
+						})
+					}, func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(12, 8), s.Align(s.Center)).Children(func() {
+							ui.Text(a.t("insp.cm.noMatch")).Style(stMuted)
+						})
+					})
+				})
 			})
 
 			// Subtle detected format / size tip

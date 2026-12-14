@@ -221,6 +221,8 @@ type App struct {
 	secretReveal     *ui.Signal[bool]
 	cmSelectedKey    *ui.Signal[string]
 	cmCertViewMode   *ui.Signal[int]
+	cmKeyPickerOpen  *ui.Signal[bool]
+	cmKeySearch      *ui.Signal[string]
 	podContainer     *ui.Signal[string]
 	podTail          *ui.Signal[string]
 	podPrevLogs      *ui.Signal[bool]
@@ -481,6 +483,8 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		secretReveal:     ui.NewSignal(false),
 		cmSelectedKey:    ui.NewSignal(""),
 		cmCertViewMode:   ui.NewSignal(0),
+		cmKeyPickerOpen:  ui.NewSignal(false),
+		cmKeySearch:      ui.NewSignal(""),
 		podContainer:     ui.NewSignal(""),
 		podTail:          ui.NewSignal("200"),
 		podPrevLogs:      ui.NewSignal(false),
@@ -1908,6 +1912,8 @@ func (a *App) openInspectorState(st inspectorState) {
 	a.secretReveal.Set(false)
 	a.cmSelectedKey.Set("")
 	a.cmCertViewMode.Set(0)
+	a.cmKeyPickerOpen.Set(false)
+	a.cmKeySearch.Set("")
 	firstCtr := ""
 	if len(st.Containers) > 0 {
 		firstCtr = st.Containers[0]
@@ -2010,6 +2016,8 @@ func (a *App) closeInspector() {
 		a.secretReveal.Set(false)
 		a.cmSelectedKey.Set("")
 		a.cmCertViewMode.Set(0)
+		a.cmKeyPickerOpen.Set(false)
+		a.cmKeySearch.Set("")
 		a.clearTableSelections()
 		a.announce(a.t("a11y.inspectorClosed"))
 	}
