@@ -88,6 +88,54 @@ func parseSmartQuery(raw string) smartQuery {
 	return q
 }
 
+// containsFold reports whether s contains lowerSub (which must already be
+// lowercased) using a zero-allocation ASCII fast path with Unicode fallback.
+func containsFold(s, lowerSub string) bool {
+	subLen := len(lowerSub)
+	if subLen == 0 {
+		return true
+	}
+	if len(s) < subLen {
+		return false
+	}
+	for i := 0; i < subLen; i++ {
+		if lowerSub[i] >= 0x80 {
+			return strings.Contains(strings.ToLower(s), lowerSub)
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return strings.Contains(strings.ToLower(s), lowerSub)
+		}
+	}
+	first := lowerSub[0]
+	limit := len(s) - subLen
+	for i := 0; i <= limit; i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < subLen; j++ {
+			b := s[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lowerSub[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
 func matchesTerms(terms []string, fields ...string) bool {
 	if len(terms) == 0 {
 		return true
@@ -95,7 +143,7 @@ func matchesTerms(terms []string, fields ...string) bool {
 	for _, term := range terms {
 		matched := false
 		for _, f := range fields {
-			if f != "" && strings.Contains(strings.ToLower(f), term) {
+			if f != "" && containsFold(f, term) {
 				matched = true
 				break
 			}

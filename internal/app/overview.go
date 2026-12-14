@@ -10,7 +10,126 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type overviewStats struct {
+	nodesTotal    int
+	nodesReady    int
+	podsTotal     int
+	podsRunning   int
+	podsUnhealthy int
+	unhealthyPods []kube.PodItem
+	depsTotal     int
+	stssTotal     int
+	dssTotal      int
+	workloadsWarn bool
+	pvcsTotal     int
+	pvcsBound     int
+	pvcsPending   int
+	helmTotal     int
+	helmDeployed  int
+	helmFailed    int
+	warnCount     int
+	recentWarns   []kube.EventItem
+}
+
+func isHealthyPodStatus(status string) bool {
+	return strings.EqualFold(status, "Running") ||
+		strings.EqualFold(status, "Succeeded") ||
+		strings.EqualFold(status, "Completed")
+}
+
 func (a *App) overviewView() {
+	// Compute all Overview card metrics and attention feeds in ONE single pass per
+	// (snapshot, namespace, helmReleases) change instead of scanning Pods/Events 4-5x.
+	stats := ui.NewMemoFunc(func() *overviewStats {
+		sn := a.snapshot.Get()
+		selNS := a.namespace.Get()
+		allNS := isAllNamespaces(selNS)
+		rels := *a.helmReleases.Get()
+
+		matchNS := func(ns string) bool {
+			return allNS || ns == "" || ns == selNS
+		}
+
+		st := &overviewStats{
+			nodesTotal: len(sn.Nodes),
+		}
+		for _, n := range sn.Nodes {
+			if strings.HasPrefix(n.Status, "Ready") {
+				st.nodesReady++
+			}
+		}
+		for _, p := range sn.Pods {
+			if !matchNS(p.Namespace) {
+				continue
+			}
+			st.podsTotal++
+			if isHealthyPodStatus(p.Status) {
+				st.podsRunning++
+			} else {
+				st.podsUnhealthy++
+				if len(st.unhealthyPods) < 8 {
+					st.unhealthyPods = append(st.unhealthyPods, p)
+				}
+			}
+		}
+		for _, d := range sn.Deployments {
+			if !matchNS(d.Namespace) {
+				continue
+			}
+			st.depsTotal++
+			if d.ReadyReplicas < d.DesiredReplicas {
+				st.workloadsWarn = true
+			}
+		}
+		for _, sts := range sn.StatefulSets {
+			if !matchNS(sts.Namespace) {
+				continue
+			}
+			st.stssTotal++
+			if sts.ReadyReplicas < sts.DesiredReplicas {
+				st.workloadsWarn = true
+			}
+		}
+		for _, ds := range sn.DaemonSets {
+			if !matchNS(ds.Namespace) {
+				continue
+			}
+			st.dssTotal++
+		}
+		for _, pvc := range sn.PVCs {
+			if !matchNS(pvc.Namespace) {
+				continue
+			}
+			st.pvcsTotal++
+			if pvc.Status == "Bound" {
+				st.pvcsBound++
+			} else {
+				st.pvcsPending++
+			}
+		}
+		for _, r := range rels {
+			if !matchNS(r.Namespace) {
+				continue
+			}
+			st.helmTotal++
+			switch r.Status {
+			case "deployed":
+				st.helmDeployed++
+			case "failed":
+				st.helmFailed++
+			}
+		}
+		for _, ev := range sn.Events {
+			if matchNS(ev.Namespace) && strings.EqualFold(ev.Type, "Warning") {
+				st.warnCount++
+				if len(st.recentWarns) < 10 {
+					st.recentWarns = append(st.recentWarns, ev)
+				}
+			}
+		}
+		return st
+	}, func(_, _ *overviewStats) bool { return false })
+
 	sectionHeader(sectionOverview, a.t("overview.title"), nil, nil, func() {
 		ui.Button(a.t("overview.applyYAML")).OnClick(func() {
 			a.openNewYAMLModal("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example-config\n  namespace: default\ndata:\n  key: value\n")
@@ -21,7 +140,7 @@ func (a *App) overviewView() {
 	})
 
 	ui.Row().Role(ui.RoleRegion).Label(a.t("a11y.clusterSummary")).Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true)).Children(func() {
-		metricCard := func(title string, targetSection int, mainVal func(*kube.ClusterSnapshot) string, subVal func(*kube.ClusterSnapshot) string, subColor func(*kube.ClusterSnapshot) s.Color) {
+		metricCard := func(title string, targetSection int, mainVal func(*overviewStats) string, subVal func(*overviewStats) string, subColor func(*overviewStats) s.Color) {
 			activate := func() { a.selectSection(targetSection) }
 			ui.Column().
 				Role(ui.RoleButton).
@@ -34,242 +153,94 @@ func (a *App) overviewView() {
 						ui.Text(title).Style(stHeadTxt, s.Grow(1))
 						ui.Icon(sectionIcon(targetSection)).AccessHidden(true).Style(s.Size(14, 14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 					})
-					ui.Text(func() string { return mainVal(a.snapshot.Get()) }).Style(s.FontSize(22), s.FontWeight(s.Bold))
+					ui.Text(func() string { return mainVal(stats.Get()) }).Style(s.FontSize(22), s.FontWeight(s.Bold))
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Box().AccessHidden(true).Style(s.Dynamic(func() s.Attr {
-							return s.Of(s.Size(6, 6), s.Radius(3), s.Background(subColor(a.snapshot.Get())), s.NoShrink(true))
+							return s.Of(s.Size(6, 6), s.Radius(3), s.Background(subColor(stats.Get())), s.NoShrink(true))
 						}))
-						ui.Text(func() string { return subVal(a.snapshot.Get()) }).Style(s.FontSize(11), s.SingleLine(true), s.TextColor(func() s.Color {
-							return subColor(a.snapshot.Get())
+						ui.Text(func() string { return subVal(stats.Get()) }).Style(s.FontSize(11), s.SingleLine(true), s.TextColor(func() s.Color {
+							return subColor(stats.Get())
 						})).TooltipTruncated()
 					})
 				})
 		}
 
 		metricCard(a.t("overview.card.nodes"), sectionNodes,
-			func(sn *kube.ClusterSnapshot) string { return fmt.Sprintf("%d", len(sn.Nodes)) },
-			func(sn *kube.ClusterSnapshot) string {
-				ready := 0
-				for _, n := range sn.Nodes {
-					if strings.HasPrefix(n.Status, "Ready") {
-						ready++
-					}
-				}
-				return a.tf("overview.card.nodesReady", ready)
-			},
-			func(sn *kube.ClusterSnapshot) s.Color {
-				for _, n := range sn.Nodes {
-					if !strings.HasPrefix(n.Status, "Ready") {
-						return s.Palette.Warning
-					}
+			func(st *overviewStats) string { return fmt.Sprintf("%d", st.nodesTotal) },
+			func(st *overviewStats) string { return a.tf("overview.card.nodesReady", st.nodesReady) },
+			func(st *overviewStats) s.Color {
+				if st.nodesReady < st.nodesTotal {
+					return s.Palette.Warning
 				}
 				return s.Palette.Success
 			},
 		)
 
 		metricCard(a.t("overview.card.pods"), sectionPods,
-			func(sn *kube.ClusterSnapshot) string {
-				cnt := 0
-				for _, p := range sn.Pods {
-					if a.matchesNS(p.Namespace) {
-						cnt++
-					}
+			func(st *overviewStats) string { return fmt.Sprintf("%d", st.podsTotal) },
+			func(st *overviewStats) string {
+				if st.podsUnhealthy > 0 {
+					return a.tf("overview.card.podsAttn", st.podsRunning, st.podsUnhealthy)
 				}
-				return fmt.Sprintf("%d", cnt)
+				return a.tf("overview.card.podsRunning", st.podsRunning)
 			},
-			func(sn *kube.ClusterSnapshot) string {
-				running, unhealthy := 0, 0
-				for _, p := range sn.Pods {
-					if !a.matchesNS(p.Namespace) {
-						continue
-					}
-					st := strings.ToLower(p.Status)
-					if st == "running" || st == "succeeded" || st == "completed" {
-						running++
-					} else {
-						unhealthy++
-					}
-				}
-				if unhealthy > 0 {
-					return a.tf("overview.card.podsAttn", running, unhealthy)
-				}
-				return a.tf("overview.card.podsRunning", running)
-			},
-			func(sn *kube.ClusterSnapshot) s.Color {
-				for _, p := range sn.Pods {
-					if !a.matchesNS(p.Namespace) {
-						continue
-					}
-					st := strings.ToLower(p.Status)
-					if st != "running" && st != "succeeded" && st != "completed" {
-						return s.Palette.Warning
-					}
+			func(st *overviewStats) s.Color {
+				if st.podsUnhealthy > 0 {
+					return s.Palette.Warning
 				}
 				return s.Palette.Success
 			},
 		)
 
 		metricCard(a.t("overview.card.workloads"), sectionDeployments,
-			func(sn *kube.ClusterSnapshot) string {
-				cnt := 0
-				for _, d := range sn.Deployments {
-					if a.matchesNS(d.Namespace) {
-						cnt++
-					}
-				}
-				for _, st := range sn.StatefulSets {
-					if a.matchesNS(st.Namespace) {
-						cnt++
-					}
-				}
-				for _, ds := range sn.DaemonSets {
-					if a.matchesNS(ds.Namespace) {
-						cnt++
-					}
-				}
-				return fmt.Sprintf("%d", cnt)
-			},
-			func(sn *kube.ClusterSnapshot) string {
-				deps, stss, dss := 0, 0, 0
-				for _, d := range sn.Deployments {
-					if a.matchesNS(d.Namespace) {
-						deps++
-					}
-				}
-				for _, st := range sn.StatefulSets {
-					if a.matchesNS(st.Namespace) {
-						stss++
-					}
-				}
-				for _, ds := range sn.DaemonSets {
-					if a.matchesNS(ds.Namespace) {
-						dss++
-					}
-				}
-				return a.tf("overview.card.workloadsSub", deps, stss, dss)
-			},
-			func(sn *kube.ClusterSnapshot) s.Color {
-				for _, d := range sn.Deployments {
-					if a.matchesNS(d.Namespace) && d.ReadyReplicas < d.DesiredReplicas {
-						return s.Palette.Warning
-					}
-				}
-				for _, st := range sn.StatefulSets {
-					if a.matchesNS(st.Namespace) && st.ReadyReplicas < st.DesiredReplicas {
-						return s.Palette.Warning
-					}
+			func(st *overviewStats) string { return fmt.Sprintf("%d", st.depsTotal+st.stssTotal+st.dssTotal) },
+			func(st *overviewStats) string { return a.tf("overview.card.workloadsSub", st.depsTotal, st.stssTotal, st.dssTotal) },
+			func(st *overviewStats) s.Color {
+				if st.workloadsWarn {
+					return s.Palette.Warning
 				}
 				return s.Palette.Success
 			},
 		)
 
 		metricCard(a.t("overview.card.storage"), sectionPVCs,
-			func(sn *kube.ClusterSnapshot) string {
-				cnt := 0
-				for _, pvc := range sn.PVCs {
-					if a.matchesNS(pvc.Namespace) {
-						cnt++
-					}
+			func(st *overviewStats) string { return fmt.Sprintf("%d", st.pvcsTotal) },
+			func(st *overviewStats) string {
+				if st.pvcsPending > 0 {
+					return a.tf("overview.card.pvcPending", st.pvcsBound, st.pvcsPending)
 				}
-				return fmt.Sprintf("%d", cnt)
+				return a.tf("overview.card.pvcBound", st.pvcsBound)
 			},
-			func(sn *kube.ClusterSnapshot) string {
-				bound, pending := 0, 0
-				for _, pvc := range sn.PVCs {
-					if !a.matchesNS(pvc.Namespace) {
-						continue
-					}
-					if pvc.Status == "Bound" {
-						bound++
-					} else {
-						pending++
-					}
-				}
-				if pending > 0 {
-					return a.tf("overview.card.pvcPending", bound, pending)
-				}
-				return a.tf("overview.card.pvcBound", bound)
-			},
-			func(sn *kube.ClusterSnapshot) s.Color {
-				for _, pvc := range sn.PVCs {
-					if a.matchesNS(pvc.Namespace) && pvc.Status != "Bound" {
-						return s.Palette.Warning
-					}
+			func(st *overviewStats) s.Color {
+				if st.pvcsPending > 0 {
+					return s.Palette.Warning
 				}
 				return s.Palette.Success
 			},
 		)
 
-		// Helm Releases Card
-		openHelmReleases := func() { a.selectSection(sectionHelmReleases) }
-		ui.Column().
-			Role(ui.RoleButton).
-			Focusable().
-			Style(stCard).
-			OnClick(openHelmReleases).
-			OnKey(onActivateKey(openHelmReleases)).
-			Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Text(a.t("overview.card.helm")).Style(stHeadTxt, s.Grow(1))
-					ui.Icon(sectionIcon(sectionHelmReleases)).AccessHidden(true).Style(s.Size(14, 14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-				})
-				ui.Text(func() string {
-					cnt := 0
-					for _, r := range *a.helmReleases.Get() {
-						if a.matchesNS(r.Namespace) {
-							cnt++
-						}
-					}
-					return fmt.Sprintf("%d", cnt)
-				}).Style(s.FontSize(22), s.FontWeight(s.Bold))
-				helmSubCol := func() s.Color {
-					for _, r := range *a.helmReleases.Get() {
-						if a.matchesNS(r.Namespace) && r.Status == "failed" {
-							return s.Palette.Danger
-						}
-					}
-					return s.Palette.Success
+		metricCard(a.t("overview.card.helm"), sectionHelmReleases,
+			func(st *overviewStats) string { return fmt.Sprintf("%d", st.helmTotal) },
+			func(st *overviewStats) string {
+				if st.helmFailed > 0 {
+					return a.tf("overview.card.helmFailed", st.helmDeployed, st.helmFailed)
 				}
-				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Box().AccessHidden(true).Style(s.Dynamic(func() s.Attr {
-						return s.Of(s.Size(6, 6), s.Radius(3), s.Background(helmSubCol()), s.NoShrink(true))
-					}))
-					ui.Text(func() string {
-						deployed, failed := 0, 0
-						for _, r := range *a.helmReleases.Get() {
-							if !a.matchesNS(r.Namespace) {
-								continue
-							}
-							if r.Status == "deployed" {
-								deployed++
-							} else if r.Status == "failed" {
-								failed++
-							}
-						}
-						if failed > 0 {
-							return a.tf("overview.card.helmFailed", deployed, failed)
-						}
-						return a.tf("overview.card.helmDeployed", deployed)
-					}).Style(s.FontSize(11), s.SingleLine(true), s.TextColor(helmSubCol)).TooltipTruncated()
-				})
-			})
+				return a.tf("overview.card.helmDeployed", st.helmDeployed)
+			},
+			func(st *overviewStats) s.Color {
+				if st.helmFailed > 0 {
+					return s.Palette.Danger
+				}
+				return s.Palette.Success
+			},
+		)
 
 		metricCard(a.t("overview.card.warnings"), sectionEvents,
-			func(sn *kube.ClusterSnapshot) string {
-				warn := 0
-				for _, ev := range sn.Events {
-					if a.matchesNS(ev.Namespace) && strings.EqualFold(ev.Type, "Warning") {
-						warn++
-					}
-				}
-				return fmt.Sprintf("%d", warn)
-			},
-			func(_ *kube.ClusterSnapshot) string { return a.t("overview.card.warningsSub") },
-			func(sn *kube.ClusterSnapshot) s.Color {
-				for _, ev := range sn.Events {
-					if a.matchesNS(ev.Namespace) && strings.EqualFold(ev.Type, "Warning") {
-						return s.Palette.Warning
-					}
+			func(st *overviewStats) string { return fmt.Sprintf("%d", st.warnCount) },
+			func(_ *overviewStats) string { return a.t("overview.card.warningsSub") },
+			func(st *overviewStats) s.Color {
+				if st.warnCount > 0 {
+					return s.Palette.Warning
 				}
 				return s.Palette.TextMuted
 			},
@@ -280,34 +251,9 @@ func (a *App) overviewView() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 			ui.Column().Style(stPanelCard).Children(func() {
 				ui.Text(a.t("overview.podsAttention")).Role(ui.RoleHeading).Level(2).Style(s.FontSize(13), s.FontWeight(s.Semibold))
-				ui.Show(func() bool {
-					for _, p := range a.snapshot.Get().Pods {
-						if a.matchesNS(p.Namespace) {
-							st := strings.ToLower(p.Status)
-							if st != "running" && st != "succeeded" && st != "completed" {
-								return true
-							}
-						}
-					}
-					return false
-				}, func() {
+				ui.Show(func() bool { return len(stats.Get().unhealthyPods) > 0 }, func() {
 					ui.Column().FocusGroup(ui.Vertical).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-						ui.For(func() []kube.PodItem {
-							var out []kube.PodItem
-							for _, p := range a.snapshot.Get().Pods {
-								if !a.matchesNS(p.Namespace) {
-									continue
-								}
-								st := strings.ToLower(p.Status)
-								if st != "running" && st != "succeeded" && st != "completed" {
-									out = append(out, p)
-									if len(out) >= 8 {
-										break
-									}
-								}
-							}
-							return out
-						}, func(p kube.PodItem) string { return p.Namespace + "/" + p.Name }, func(p kube.PodItem) {
+						ui.For(func() []kube.PodItem { return stats.Get().unhealthyPods }, func(p kube.PodItem) string { return p.Namespace + "/" + p.Name }, func(p kube.PodItem) {
 							openPod := func() {
 								a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
 							}
@@ -336,27 +282,9 @@ func (a *App) overviewView() {
 
 			ui.Column().Style(stPanelCard).Children(func() {
 				ui.Text(a.t("overview.recentWarnings")).Role(ui.RoleHeading).Level(2).Style(s.FontSize(13), s.FontWeight(s.Semibold))
-				ui.Show(func() bool {
-					for _, ev := range a.snapshot.Get().Events {
-						if a.matchesNS(ev.Namespace) && strings.EqualFold(ev.Type, "Warning") {
-							return true
-						}
-					}
-					return false
-				}, func() {
+				ui.Show(func() bool { return len(stats.Get().recentWarns) > 0 }, func() {
 					ui.Column().FocusGroup(ui.Vertical).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-						ui.For(func() []kube.EventItem {
-							var out []kube.EventItem
-							for _, ev := range a.snapshot.Get().Events {
-								if a.matchesNS(ev.Namespace) && strings.EqualFold(ev.Type, "Warning") {
-									out = append(out, ev)
-									if len(out) >= 10 {
-										break
-									}
-								}
-							}
-							return out
-						}, func(ev kube.EventItem) string { return ev.Key }, func(ev kube.EventItem) {
+						ui.For(func() []kube.EventItem { return stats.Get().recentWarns }, func(ev kube.EventItem) string { return ev.Key }, func(ev kube.EventItem) {
 							openEvt := func() {
 								a.openInspector("Event", ev.Namespace, ev.Object, ev.RawJSON, nil, 0)
 							}

@@ -23,38 +23,40 @@ func (a *App) servicesView() {
 		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
 	}
 
-	itemsFn := func() []kube.ServiceItem {
+	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.ServiceItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		var out []kube.ServiceItem
-		for _, sv := range sn.Services {
-			if idx.matchService(sv) {
-				out = append(out, sv)
-			}
-		}
 		ord := a.svcSort.Get()
-		slices.SortFunc(out, func(x, y kube.ServiceItem) int {
-			var c int
-			switch ord.Column {
-			case "ns":
-				c = cmp.Compare(x.Namespace, y.Namespace)
-			case "type":
-				c = cmp.Compare(x.Type, y.Type)
-			case "cip":
-				c = cmp.Compare(x.ClusterIP, y.ClusterIP)
-			case "eip":
-				c = cmp.Compare(x.ExternalIP, y.ExternalIP)
-			case "ports":
-				c = cmp.Compare(x.Ports, y.Ports)
-			case "age":
-				c = y.CreatedAt.Compare(x.CreatedAt)
-			default:
-				c = cmp.Compare(x.Name, y.Name)
+		return makeResourceViewKey(sn, sn.Gens.Services, idx, ord), func() []kube.ServiceItem {
+			out := make([]kube.ServiceItem, 0, len(sn.Services))
+			for _, sv := range sn.Services {
+				if idx.matchService(sv) {
+					out = append(out, sv)
+				}
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y kube.ServiceItem) int {
+				var c int
+				switch ord.Column {
+				case "ns":
+					c = cmp.Compare(x.Namespace, y.Namespace)
+				case "type":
+					c = cmp.Compare(x.Type, y.Type)
+				case "cip":
+					c = cmp.Compare(x.ClusterIP, y.ClusterIP)
+				case "eip":
+					c = cmp.Compare(x.ExternalIP, y.ExternalIP)
+				case "ports":
+					c = cmp.Compare(x.Ports, y.Ports)
+				case "age":
+					c = y.CreatedAt.Compare(x.CreatedAt)
+				default:
+					c = cmp.Compare(x.Name, y.Name)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	sectionHeader(sectionServices, a.t("sec.services"),
 		func() int { return len(itemsFn()) },
@@ -65,8 +67,9 @@ func (a *App) servicesView() {
 		if sel == "" {
 			return
 		}
+		selNS, selName, _ := strings.Cut(sel, "/")
 		for _, sv := range a.snapshot.Peek().Services {
-			if sv.Namespace+"/"+sv.Name == sel {
+			if sv.Namespace == selNS && sv.Name == selName {
 				a.openInspector("Service", sv.Namespace, sv.Name, sv.RawJSON, nil, 0)
 				break
 			}
@@ -128,38 +131,40 @@ func (a *App) ingressesView() {
 		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
 	}
 
-	itemsFn := func() []kube.IngressItem {
+	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.IngressItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		var out []kube.IngressItem
-		for _, ing := range sn.Ingresses {
-			if idx.matchIngress(ing) {
-				out = append(out, ing)
-			}
-		}
 		ord := a.ingSort.Get()
-		slices.SortFunc(out, func(x, y kube.IngressItem) int {
-			var c int
-			switch ord.Column {
-			case "ns":
-				c = cmp.Compare(x.Namespace, y.Namespace)
-			case "class":
-				c = cmp.Compare(x.Class, y.Class)
-			case "hosts":
-				c = cmp.Compare(x.Hosts, y.Hosts)
-			case "addr":
-				c = cmp.Compare(x.Address, y.Address)
-			case "ports":
-				c = cmp.Compare(x.Ports, y.Ports)
-			case "age":
-				c = y.CreatedAt.Compare(x.CreatedAt)
-			default:
-				c = cmp.Compare(x.Name, y.Name)
+		return makeResourceViewKey(sn, sn.Gens.Ingresses, idx, ord), func() []kube.IngressItem {
+			out := make([]kube.IngressItem, 0, len(sn.Ingresses))
+			for _, ing := range sn.Ingresses {
+				if idx.matchIngress(ing) {
+					out = append(out, ing)
+				}
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y kube.IngressItem) int {
+				var c int
+				switch ord.Column {
+				case "ns":
+					c = cmp.Compare(x.Namespace, y.Namespace)
+				case "class":
+					c = cmp.Compare(x.Class, y.Class)
+				case "hosts":
+					c = cmp.Compare(x.Hosts, y.Hosts)
+				case "addr":
+					c = cmp.Compare(x.Address, y.Address)
+				case "ports":
+					c = cmp.Compare(x.Ports, y.Ports)
+				case "age":
+					c = y.CreatedAt.Compare(x.CreatedAt)
+				default:
+					c = cmp.Compare(x.Name, y.Name)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	sectionHeader(sectionIngresses, a.t("sec.ingresses"),
 		func() int { return len(itemsFn()) },
@@ -170,8 +175,9 @@ func (a *App) ingressesView() {
 		if sel == "" {
 			return
 		}
+		selNS, selName, _ := strings.Cut(sel, "/")
 		for _, ing := range a.snapshot.Peek().Ingresses {
-			if ing.Namespace+"/"+ing.Name == sel {
+			if ing.Namespace == selNS && ing.Name == selName {
 				a.openInspector("Ingress", ing.Namespace, ing.Name, ing.RawJSON, nil, 0)
 				break
 			}
@@ -258,108 +264,122 @@ func (a *App) gatewaysView() {
 		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
 	}
 
-	gwItemsFn := func() []kube.GatewayItem {
+	gwItemsFn := memoViewItems(func() (resourceViewKey, func() []kube.GatewayItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		var out []kube.GatewayItem
-		for _, gw := range sn.Gateways {
-			if idx.matchGateway(gw) {
-				out = append(out, gw)
-			}
-		}
 		ord := a.gwSort.Get()
-		slices.SortFunc(out, func(x, y kube.GatewayItem) int {
-			var c int
-			switch ord.Column {
-			case "ns":
-				c = cmp.Compare(x.Namespace, y.Namespace)
-			case "class":
-				c = cmp.Compare(x.Class, y.Class)
-			case "listeners":
-				c = cmp.Compare(x.Listeners, y.Listeners)
-			case "addr":
-				c = cmp.Compare(x.Addresses, y.Addresses)
-			case "routes":
-				c = cmp.Compare(x.AttachedRoutes, y.AttachedRoutes)
-			case "status":
-				c = cmp.Compare(x.Status, y.Status)
-			case "age":
-				c = y.CreatedAt.Compare(x.CreatedAt)
-			default:
-				c = cmp.Compare(x.Name, y.Name)
+		return makeResourceViewKey(sn, sn.Gens.Gateways, idx, ord), func() []kube.GatewayItem {
+			out := make([]kube.GatewayItem, 0, len(sn.Gateways))
+			for _, gw := range sn.Gateways {
+				if idx.matchGateway(gw) {
+					out = append(out, gw)
+				}
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y kube.GatewayItem) int {
+				var c int
+				switch ord.Column {
+				case "ns":
+					c = cmp.Compare(x.Namespace, y.Namespace)
+				case "class":
+					c = cmp.Compare(x.Class, y.Class)
+				case "listeners":
+					c = cmp.Compare(x.Listeners, y.Listeners)
+				case "addr":
+					c = cmp.Compare(x.Addresses, y.Addresses)
+				case "routes":
+					c = cmp.Compare(x.AttachedRoutes, y.AttachedRoutes)
+				case "status":
+					c = cmp.Compare(x.Status, y.Status)
+				case "age":
+					c = y.CreatedAt.Compare(x.CreatedAt)
+				default:
+					c = cmp.Compare(x.Name, y.Name)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
-	routeItemsFn := func() []kube.GatewayRouteItem {
+	type gwRouteKey struct {
+		base resourceViewKey
+		kind string
+	}
+	routeItemsFn := memoViewItems(func() (gwRouteKey, func() []kube.GatewayRouteItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
 		selKind := a.gwRouteKind.Get()
-		var out []kube.GatewayRouteItem
-		for _, rt := range sn.GatewayRoutes {
-			if !isAllRouteTypes(selKind) && rt.Kind != selKind {
-				continue
-			}
-			if idx.matchGatewayRoute(rt) {
-				out = append(out, rt)
-			}
-		}
 		ord := a.gwRouteSort.Get()
-		slices.SortFunc(out, func(x, y kube.GatewayRouteItem) int {
-			var c int
-			switch ord.Column {
-			case "ns":
-				c = cmp.Compare(x.Namespace, y.Namespace)
-			case "kind":
-				c = cmp.Compare(x.Kind, y.Kind)
-			case "parents":
-				c = cmp.Compare(x.ParentRefs, y.ParentRefs)
-			case "hosts":
-				c = cmp.Compare(x.Hostnames, y.Hostnames)
-			case "backends":
-				c = cmp.Compare(x.Backends, y.Backends)
-			case "status":
-				c = cmp.Compare(x.Status, y.Status)
-			case "age":
-				c = y.CreatedAt.Compare(x.CreatedAt)
-			default:
-				c = cmp.Compare(x.Name, y.Name)
+		k := gwRouteKey{
+			base: makeResourceViewKey(sn, sn.Gens.GatewayRoutes, idx, ord),
+			kind: selKind,
+		}
+		return k, func() []kube.GatewayRouteItem {
+			out := make([]kube.GatewayRouteItem, 0, len(sn.GatewayRoutes))
+			for _, rt := range sn.GatewayRoutes {
+				if !isAllRouteTypes(selKind) && rt.Kind != selKind {
+					continue
+				}
+				if idx.matchGatewayRoute(rt) {
+					out = append(out, rt)
+				}
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y kube.GatewayRouteItem) int {
+				var c int
+				switch ord.Column {
+				case "ns":
+					c = cmp.Compare(x.Namespace, y.Namespace)
+				case "kind":
+					c = cmp.Compare(x.Kind, y.Kind)
+				case "parents":
+					c = cmp.Compare(x.ParentRefs, y.ParentRefs)
+				case "hosts":
+					c = cmp.Compare(x.Hostnames, y.Hostnames)
+				case "backends":
+					c = cmp.Compare(x.Backends, y.Backends)
+				case "status":
+					c = cmp.Compare(x.Status, y.Status)
+				case "age":
+					c = y.CreatedAt.Compare(x.CreatedAt)
+				default:
+					c = cmp.Compare(x.Name, y.Name)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
-	classItemsFn := func() []kube.GatewayClassItem {
+	classItemsFn := memoViewItems(func() (resourceViewKey, func() []kube.GatewayClassItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		var out []kube.GatewayClassItem
-		for _, gc := range sn.GatewayClasses {
-			if idx.matchGatewayClass(gc) {
-				out = append(out, gc)
-			}
-		}
 		ord := a.gwClassSort.Get()
-		slices.SortFunc(out, func(x, y kube.GatewayClassItem) int {
-			var c int
-			switch ord.Column {
-			case "controller":
-				c = cmp.Compare(x.Controller, y.Controller)
-			case "desc":
-				c = cmp.Compare(x.Description, y.Description)
-			case "status":
-				c = cmp.Compare(x.Status, y.Status)
-			case "age":
-				c = y.CreatedAt.Compare(x.CreatedAt)
-			default:
-				c = cmp.Compare(x.Name, y.Name)
+		return makeResourceViewKey(sn, sn.Gens.GatewayClasses, idx, ord), func() []kube.GatewayClassItem {
+			out := make([]kube.GatewayClassItem, 0, len(sn.GatewayClasses))
+			for _, gc := range sn.GatewayClasses {
+				if idx.matchGatewayClass(gc) {
+					out = append(out, gc)
+				}
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y kube.GatewayClassItem) int {
+				var c int
+				switch ord.Column {
+				case "controller":
+					c = cmp.Compare(x.Controller, y.Controller)
+				case "desc":
+					c = cmp.Compare(x.Description, y.Description)
+				case "status":
+					c = cmp.Compare(x.Status, y.Status)
+				case "age":
+					c = y.CreatedAt.Compare(x.CreatedAt)
+				default:
+					c = cmp.Compare(x.Name, y.Name)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	hasGatewayAPI := func() bool {
 		sn := a.snapshot.Get()
@@ -410,8 +430,9 @@ func (a *App) gatewaysView() {
 		if sel == "" {
 			return
 		}
+		selNS, selName, _ := strings.Cut(sel, "/")
 		for _, gw := range a.snapshot.Peek().Gateways {
-			if gw.Namespace+"/"+gw.Name == sel {
+			if gw.Namespace == selNS && gw.Name == selName {
 				a.openInspectorState(inspectorState{
 					Kind:       "Gateway",
 					APIVersion: gw.APIVersion,
@@ -667,36 +688,52 @@ func (a *App) portForwardsView() {
 		{Title: a.t("col.urlDetails"), ID: "info", Width: 0, MinWidth: 160, Sortable: true},
 	}
 
-	itemsFn := func() []kube.PortForwardItem {
+	type pfViewKey struct {
+		pfs  *[]kube.PortForwardItem
+		snap *kube.ClusterSnapshot
+		ns   string
+		raw  string
+		ord  ui.SortOrder
+	}
+	itemsFn := memoViewItems(func() (pfViewKey, func() []kube.PortForwardItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		var out []kube.PortForwardItem
-		for _, pf := range *a.portForwards.Get() {
-			if idx.matchPortForward(pf) {
-				out = append(out, pf)
-			}
-		}
+		pfsPtr := a.portForwards.Get()
 		ord := a.pfSort.Get()
-		slices.SortFunc(out, func(x, y kube.PortForwardItem) int {
-			var c int
-			switch ord.Column {
-			case "local":
-				c = cmp.Compare(x.LocalPort, y.LocalPort)
-			case "remote":
-				c = cmp.Compare(x.RemotePort, y.RemotePort)
-			case "ns":
-				c = cmp.Compare(x.Namespace, y.Namespace)
-			case "target":
-				c = cmp.Compare(x.TargetDisplay(), y.TargetDisplay())
-			case "status":
-				c = cmp.Compare(x.Status, y.Status)
-			default:
-				c = x.StartedAt.Compare(y.StartedAt)
+		var keySnap *kube.ClusterSnapshot
+		if idx.q.HasScope() {
+			keySnap = sn
+		}
+		k := pfViewKey{pfs: pfsPtr, snap: keySnap, ns: idx.ns, raw: idx.raw, ord: ord}
+		return k, func() []kube.PortForwardItem {
+			pfs := *pfsPtr
+			out := make([]kube.PortForwardItem, 0, len(pfs))
+			for _, pf := range pfs {
+				if idx.matchPortForward(pf) {
+					out = append(out, pf)
+				}
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y kube.PortForwardItem) int {
+				var c int
+				switch ord.Column {
+				case "local":
+					c = cmp.Compare(x.LocalPort, y.LocalPort)
+				case "remote":
+					c = cmp.Compare(x.RemotePort, y.RemotePort)
+				case "ns":
+					c = cmp.Compare(x.Namespace, y.Namespace)
+				case "target":
+					c = cmp.Compare(x.TargetDisplay(), y.TargetDisplay())
+				case "status":
+					c = cmp.Compare(x.Status, y.Status)
+				default:
+					c = x.StartedAt.Compare(y.StartedAt)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	sectionHeader(sectionPortForwards, a.t("sec.portForwards"),
 		func() int { return len(itemsFn()) },
@@ -818,40 +855,42 @@ func (a *App) pvcsView() {
 		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
 	}
 
-	itemsFn := func() []kube.PVCItem {
+	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.PVCItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		var out []kube.PVCItem
-		for _, pvc := range sn.PVCs {
-			if idx.matchPVC(pvc) {
-				out = append(out, pvc)
-			}
-		}
 		ord := a.pvcSort.Get()
-		slices.SortFunc(out, func(x, y kube.PVCItem) int {
-			var c int
-			switch ord.Column {
-			case "ns":
-				c = cmp.Compare(x.Namespace, y.Namespace)
-			case "status":
-				c = cmp.Compare(x.Status, y.Status)
-			case "cap":
-				c = cmp.Compare(x.Capacity, y.Capacity)
-			case "modes":
-				c = cmp.Compare(x.AccessModes, y.AccessModes)
-			case "sc":
-				c = cmp.Compare(x.StorageClass, y.StorageClass)
-			case "vol":
-				c = cmp.Compare(x.Volume, y.Volume)
-			case "age":
-				c = y.CreatedAt.Compare(x.CreatedAt)
-			default:
-				c = cmp.Compare(x.Name, y.Name)
+		return makeResourceViewKey(sn, sn.Gens.PVCs, idx, ord), func() []kube.PVCItem {
+			out := make([]kube.PVCItem, 0, len(sn.PVCs))
+			for _, pvc := range sn.PVCs {
+				if idx.matchPVC(pvc) {
+					out = append(out, pvc)
+				}
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y kube.PVCItem) int {
+				var c int
+				switch ord.Column {
+				case "ns":
+					c = cmp.Compare(x.Namespace, y.Namespace)
+				case "status":
+					c = cmp.Compare(x.Status, y.Status)
+				case "cap":
+					c = cmp.Compare(x.Capacity, y.Capacity)
+				case "modes":
+					c = cmp.Compare(x.AccessModes, y.AccessModes)
+				case "sc":
+					c = cmp.Compare(x.StorageClass, y.StorageClass)
+				case "vol":
+					c = cmp.Compare(x.Volume, y.Volume)
+				case "age":
+					c = y.CreatedAt.Compare(x.CreatedAt)
+				default:
+					c = cmp.Compare(x.Name, y.Name)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	sectionHeader(sectionPVCs, a.t("sec.pvcs"),
 		func() int { return len(itemsFn()) },
@@ -862,8 +901,9 @@ func (a *App) pvcsView() {
 		if sel == "" {
 			return
 		}
+		selNS, selName, _ := strings.Cut(sel, "/")
 		for _, pvc := range a.snapshot.Peek().PVCs {
-			if pvc.Namespace+"/"+pvc.Name == sel {
+			if pvc.Namespace == selNS && pvc.Name == selName {
 				a.openInspector("PVC", pvc.Namespace, pvc.Name, pvc.RawJSON, nil, 0)
 				break
 			}
@@ -930,34 +970,36 @@ func (a *App) configMapsView() {
 		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
 	}
 
-	itemsFn := func() []kube.ConfigMapItem {
+	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.ConfigMapItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		var out []kube.ConfigMapItem
-		for _, cm := range sn.ConfigMaps {
-			if idx.matchConfigMap(cm) {
-				out = append(out, cm)
-			}
-		}
 		ord := a.cmSort.Get()
-		slices.SortFunc(out, func(x, y kube.ConfigMapItem) int {
-			var c int
-			switch ord.Column {
-			case "ns":
-				c = cmp.Compare(x.Namespace, y.Namespace)
-			case "count":
-				c = cmp.Compare(x.KeysCount, y.KeysCount)
-			case "keys":
-				c = cmp.Compare(x.KeysPreview, y.KeysPreview)
-			case "age":
-				c = y.CreatedAt.Compare(x.CreatedAt)
-			default:
-				c = cmp.Compare(x.Name, y.Name)
+		return makeResourceViewKey(sn, sn.Gens.ConfigMaps, idx, ord), func() []kube.ConfigMapItem {
+			out := make([]kube.ConfigMapItem, 0, len(sn.ConfigMaps))
+			for _, cm := range sn.ConfigMaps {
+				if idx.matchConfigMap(cm) {
+					out = append(out, cm)
+				}
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y kube.ConfigMapItem) int {
+				var c int
+				switch ord.Column {
+				case "ns":
+					c = cmp.Compare(x.Namespace, y.Namespace)
+				case "count":
+					c = cmp.Compare(x.KeysCount, y.KeysCount)
+				case "keys":
+					c = cmp.Compare(x.KeysPreview, y.KeysPreview)
+				case "age":
+					c = y.CreatedAt.Compare(x.CreatedAt)
+				default:
+					c = cmp.Compare(x.Name, y.Name)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	sectionHeader(sectionConfigMaps, a.t("sec.configmaps"),
 		func() int { return len(itemsFn()) },
@@ -971,8 +1013,9 @@ func (a *App) configMapsView() {
 		if sel == "" {
 			return
 		}
+		selNS, selName, _ := strings.Cut(sel, "/")
 		for _, cm := range a.snapshot.Peek().ConfigMaps {
-			if cm.Namespace+"/"+cm.Name == sel {
+			if cm.Namespace == selNS && cm.Name == selName {
 				a.openInspector("ConfigMap", cm.Namespace, cm.Name, cm.RawJSON, nil, 0)
 				break
 			}
@@ -1034,36 +1077,38 @@ func (a *App) secretsView() {
 		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
 	}
 
-	itemsFn := func() []kube.SecretItem {
+	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.SecretItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		var out []kube.SecretItem
-		for _, sec := range sn.Secrets {
-			if idx.matchSecret(sec) {
-				out = append(out, sec)
-			}
-		}
 		ord := a.secSort.Get()
-		slices.SortFunc(out, func(x, y kube.SecretItem) int {
-			var c int
-			switch ord.Column {
-			case "ns":
-				c = cmp.Compare(x.Namespace, y.Namespace)
-			case "type":
-				c = cmp.Compare(x.Type, y.Type)
-			case "count":
-				c = cmp.Compare(x.KeysCount, y.KeysCount)
-			case "keys":
-				c = cmp.Compare(x.KeysPreview, y.KeysPreview)
-			case "age":
-				c = y.CreatedAt.Compare(x.CreatedAt)
-			default:
-				c = cmp.Compare(x.Name, y.Name)
+		return makeResourceViewKey(sn, sn.Gens.Secrets, idx, ord), func() []kube.SecretItem {
+			out := make([]kube.SecretItem, 0, len(sn.Secrets))
+			for _, sec := range sn.Secrets {
+				if idx.matchSecret(sec) {
+					out = append(out, sec)
+				}
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y kube.SecretItem) int {
+				var c int
+				switch ord.Column {
+				case "ns":
+					c = cmp.Compare(x.Namespace, y.Namespace)
+				case "type":
+					c = cmp.Compare(x.Type, y.Type)
+				case "count":
+					c = cmp.Compare(x.KeysCount, y.KeysCount)
+				case "keys":
+					c = cmp.Compare(x.KeysPreview, y.KeysPreview)
+				case "age":
+					c = y.CreatedAt.Compare(x.CreatedAt)
+				default:
+					c = cmp.Compare(x.Name, y.Name)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	sectionHeader(sectionSecrets, a.t("sec.secrets"),
 		func() int { return len(itemsFn()) },
@@ -1078,8 +1123,9 @@ func (a *App) secretsView() {
 		if sel == "" {
 			return
 		}
+		selNS, selName, _ := strings.Cut(sel, "/")
 		for _, sec := range a.snapshot.Peek().Secrets {
-			if sec.Namespace+"/"+sec.Name == sel {
+			if sec.Namespace == selNS && sec.Name == selName {
 				a.openInspector("Secret", sec.Namespace, sec.Name, sec.RawJSON, nil, 0)
 				break
 			}
@@ -1143,34 +1189,42 @@ func (a *App) crdDefinitionsView() {
 		{Title: a.t("col.age"), ID: "age", Width: 70, MinWidth: 55, Align: s.End, Sortable: true},
 	}
 
-	itemsFn := func() []kube.CRDItem {
-		var out []kube.CRDItem
-		for _, crd := range a.snapshot.Get().CRDs {
-			if a.matches("", crd.Kind, crd.Group, crd.Name, crd.Scope, crd.Version) {
-				out = append(out, crd)
-			}
-		}
+	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.CRDItem) {
+		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		ord := a.crdSort.Get()
-		slices.SortFunc(out, func(x, y kube.CRDItem) int {
-			var c int
-			switch ord.Column {
-			case "group":
-				c = cmp.Compare(x.Group, y.Group)
-			case "ver":
-				c = cmp.Compare(x.Version, y.Version)
-			case "scope":
-				c = cmp.Compare(x.Scope, y.Scope)
-			case "name":
-				c = cmp.Compare(x.Name, y.Name)
-			case "age":
-				c = y.CreatedAt.Compare(x.CreatedAt)
-			default:
-				c = cmp.Compare(x.Kind, y.Kind)
+		return makeResourceViewKey(sn, sn.Gens.CRDs, idx, ord), func() []kube.CRDItem {
+			terms := idx.q.Terms
+			if idx.q.HasScope() {
+				terms = append([]string{strings.ToLower(idx.q.ScopeValue)}, terms...)
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			out := make([]kube.CRDItem, 0, len(sn.CRDs))
+			for _, crd := range sn.CRDs {
+				if matchesTerms(terms, crd.Kind, crd.Group, crd.Name, crd.Scope, crd.Version) {
+					out = append(out, crd)
+				}
+			}
+			slices.SortFunc(out, func(x, y kube.CRDItem) int {
+				var c int
+				switch ord.Column {
+				case "group":
+					c = cmp.Compare(x.Group, y.Group)
+				case "ver":
+					c = cmp.Compare(x.Version, y.Version)
+				case "scope":
+					c = cmp.Compare(x.Scope, y.Scope)
+				case "name":
+					c = cmp.Compare(x.Name, y.Name)
+				case "age":
+					c = y.CreatedAt.Compare(x.CreatedAt)
+				default:
+					c = cmp.Compare(x.Kind, y.Kind)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	sectionHeader(sectionCRDs, a.t("sec.crds"),
 		func() int { return len(itemsFn()) },
@@ -1326,30 +1380,49 @@ func (a *App) crdInstancesView() {
 		{Title: a.t("col.age"), ID: "age", Width: 80, MinWidth: 55, Align: s.End, Sortable: true},
 	}
 
-	itemsFn := func() []kube.CRInstanceItem {
-		var out []kube.CRInstanceItem
-		for _, it := range *a.crdInstances.Get() {
-			if a.matches(it.Namespace, it.Name, it.Namespace, it.Status) {
-				out = append(out, it)
-			}
-		}
-		ord := a.crdInstSort.Get()
-		slices.SortFunc(out, func(x, y kube.CRInstanceItem) int {
-			var c int
-			switch ord.Column {
-			case "ns":
-				c = cmp.Compare(x.Namespace, y.Namespace)
-			case "status":
-				c = cmp.Compare(x.Status, y.Status)
-			case "age":
-				c = y.CreatedAt.Compare(x.CreatedAt)
-			default:
-				c = cmp.Compare(x.Name, y.Name)
-			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
+	type crInstKey struct {
+		ptr *[]kube.CRInstanceItem
+		ns  string
+		raw string
+		ord ui.SortOrder
 	}
+	itemsFn := memoViewItems(func() (crInstKey, func() []kube.CRInstanceItem) {
+		instPtr := a.crdInstances.Get()
+		selNS := a.namespace.Get()
+		raw := a.search.Get()
+		ord := a.crdInstSort.Get()
+		k := crInstKey{ptr: instPtr, ns: selNS, raw: raw, ord: ord}
+		return k, func() []kube.CRInstanceItem {
+			allNS := isAllNamespaces(selNS)
+			q := parseSmartQuery(raw)
+			terms := q.Terms
+			if q.HasScope() {
+				terms = append([]string{strings.ToLower(q.ScopeValue)}, terms...)
+			}
+			src := *instPtr
+			out := make([]kube.CRInstanceItem, 0, len(src))
+			for _, it := range src {
+				if (allNS || it.Namespace == "" || it.Namespace == selNS) && matchesTerms(terms, it.Name, it.Namespace, it.Status) {
+					out = append(out, it)
+				}
+			}
+			slices.SortFunc(out, func(x, y kube.CRInstanceItem) int {
+				var c int
+				switch ord.Column {
+				case "ns":
+					c = cmp.Compare(x.Namespace, y.Namespace)
+				case "status":
+					c = cmp.Compare(x.Status, y.Status)
+				case "age":
+					c = y.CreatedAt.Compare(x.CreatedAt)
+				default:
+					c = cmp.Compare(x.Name, y.Name)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	ui.Watch(a.crdInstSel.Get, func(sel, _ string) {
 		if sel == "" {

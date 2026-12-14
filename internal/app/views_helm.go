@@ -24,40 +24,51 @@ func (a *App) helmReleasesView() {
 		{Title: a.t("col.age"), ID: "age", Width: 65, MinWidth: 50, Align: s.End, Sortable: true},
 	}
 
-	itemsFn := func() []helm.ReleaseItem {
+	type helmRelKey struct {
+		rels *[]helm.ReleaseItem
+		ns   string
+		raw  string
+		ord  ui.SortOrder
+	}
+	itemsFn := memoViewItems(func() (helmRelKey, func() []helm.ReleaseItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		var out []helm.ReleaseItem
-		for _, r := range *a.helmReleases.Get() {
-			if idx.matchHelmRelease(r) {
-				out = append(out, r)
-			}
-		}
+		relsPtr := a.helmReleases.Get()
 		ord := a.helmSort.Get()
-		slices.SortFunc(out, func(x, y helm.ReleaseItem) int {
-			var c int
-			switch ord.Column {
-			case "ns":
-				c = cmp.Compare(x.Namespace, y.Namespace)
-			case "rev":
-				c = cmp.Compare(x.Revision, y.Revision)
-			case "status":
-				c = cmp.Compare(x.Status, y.Status)
-			case "chart":
-				c = cmp.Compare(x.Chart, y.Chart)
-			case "appver":
-				c = cmp.Compare(x.AppVersion, y.AppVersion)
-			case "desc":
-				c = cmp.Compare(x.Description, y.Description)
-			case "age":
-				c = y.UpdatedAt.Compare(x.UpdatedAt)
-			default:
-				c = cmp.Compare(x.Name, y.Name)
+		k := helmRelKey{rels: relsPtr, ns: idx.ns, raw: idx.raw, ord: ord}
+		return k, func() []helm.ReleaseItem {
+			rels := *relsPtr
+			out := make([]helm.ReleaseItem, 0, len(rels))
+			for _, r := range rels {
+				if idx.matchHelmRelease(r) {
+					out = append(out, r)
+				}
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y helm.ReleaseItem) int {
+				var c int
+				switch ord.Column {
+				case "ns":
+					c = cmp.Compare(x.Namespace, y.Namespace)
+				case "rev":
+					c = cmp.Compare(x.Revision, y.Revision)
+				case "status":
+					c = cmp.Compare(x.Status, y.Status)
+				case "chart":
+					c = cmp.Compare(x.Chart, y.Chart)
+				case "appver":
+					c = cmp.Compare(x.AppVersion, y.AppVersion)
+				case "desc":
+					c = cmp.Compare(x.Description, y.Description)
+				case "age":
+					c = y.UpdatedAt.Compare(x.UpdatedAt)
+				default:
+					c = cmp.Compare(x.Name, y.Name)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	sectionHeader(sectionHelmReleases, a.t("sec.helmReleases"),
 		func() int { return len(itemsFn()) },
@@ -82,8 +93,9 @@ func (a *App) helmReleasesView() {
 		if sel == "" {
 			return
 		}
+		selNS, selName, _ := strings.Cut(sel, "/")
 		for _, r := range *a.helmReleases.Peek() {
-			if r.Namespace+"/"+r.Name == sel {
+			if r.Namespace == selNS && r.Name == selName {
 				a.openInspector("HelmRelease", r.Namespace, r.Name, "", nil, 0)
 				break
 			}
@@ -315,27 +327,34 @@ func (a *App) helmReposView() {
 		{Title: a.t("col.description"), ID: "desc", Width: 0, MinWidth: 200, Sortable: true},
 	}
 
-	chartItemsFn := func() []helm.ChartItem {
-		src := *a.helmCharts.Get()
-		out := make([]helm.ChartItem, len(src))
-		copy(out, src)
-		ord := a.helmChartSort.Get()
-		slices.SortFunc(out, func(x, y helm.ChartItem) int {
-			var c int
-			switch ord.Column {
-			case "ver":
-				c = cmp.Compare(x.Version, y.Version)
-			case "appver":
-				c = cmp.Compare(x.AppVersion, y.AppVersion)
-			case "desc":
-				c = cmp.Compare(x.Description, y.Description)
-			default:
-				c = cmp.Compare(x.Ref, y.Ref)
-			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
+	type chartKey struct {
+		ptr *[]helm.ChartItem
+		ord ui.SortOrder
 	}
+	chartItemsFn := memoViewItems(func() (chartKey, func() []helm.ChartItem) {
+		ptr := a.helmCharts.Get()
+		ord := a.helmChartSort.Get()
+		return chartKey{ptr: ptr, ord: ord}, func() []helm.ChartItem {
+			src := *ptr
+			out := make([]helm.ChartItem, len(src))
+			copy(out, src)
+			slices.SortFunc(out, func(x, y helm.ChartItem) int {
+				var c int
+				switch ord.Column {
+				case "ver":
+					c = cmp.Compare(x.Version, y.Version)
+				case "appver":
+					c = cmp.Compare(x.AppVersion, y.AppVersion)
+				case "desc":
+					c = cmp.Compare(x.Description, y.Description)
+				default:
+					c = cmp.Compare(x.Ref, y.Ref)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	ui.Show(func() bool { return len(*a.helmCharts.Get()) > 0 }, func() {
 		keyFn := func(ch helm.ChartItem) string { return ch.Ref }

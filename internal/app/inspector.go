@@ -164,6 +164,17 @@ func (a *App) kubeInspectorBody() {
 		return filterLines(a.podLogs.Get(), a.inspFilter.Get())
 	}
 
+	type inspFmtKey struct {
+		kind    string
+		tab     int
+		rawJSON string
+		clean   bool
+		reveal  bool
+		query   string
+	}
+	var lastFmtKey inspFmtKey
+	var hasLastFmt bool
+
 	ui.Effect(func() {
 		ins := a.inspector.Get()
 		tab := a.inspTab.Get()
@@ -173,8 +184,26 @@ func (a *App) kubeInspectorBody() {
 		wrap := a.inspWrap.Get()
 		if !ins.Open || ins.Kind == "HelmRelease" || !isCodeEditorInspectorTab(ins.Kind, tab) {
 			a.inspFormatting.Set(false)
+			hasLastFmt = false
 			return
 		}
+		fk := inspFmtKey{
+			kind:    ins.Kind,
+			tab:     tab,
+			rawJSON: ins.RawJSON,
+			clean:   clean,
+			reveal:  reveal,
+			query:   query,
+		}
+		if hasLastFmt && lastFmtKey == fk {
+			if a.inspEditor.SoftWrap != wrap {
+				a.inspEditor.SoftWrap = wrap
+				a.inspEditor.Refresh()
+			}
+			return
+		}
+		lastFmtKey = fk
+		hasLastFmt = true
 		seq := a.inspFormatSeq.Add(1)
 		if len(ins.RawJSON) <= 32*1024 {
 			a.inspFormatting.Set(false)
@@ -214,21 +243,47 @@ func (a *App) kubeInspectorBody() {
 		}
 	})
 
-	resourceEventsAll := func() []kube.EventItem {
-		ins := a.inspector.Get()
-		if !ins.Open || !hasInspectorEventsTab(ins.Kind) {
-			return nil
-		}
-		var live []kube.EventItem
-		for _, ev := range a.snapshot.Get().Events {
-			if kube.EventMatchesResource(ev, ins.Kind, ins.Namespace, ins.Name) {
-				live = append(live, ev)
-			}
-		}
-		return kube.MergeResourceEvents(live, *a.inspEvents.Get())
+	type resEvAllKey struct {
+		open   bool
+		kind   string
+		ns     string
+		name   string
+		snap   *kube.ClusterSnapshot
+		evtGen uint64
+		apiPtr *[]kube.EventItem
 	}
+	resourceEventsAll := memoViewItems(func() (resEvAllKey, func() []kube.EventItem) {
+		ins := a.inspector.Get()
+		sn := a.snapshot.Get()
+		apiEvts := a.inspEvents.Get()
+		var keySnap *kube.ClusterSnapshot
+		if sn.Gens.Events == 0 {
+			keySnap = sn
+		}
+		k := resEvAllKey{
+			open:   ins.Open,
+			kind:   ins.Kind,
+			ns:     ins.Namespace,
+			name:   ins.Name,
+			snap:   keySnap,
+			evtGen: sn.Gens.Events,
+			apiPtr: apiEvts,
+		}
+		return k, func() []kube.EventItem {
+			if !ins.Open || !hasInspectorEventsTab(ins.Kind) {
+				return nil
+			}
+			var live []kube.EventItem
+			for _, ev := range sn.Events {
+				if kube.EventMatchesResource(ev, ins.Kind, ins.Namespace, ins.Name) {
+					live = append(live, ev)
+				}
+			}
+			return kube.MergeResourceEvents(live, *apiEvts)
+		}
+	})
 
-	resourceWarningCount := func() int {
+	resourceWarningCount := ui.NewMemo(func() int {
 		n := 0
 		for _, ev := range resourceEventsAll() {
 			if strings.EqualFold(ev.Type, "Warning") {
@@ -236,47 +291,68 @@ func (a *App) kubeInspectorBody() {
 			}
 		}
 		return n
-	}
+	}).Get
 
-	filteredResourceEvents := func() []kube.EventItem {
+	type resEvFiltKey struct {
+		allPtr   *kube.EventItem
+		allLen   int
+		warnOnly bool
+		query    string
+		ord      ui.SortOrder
+	}
+	filteredResourceEvents := memoViewItems(func() (resEvFiltKey, func() []kube.EventItem) {
 		all := resourceEventsAll()
 		warnOnly := a.inspEventsWarnOnly.Get()
-		q := strings.ToLower(strings.TrimSpace(a.inspEventsFilter.Get()))
-		out := make([]kube.EventItem, 0, len(all))
-		for _, ev := range all {
-			if warnOnly && !strings.EqualFold(ev.Type, "Warning") {
-				continue
-			}
-			if q != "" &&
-				!strings.Contains(strings.ToLower(ev.Type), q) &&
-				!strings.Contains(strings.ToLower(ev.Reason), q) &&
-				!strings.Contains(strings.ToLower(ev.Source), q) &&
-				!strings.Contains(strings.ToLower(ev.Message), q) {
-				continue
-			}
-			out = append(out, ev)
-		}
+		rawQ := a.inspEventsFilter.Get()
 		ord := a.inspEventsSort.Get()
-		slices.SortFunc(out, func(x, y kube.EventItem) int {
-			var c int
-			switch ord.Column {
-			case "type":
-				c = cmp.Compare(x.Type, y.Type)
-			case "reason":
-				c = cmp.Compare(x.Reason, y.Reason)
-			case "count":
-				c = cmp.Compare(x.Count, y.Count)
-			case "source":
-				c = cmp.Compare(x.Source, y.Source)
-			case "msg":
-				c = cmp.Compare(x.Message, y.Message)
-			default:
-				c = y.Timestamp.Compare(x.Timestamp)
+		var allPtr *kube.EventItem
+		if len(all) > 0 {
+			allPtr = &all[0]
+		}
+		k := resEvFiltKey{
+			allPtr:   allPtr,
+			allLen:   len(all),
+			warnOnly: warnOnly,
+			query:    rawQ,
+			ord:      ord,
+		}
+		return k, func() []kube.EventItem {
+			q := strings.ToLower(strings.TrimSpace(rawQ))
+			out := make([]kube.EventItem, 0, len(all))
+			for _, ev := range all {
+				if warnOnly && !strings.EqualFold(ev.Type, "Warning") {
+					continue
+				}
+				if q != "" &&
+					!containsFold(ev.Type, q) &&
+					!containsFold(ev.Reason, q) &&
+					!containsFold(ev.Source, q) &&
+					!containsFold(ev.Message, q) {
+					continue
+				}
+				out = append(out, ev)
 			}
-			return applySortDir(c, ord.Descending)
-		})
-		return out
-	}
+			slices.SortFunc(out, func(x, y kube.EventItem) int {
+				var c int
+				switch ord.Column {
+				case "type":
+					c = cmp.Compare(x.Type, y.Type)
+				case "reason":
+					c = cmp.Compare(x.Reason, y.Reason)
+				case "count":
+					c = cmp.Compare(x.Count, y.Count)
+				case "source":
+					c = cmp.Compare(x.Source, y.Source)
+				case "msg":
+					c = cmp.Compare(x.Message, y.Message)
+				default:
+					c = y.Timestamp.Compare(x.Timestamp)
+				}
+				return applySortDir(c, ord.Descending)
+			})
+			return out
+		}
+	})
 
 	// Compact single-row header: Title + Tabs on the left, Icon Tools + Actions Menu + Close on the right.
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/skyline75489/kubenaut/internal/kube"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -400,20 +402,89 @@ func statusColor(status string) s.Color {
 	}
 }
 
+type resourceViewKey struct {
+	snap *kube.ClusterSnapshot // nil when gen > 0 && !scoped
+	gen  uint64
+	ns   string
+	raw  string
+	ord  ui.SortOrder
+}
+
+func makeResourceViewKey(sn *kube.ClusterSnapshot, gen uint64, idx *smartFilterIndex, ord ui.SortOrder) resourceViewKey {
+	var keySnap *kube.ClusterSnapshot
+	if gen == 0 || idx.q.HasScope() {
+		keySnap = sn
+	}
+	return resourceViewKey{
+		snap: keySnap,
+		gen:  gen,
+		ns:   idx.ns,
+		raw:  idx.raw,
+		ord:  ord,
+	}
+}
+
+// memoViewItems wraps a view's filter+sort pipeline in a reactive Memo so
+// sectionHeader, ui.Show, ui.Table, and keepSelectedRowVisible share a single
+// computation per change instead of re-filtering and re-sorting 3-4 times.
+// When fn returns the same comparable key (for example, a Watch tick updated
+// Events while viewing Pods, leaving sn.Gens.Pods unchanged), the cached sorted
+// slice is reused with zero work and downstream Table/Show/Header bindings do
+// not re-run at all.
+func memoViewItems[T any, K comparable](fn func() (K, func() []T)) func() []T {
+	type box struct {
+		key   K
+		items []T
+		valid bool
+	}
+	var last box
+	m := ui.NewMemoFunc(func() box {
+		k, compute := fn()
+		if last.valid && last.key == k {
+			return last
+		}
+		last = box{key: k, items: compute(), valid: true}
+		return last
+	}, func(a, b box) bool {
+		return a.valid && b.valid && a.key == b.key
+	})
+	return func() []T {
+		return m.Get().items
+	}
+}
+
 func filterLines(text, query string) string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return text
 	}
-	lines := strings.Split(text, "\n")
-	var matched []string
-	for i, line := range lines {
-		if strings.Contains(strings.ToLower(line), q) {
-			matched = append(matched, fmt.Sprintf("%4d | %s", i+1, line))
+	var sb strings.Builder
+	matchedCount := 0
+	rest := text
+	lineNum := 1
+	for {
+		var line string
+		nl := strings.IndexByte(rest, '\n')
+		if nl >= 0 {
+			line = rest[:nl]
+			rest = rest[nl+1:]
+		} else {
+			line = rest
 		}
+		if containsFold(line, q) {
+			if matchedCount > 0 {
+				sb.WriteByte('\n')
+			}
+			fmt.Fprintf(&sb, "%4d | %s", lineNum, line)
+			matchedCount++
+		}
+		if nl < 0 {
+			break
+		}
+		lineNum++
 	}
-	if len(matched) == 0 {
+	if matchedCount == 0 {
 		return fmt.Sprintf("(no lines matching %q)", query)
 	}
-	return strings.Join(matched, "\n")
+	return sb.String()
 }

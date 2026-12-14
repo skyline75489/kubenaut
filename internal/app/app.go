@@ -835,6 +835,9 @@ func (a *App) startWatchers() {
 				}
 				ins := a.inspector.Peek()
 				if ins.Open && ins.Kind == kind && ins.Namespace == ns && ins.Name == name {
+					if ins.RawJSON == rawJSON {
+						return
+					}
 					upd := *ins
 					upd.RawJSON = rawJSON
 					if kind == "Node" {

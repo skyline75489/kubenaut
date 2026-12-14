@@ -2382,6 +2382,46 @@ func TestSmartFilterLargeClusterNoFreeze(t *testing.T) {
 		t.Fatalf("expected 100 scoped pods on node-000, got %d", got)
 	}
 
+	// Simulate 20 Event-only Watch ticks while viewing all 5,000 Pods (with WatchHub Gens):
+	// Pods memo must skip re-filtering and re-sorting all 5,000 Pods on every tick.
+	a.clearSmartFilter()
+	sn.Gens = kube.SnapshotGens{
+		Nodes: 1, Pods: 1, Deployments: 1, StatefulSets: 1, DaemonSets: 1,
+		Jobs: 1, CronJobs: 1, Services: 1, Ingresses: 1, PVCs: 1,
+		ConfigMaps: 1, Secrets: 1, CRDs: 1, Events: 1, Namespaces: 1,
+	}
+	a.snapshot.Set(sn)
+	a.selectSection(sectionPods)
+	tester.Frame()
+
+	tickStart := time.Now()
+	for tick := uint64(2); tick <= 21; tick++ {
+		next := *sn
+		next.Gens.Events = tick
+		a.snapshot.Set(&next)
+		tester.Frame()
+	}
+	tickElapsed := time.Since(tickStart)
+	t.Logf("20 Event-only Watch ticks while viewing 5000 Pods: %v (%.2fms/tick)", tickElapsed, float64(tickElapsed.Microseconds())/20000.0)
+	if tickElapsed > 250*time.Millisecond {
+		t.Fatalf("20 Event-only Watch ticks on 5000 Pods view took %v (expected < 250ms)", tickElapsed)
+	}
+
+	// Overview dashboard single-pass memo on 5,000 Pods + 2,000 Events
+	ovStart := time.Now()
+	a.selectSection(sectionOverview)
+	tester.Frame()
+	ovElapsed := time.Since(ovStart)
+	t.Logf("large-cluster Overview single-pass frame (5000 pods, 2000 events): %v", ovElapsed)
+	if ovElapsed > 200*time.Millisecond {
+		t.Fatalf("Overview frame on 5000 pods took %v (expected < 200ms)", ovElapsed)
+	}
+
+	// Verify containsFold handles ASCII and Unicode accurately
+	if !containsFold("Api-Gateway-7F8D", "gateway") || containsFold("Api-Gateway", "canary") || !containsFold("容器名称-Pod", "容器名称") {
+		t.Fatalf("containsFold failed basic ASCII/Unicode assertions")
+	}
+
 	if untracked := tester.Untracked(); len(untracked) > 0 {
 		t.Fatalf("untracked signal reads in large-cluster smart filter test: %v", untracked)
 	}
