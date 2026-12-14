@@ -2174,3 +2174,215 @@ func TestUIScaleZoomShortcutsAndResponsiveBounds(t *testing.T) {
 		t.Fatalf("untracked signal reads in UI scale test: %v", untracked)
 	}
 }
+
+func TestSmartFilterLargeClusterNoFreeze(t *testing.T) {
+	// Synthesize a large cluster (5,000 Pods, 500 Deployments, 2,000 Events,
+	// 1,000 ConfigMaps, 1,000 Secrets, 500 Services, 200 Ingresses, 200 PVCs,
+	// 200 Jobs, 50 CronJobs) that previously caused an O(E×P×D) UI-thread freeze
+	// when double-clicking a Deployment.
+	const (
+		numDeps = 500
+		numPods = 5000
+		numEvts = 2000
+		numCMs  = 1000
+		numSecs = 1000
+		numSvcs = 500
+		numIngs = 200
+		numPVCs = 200
+		numJobs = 200
+		numCJs  = 50
+	)
+	sn := &kube.ClusterSnapshot{
+		Namespaces:  []string{"prod", "staging"},
+		Nodes:       make([]kube.NodeItem, 50),
+		Deployments: make([]kube.DeploymentItem, numDeps),
+		Pods:        make([]kube.PodItem, numPods),
+		Events:      make([]kube.EventItem, numEvts),
+		ConfigMaps:  make([]kube.ConfigMapItem, numCMs),
+		Secrets:     make([]kube.SecretItem, numSecs),
+		Services:    make([]kube.ServiceItem, numSvcs),
+		Ingresses:   make([]kube.IngressItem, numIngs),
+		PVCs:        make([]kube.PVCItem, numPVCs),
+		Jobs:        make([]kube.JobItem, numJobs),
+		CronJobs:    make([]kube.CronJobItem, numCJs),
+	}
+	for i := range sn.Nodes {
+		sn.Nodes[i] = kube.NodeItem{Name: fmt.Sprintf("node-%03d", i), Status: "Ready"}
+	}
+	for i := range sn.Deployments {
+		ns := "prod"
+		if i%2 == 1 {
+			ns = "staging"
+		}
+		name := fmt.Sprintf("app-%03d", i)
+		sn.Deployments[i] = kube.DeploymentItem{
+			Namespace:  ns,
+			Name:       name,
+			Ready:      "10/10",
+			SelectorKV: fmt.Sprintf("app=%s\ntier=backend", name),
+		}
+	}
+	for i := range sn.Pods {
+		dIdx := i % numDeps
+		ns := sn.Deployments[dIdx].Namespace
+		depName := sn.Deployments[dIdx].Name
+		sn.Pods[i] = kube.PodItem{
+			Namespace:     ns,
+			Name:          fmt.Sprintf("%s-rs-%04d", depName, i),
+			Status:        "Running",
+			Ready:         "1/1",
+			NodeName:      fmt.Sprintf("node-%03d", i%50),
+			OwnerKind:     "ReplicaSet",
+			OwnerName:     fmt.Sprintf("%s-7f8d9a", depName),
+			LabelsKV:      fmt.Sprintf("app=%s\npod-template-hash=7f8d9a\ntier=backend", depName),
+			ConfigMapsCSV: fmt.Sprintf("cm-%03d", dIdx),
+			SecretsCSV:    fmt.Sprintf("sec-%03d", dIdx),
+			PVCsCSV:       fmt.Sprintf("pvc-%03d", dIdx%numPVCs),
+		}
+	}
+	for i := range sn.Events {
+		p := sn.Pods[i%numPods]
+		sn.Events[i] = kube.EventItem{
+			Namespace:    p.Namespace,
+			Type:         "Normal",
+			Reason:       "Started",
+			Object:       "Pod/" + p.Name,
+			InvolvedKind: "Pod",
+			InvolvedNS:   p.Namespace,
+			InvolvedName: p.Name,
+			Message:      "Started container",
+		}
+	}
+	for i := range sn.ConfigMaps {
+		sn.ConfigMaps[i] = kube.ConfigMapItem{Namespace: "prod", Name: fmt.Sprintf("cm-%03d", i)}
+	}
+	for i := range sn.Secrets {
+		sn.Secrets[i] = kube.SecretItem{Namespace: "prod", Name: fmt.Sprintf("sec-%03d", i)}
+	}
+	for i := range sn.Services {
+		ns := sn.Deployments[i].Namespace
+		name := fmt.Sprintf("svc-%03d", i)
+		sn.Services[i] = kube.ServiceItem{
+			Namespace:  ns,
+			Name:       name,
+			SelectorKV: fmt.Sprintf("app=app-%03d\ntier=backend", i),
+		}
+	}
+	for i := range sn.Ingresses {
+		sn.Ingresses[i] = kube.IngressItem{
+			Namespace:   "prod",
+			Name:        fmt.Sprintf("ing-%03d", i),
+			BackendsCSV: fmt.Sprintf("svc-%03d", i),
+		}
+	}
+	for i := range sn.PVCs {
+		sn.PVCs[i] = kube.PVCItem{Namespace: "prod", Name: fmt.Sprintf("pvc-%03d", i), Status: "Bound"}
+	}
+	for i := range sn.CronJobs {
+		sn.CronJobs[i] = kube.CronJobItem{Namespace: "prod", Name: fmt.Sprintf("cj-%03d", i)}
+	}
+	for i := range sn.Jobs {
+		sn.Jobs[i] = kube.JobItem{
+			Namespace: "prod",
+			Name:      fmt.Sprintf("cj-%03d-run-%d", i%numCJs, i),
+			OwnerKind: "CronJob",
+			OwnerName: fmt.Sprintf("cj-%03d", i%numCJs),
+		}
+	}
+
+	a := New(nil, nil)
+	a.BindPreferences(NewMemoryPrefStore(nil))
+	a.hasClient.Set(true)
+	a.snapshot.Set(sn)
+	a.section.Set(sectionDeployments)
+
+	tester := ui.NewTester(a.View, DefaultWindowWidth, DefaultWindowHeight)
+	defer tester.Close()
+	tester.Frame()
+
+	// Drill down into Deployment "prod/app-000" (10 pods out of 5,000) and time the full frame
+	// (which recomputes ALL 16 sidebar counts AND the filtered Pods table).
+	start := time.Now()
+	a.drillDownFilter("deployment", "prod", "app-000", sectionPods)
+	tester.Frame()
+	drillElapsed := time.Since(start)
+	t.Logf("large-cluster deployment drill-down + full UI frame (5000 pods, 500 deployments, 2000 events): %v", drillElapsed)
+	if drillElapsed > 500*time.Millisecond {
+		t.Fatalf("deployment drill-down froze for %v (expected < 500ms)", drillElapsed)
+	}
+
+	idx := a.filterIndex(sn)
+	if len(idx.scopedPods) != 10 {
+		t.Fatalf("expected 10 scoped pods for prod/app-000, got %d", len(idx.scopedPods))
+	}
+	if !tester.HasText("app-000-rs-0000") || tester.HasText("app-002-rs-0002") {
+		t.Fatalf("expected only prod/app-000 pods rendered after drill-down")
+	}
+
+	// Verify O(1) reverse-indexed cross-section switching stays fast & accurate
+	switchStart := time.Now()
+	for _, sec := range []int{sectionEvents, sectionServices, sectionIngresses, sectionConfigMaps, sectionSecrets, sectionPVCs, sectionNodes, sectionCronJobs} {
+		a.selectSection(sec)
+		tester.Frame()
+	}
+	switchElapsed := time.Since(switchStart)
+	t.Logf("large-cluster 8 cross-section switches under deployment:app-000: %v", switchElapsed)
+	if switchElapsed > 500*time.Millisecond {
+		t.Fatalf("cross-section switching under smart filter took %v (expected < 500ms)", switchElapsed)
+	}
+
+	// Verify exact match counts on the cached index
+	evtCnt, svcCnt, ingCnt, cmCnt, secCnt, pvcCnt := 0, 0, 0, 0, 0, 0
+	for _, ev := range sn.Events {
+		if idx.matchEvent(ev) {
+			evtCnt++
+		}
+	}
+	for _, sv := range sn.Services {
+		if idx.matchService(sv) {
+			svcCnt++
+		}
+	}
+	for _, ing := range sn.Ingresses {
+		if idx.matchIngress(ing) {
+			ingCnt++
+		}
+	}
+	for _, cm := range sn.ConfigMaps {
+		if idx.matchConfigMap(cm) {
+			cmCnt++
+		}
+	}
+	for _, sec := range sn.Secrets {
+		if idx.matchSecret(sec) {
+			secCnt++
+		}
+	}
+	for _, pvc := range sn.PVCs {
+		if idx.matchPVC(pvc) {
+			pvcCnt++
+		}
+	}
+	if evtCnt != 4 || svcCnt != 1 || ingCnt != 1 || cmCnt != 1 || secCnt != 1 || pvcCnt != 1 {
+		t.Fatalf("unexpected filtered counts for prod/app-000: evts=%d svcs=%d ings=%d cms=%d secs=%d pvcs=%d",
+			evtCnt, svcCnt, ingCnt, cmCnt, secCnt, pvcCnt)
+	}
+
+	// Also verify node drill-down across All Namespaces (100 scoped pods across 500 deployments & 500 services)
+	nodeStart := time.Now()
+	a.clearSmartFilter()
+	a.drillDownFilter("node", "", "node-000", sectionPods)
+	tester.Frame()
+	nodeElapsed := time.Since(nodeStart)
+	t.Logf("large-cluster node drill-down + full UI frame (100 scoped pods across all namespaces): %v", nodeElapsed)
+	if nodeElapsed > 500*time.Millisecond {
+		t.Fatalf("node drill-down froze for %v (expected < 500ms)", nodeElapsed)
+	}
+	if got := len(a.filterIndex(sn).scopedPods); got != 100 {
+		t.Fatalf("expected 100 scoped pods on node-000, got %d", got)
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads in large-cluster smart filter test: %v", untracked)
+	}
+}

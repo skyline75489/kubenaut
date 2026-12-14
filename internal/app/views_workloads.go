@@ -26,9 +26,10 @@ func (a *App) nodesView() {
 
 	itemsFn := func() []kube.NodeItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.NodeItem
 		for _, n := range sn.Nodes {
-			if a.matchNode(sn, n) {
+			if idx.matchNode(n) {
 				out = append(out, n)
 			}
 		}
@@ -148,10 +149,23 @@ func (a *App) podsView() {
 
 	itemsFn := func() []kube.PodItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.PodItem
-		for _, p := range sn.Pods {
-			if a.matchPod(sn, p) {
-				out = append(out, p)
+		if idx.q.HasScope() {
+			if len(idx.q.Terms) == 0 {
+				out = append(out, idx.scopedPods...)
+			} else {
+				for _, p := range idx.scopedPods {
+					if matchesTerms(idx.q.Terms, p.Name, p.Namespace, p.Status, p.NodeName, p.PodIP) {
+						out = append(out, p)
+					}
+				}
+			}
+		} else {
+			for _, p := range sn.Pods {
+				if idx.matchPod(p) {
+					out = append(out, p)
+				}
 			}
 		}
 		ord := a.podSort.Get()
@@ -269,9 +283,10 @@ func (a *App) deploymentsView() {
 
 	itemsFn := func() []kube.DeploymentItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.DeploymentItem
 		for _, d := range sn.Deployments {
-			if a.matchDeployment(sn, d) {
+			if idx.matchDeployment(d) {
 				out = append(out, d)
 			}
 		}
@@ -376,9 +391,10 @@ func (a *App) statefulSetsView() {
 
 	itemsFn := func() []kube.StatefulSetItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.StatefulSetItem
 		for _, st := range sn.StatefulSets {
-			if a.matchStatefulSet(sn, st) {
+			if idx.matchStatefulSet(st) {
 				out = append(out, st)
 			}
 		}
@@ -482,9 +498,10 @@ func (a *App) daemonSetsView() {
 
 	itemsFn := func() []kube.DaemonSetItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.DaemonSetItem
 		for _, ds := range sn.DaemonSets {
-			if a.matchDaemonSet(sn, ds) {
+			if idx.matchDaemonSet(ds) {
 				out = append(out, ds)
 			}
 		}
@@ -593,9 +610,10 @@ func (a *App) jobsView() {
 
 	itemsFn := func() []kube.JobItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.JobItem
 		for _, j := range sn.Jobs {
-			if a.matchJob(sn, j) {
+			if idx.matchJob(j) {
 				out = append(out, j)
 			}
 		}
@@ -690,9 +708,10 @@ func (a *App) cronJobsView() {
 
 	itemsFn := func() []kube.CronJobItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.CronJobItem
 		for _, cj := range sn.CronJobs {
-			if a.matchCronJob(sn, cj) {
+			if idx.matchCronJob(cj) {
 				out = append(out, cj)
 			}
 		}
@@ -820,9 +839,10 @@ func (a *App) eventsView() {
 
 	itemsFn := func() []kube.EventItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.EventItem
 		for _, ev := range sn.Events {
-			if a.matchEvent(sn, ev) {
+			if idx.matchEvent(ev) {
 				out = append(out, ev)
 			}
 		}

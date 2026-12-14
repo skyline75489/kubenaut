@@ -25,9 +25,10 @@ func (a *App) servicesView() {
 
 	itemsFn := func() []kube.ServiceItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.ServiceItem
 		for _, sv := range sn.Services {
-			if a.matchService(sn, sv) {
+			if idx.matchService(sv) {
 				out = append(out, sv)
 			}
 		}
@@ -129,9 +130,10 @@ func (a *App) ingressesView() {
 
 	itemsFn := func() []kube.IngressItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.IngressItem
 		for _, ing := range sn.Ingresses {
-			if a.matchIngress(sn, ing) {
+			if idx.matchIngress(ing) {
 				out = append(out, ing)
 			}
 		}
@@ -258,9 +260,10 @@ func (a *App) gatewaysView() {
 
 	gwItemsFn := func() []kube.GatewayItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.GatewayItem
 		for _, gw := range sn.Gateways {
-			if a.matchGateway(sn, gw) {
+			if idx.matchGateway(gw) {
 				out = append(out, gw)
 			}
 		}
@@ -292,13 +295,14 @@ func (a *App) gatewaysView() {
 
 	routeItemsFn := func() []kube.GatewayRouteItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		selKind := a.gwRouteKind.Get()
 		var out []kube.GatewayRouteItem
 		for _, rt := range sn.GatewayRoutes {
 			if !isAllRouteTypes(selKind) && rt.Kind != selKind {
 				continue
 			}
-			if a.matchGatewayRoute(sn, rt) {
+			if idx.matchGatewayRoute(rt) {
 				out = append(out, rt)
 			}
 		}
@@ -330,9 +334,10 @@ func (a *App) gatewaysView() {
 
 	classItemsFn := func() []kube.GatewayClassItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.GatewayClassItem
 		for _, gc := range sn.GatewayClasses {
-			if a.matchGatewayClass(sn, gc) {
+			if idx.matchGatewayClass(gc) {
 				out = append(out, gc)
 			}
 		}
@@ -664,9 +669,10 @@ func (a *App) portForwardsView() {
 
 	itemsFn := func() []kube.PortForwardItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.PortForwardItem
 		for _, pf := range *a.portForwards.Get() {
-			if a.matchPortForward(sn, pf) {
+			if idx.matchPortForward(pf) {
 				out = append(out, pf)
 			}
 		}
@@ -814,9 +820,10 @@ func (a *App) pvcsView() {
 
 	itemsFn := func() []kube.PVCItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.PVCItem
 		for _, pvc := range sn.PVCs {
-			if a.matchPVC(sn, pvc) {
+			if idx.matchPVC(pvc) {
 				out = append(out, pvc)
 			}
 		}
@@ -925,9 +932,10 @@ func (a *App) configMapsView() {
 
 	itemsFn := func() []kube.ConfigMapItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.ConfigMapItem
 		for _, cm := range sn.ConfigMaps {
-			if a.matchConfigMap(sn, cm) {
+			if idx.matchConfigMap(cm) {
 				out = append(out, cm)
 			}
 		}
@@ -1028,9 +1036,10 @@ func (a *App) secretsView() {
 
 	itemsFn := func() []kube.SecretItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []kube.SecretItem
 		for _, sec := range sn.Secrets {
-			if a.matchSecret(sn, sec) {
+			if idx.matchSecret(sec) {
 				out = append(out, sec)
 			}
 		}

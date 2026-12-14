@@ -691,18 +691,35 @@ func EncodeLabelMap(m map[string]string) string {
 }
 
 // LabelsMatchSelector reports whether every "k=v" entry in selectorKV is present
-// in labelsKV (both encoded via EncodeLabelMap).
+// in labelsKV (both encoded via EncodeLabelMap). Zero allocations.
 func LabelsMatchSelector(labelsKV, selectorKV string) bool {
 	if selectorKV == "" || labelsKV == "" {
 		return false
 	}
-	labelLines := strings.Split(labelsKV, "\n")
-	for _, want := range strings.Split(selectorKV, "\n") {
+	selRest := selectorKV
+	for selRest != "" {
+		var want string
+		if nl := strings.IndexByte(selRest, '\n'); nl >= 0 {
+			want = selRest[:nl]
+			selRest = selRest[nl+1:]
+		} else {
+			want = selRest
+			selRest = ""
+		}
 		if want == "" {
 			continue
 		}
 		found := false
-		for _, got := range labelLines {
+		lblRest := labelsKV
+		for lblRest != "" {
+			var got string
+			if nl := strings.IndexByte(lblRest, '\n'); nl >= 0 {
+				got = lblRest[:nl]
+				lblRest = lblRest[nl+1:]
+			} else {
+				got = lblRest
+				lblRest = ""
+			}
 			if got == want {
 				found = true
 				break
@@ -716,16 +733,28 @@ func LabelsMatchSelector(labelsKV, selectorKV string) bool {
 }
 
 // CSVContains reports whether a comma-separated list contains target as an exact element.
+// Zero allocations.
 func CSVContains(csv, target string) bool {
 	if csv == "" || target == "" {
 		return false
 	}
-	for _, part := range strings.Split(csv, ",") {
+	rest := csv
+	for {
+		var part string
+		comma := strings.IndexByte(rest, ',')
+		if comma >= 0 {
+			part = rest[:comma]
+			rest = rest[comma+1:]
+		} else {
+			part = rest
+		}
 		if part == target {
 			return true
 		}
+		if comma < 0 {
+			return false
+		}
 	}
-	return false
 }
 
 func sortedUniqueCSV(set map[string]struct{}) string {

@@ -26,9 +26,10 @@ func (a *App) helmReleasesView() {
 
 	itemsFn := func() []helm.ReleaseItem {
 		sn := a.snapshot.Get()
+		idx := a.filterIndex(sn)
 		var out []helm.ReleaseItem
 		for _, r := range *a.helmReleases.Get() {
-			if a.matchHelmRelease(sn, r) {
+			if idx.matchHelmRelease(r) {
 				out = append(out, r)
 			}
 		}

@@ -345,122 +345,175 @@ func (a *App) sidebarView() {
 									}
 								})
 						}
-						snapCount := func(fn func(*kube.ClusterSnapshot) int) func() int {
-							return func() int { return fn(a.snapshot.Get()) }
+						snapCount := func(fn func(*kube.ClusterSnapshot, *smartFilterIndex) int) func() int {
+							return func() int {
+								sn := a.snapshot.Get()
+								return fn(sn, a.filterIndex(sn))
+							}
 						}
-
-						hasSmart := func() bool { return parseSmartQuery(a.search.Get()).HasScope() }
 
 						ui.Text(a.t("nav.group.cluster")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(4, 10, 2, 10)))
 						navBtn(sectionOverview, a.t("nav.overview"), nil)
-						navBtn(sectionNodes, a.t("nav.nodes"), snapCount(func(sn *kube.ClusterSnapshot) int {
-							if !hasSmart() {
+						navBtn(sectionNodes, a.t("nav.nodes"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
 								return len(sn.Nodes)
 							}
 							cnt := 0
 							for _, n := range sn.Nodes {
-								if a.matchNode(sn, n) {
+								if idx.matchNode(n) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
-						navBtn(sectionEvents, a.t("nav.events"), snapCount(func(sn *kube.ClusterSnapshot) int {
-							cnt := 0
-							smart := hasSmart()
-							for _, ev := range sn.Events {
-								if smart {
-									if a.matchEvent(sn, ev) {
+						navBtn(sectionEvents, a.t("nav.events"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.Events)
+								}
+								cnt := 0
+								for _, ev := range sn.Events {
+									if idx.matchesNS(ev.Namespace) {
 										cnt++
 									}
-								} else if a.matchesNS(ev.Namespace) {
+								}
+								return cnt
+							}
+							cnt := 0
+							for _, ev := range sn.Events {
+								if idx.matchEvent(ev) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
-						navBtn(sectionCRDs, a.t("nav.crds"), snapCount(func(sn *kube.ClusterSnapshot) int { return len(sn.CRDs) }))
+						navBtn(sectionCRDs, a.t("nav.crds"), func() int { return len(a.snapshot.Get().CRDs) })
 
 						ui.Text(a.t("nav.group.workloads")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
-						navBtn(sectionPods, a.t("nav.pods"), snapCount(func(sn *kube.ClusterSnapshot) int {
-							cnt := 0
-							smart := hasSmart()
-							for _, p := range sn.Pods {
-								if smart {
-									if a.matchPod(sn, p) {
+						navBtn(sectionPods, a.t("nav.pods"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.Pods)
+								}
+								cnt := 0
+								for _, p := range sn.Pods {
+									if idx.matchesNS(p.Namespace) {
 										cnt++
 									}
-								} else if a.matchesNS(p.Namespace) {
+								}
+								return cnt
+							}
+							if len(idx.q.Terms) == 0 {
+								return len(idx.scopedPods)
+							}
+							cnt := 0
+							for _, p := range idx.scopedPods {
+								if matchesTerms(idx.q.Terms, p.Name, p.Namespace, p.Status, p.NodeName, p.PodIP) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
-						navBtn(sectionDeployments, a.t("nav.deployments"), snapCount(func(sn *kube.ClusterSnapshot) int {
+						navBtn(sectionDeployments, a.t("nav.deployments"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.Deployments)
+								}
+								cnt := 0
+								for _, d := range sn.Deployments {
+									if idx.matchesNS(d.Namespace) {
+										cnt++
+									}
+								}
+								return cnt
+							}
 							cnt := 0
-							smart := hasSmart()
 							for _, d := range sn.Deployments {
-								if smart {
-									if a.matchDeployment(sn, d) {
-										cnt++
-									}
-								} else if a.matchesNS(d.Namespace) {
+								if idx.matchDeployment(d) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
-						navBtn(sectionStatefulSets, a.t("nav.statefulsets"), snapCount(func(sn *kube.ClusterSnapshot) int {
+						navBtn(sectionStatefulSets, a.t("nav.statefulsets"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.StatefulSets)
+								}
+								cnt := 0
+								for _, st := range sn.StatefulSets {
+									if idx.matchesNS(st.Namespace) {
+										cnt++
+									}
+								}
+								return cnt
+							}
 							cnt := 0
-							smart := hasSmart()
 							for _, st := range sn.StatefulSets {
-								if smart {
-									if a.matchStatefulSet(sn, st) {
-										cnt++
-									}
-								} else if a.matchesNS(st.Namespace) {
+								if idx.matchStatefulSet(st) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
-						navBtn(sectionDaemonSets, a.t("nav.daemonsets"), snapCount(func(sn *kube.ClusterSnapshot) int {
+						navBtn(sectionDaemonSets, a.t("nav.daemonsets"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.DaemonSets)
+								}
+								cnt := 0
+								for _, ds := range sn.DaemonSets {
+									if idx.matchesNS(ds.Namespace) {
+										cnt++
+									}
+								}
+								return cnt
+							}
 							cnt := 0
-							smart := hasSmart()
 							for _, ds := range sn.DaemonSets {
-								if smart {
-									if a.matchDaemonSet(sn, ds) {
-										cnt++
-									}
-								} else if a.matchesNS(ds.Namespace) {
+								if idx.matchDaemonSet(ds) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
-						navBtn(sectionJobs, a.t("nav.jobs"), snapCount(func(sn *kube.ClusterSnapshot) int {
+						navBtn(sectionJobs, a.t("nav.jobs"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.Jobs)
+								}
+								cnt := 0
+								for _, j := range sn.Jobs {
+									if idx.matchesNS(j.Namespace) {
+										cnt++
+									}
+								}
+								return cnt
+							}
 							cnt := 0
-							smart := hasSmart()
 							for _, j := range sn.Jobs {
-								if smart {
-									if a.matchJob(sn, j) {
-										cnt++
-									}
-								} else if a.matchesNS(j.Namespace) {
+								if idx.matchJob(j) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
-						navBtn(sectionCronJobs, a.t("nav.cronjobs"), snapCount(func(sn *kube.ClusterSnapshot) int {
-							cnt := 0
-							smart := hasSmart()
-							for _, cj := range sn.CronJobs {
-								if smart {
-									if a.matchCronJob(sn, cj) {
+						navBtn(sectionCronJobs, a.t("nav.cronjobs"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.CronJobs)
+								}
+								cnt := 0
+								for _, cj := range sn.CronJobs {
+									if idx.matchesNS(cj.Namespace) {
 										cnt++
 									}
-								} else if a.matchesNS(cj.Namespace) {
+								}
+								return cnt
+							}
+							cnt := 0
+							for _, cj := range sn.CronJobs {
+								if idx.matchCronJob(cj) {
 									cnt++
 								}
 							}
@@ -468,43 +521,64 @@ func (a *App) sidebarView() {
 						}))
 
 						ui.Text(a.t("nav.group.netStorage")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
-						navBtn(sectionServices, a.t("nav.services"), snapCount(func(sn *kube.ClusterSnapshot) int {
+						navBtn(sectionServices, a.t("nav.services"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.Services)
+								}
+								cnt := 0
+								for _, sv := range sn.Services {
+									if idx.matchesNS(sv.Namespace) {
+										cnt++
+									}
+								}
+								return cnt
+							}
 							cnt := 0
-							smart := hasSmart()
 							for _, sv := range sn.Services {
-								if smart {
-									if a.matchService(sn, sv) {
-										cnt++
-									}
-								} else if a.matchesNS(sv.Namespace) {
+								if idx.matchService(sv) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
-						navBtn(sectionIngresses, a.t("nav.ingresses"), snapCount(func(sn *kube.ClusterSnapshot) int {
+						navBtn(sectionIngresses, a.t("nav.ingresses"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.Ingresses)
+								}
+								cnt := 0
+								for _, ing := range sn.Ingresses {
+									if idx.matchesNS(ing.Namespace) {
+										cnt++
+									}
+								}
+								return cnt
+							}
 							cnt := 0
-							smart := hasSmart()
 							for _, ing := range sn.Ingresses {
-								if smart {
-									if a.matchIngress(sn, ing) {
-										cnt++
-									}
-								} else if a.matchesNS(ing.Namespace) {
+								if idx.matchIngress(ing) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
-						navBtn(sectionGateways, a.t("nav.gateways"), snapCount(func(sn *kube.ClusterSnapshot) int {
-							cnt := 0
-							smart := hasSmart()
-							for _, gw := range sn.Gateways {
-								if smart {
-									if a.matchGateway(sn, gw) {
+						navBtn(sectionGateways, a.t("nav.gateways"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.Gateways)
+								}
+								cnt := 0
+								for _, gw := range sn.Gateways {
+									if idx.matchesNS(gw.Namespace) {
 										cnt++
 									}
-								} else if a.matchesNS(gw.Namespace) {
+								}
+								return cnt
+							}
+							cnt := 0
+							for _, gw := range sn.Gateways {
+								if idx.matchGateway(gw) {
 									cnt++
 								}
 							}
@@ -512,27 +586,35 @@ func (a *App) sidebarView() {
 						}))
 						navBtn(sectionPortForwards, a.t("nav.portForwards"), func() int {
 							pfs := *a.portForwards.Get()
-							if !hasSmart() {
+							sn := a.snapshot.Get()
+							idx := a.filterIndex(sn)
+							if !idx.q.HasScope() {
 								return len(pfs)
 							}
-							sn := a.snapshot.Get()
 							cnt := 0
 							for _, pf := range pfs {
-								if a.matchPortForward(sn, pf) {
+								if idx.matchPortForward(pf) {
 									cnt++
 								}
 							}
 							return cnt
 						})
-						navBtn(sectionPVCs, a.t("nav.pvcs"), snapCount(func(sn *kube.ClusterSnapshot) int {
-							cnt := 0
-							smart := hasSmart()
-							for _, pvc := range sn.PVCs {
-								if smart {
-									if a.matchPVC(sn, pvc) {
+						navBtn(sectionPVCs, a.t("nav.pvcs"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.PVCs)
+								}
+								cnt := 0
+								for _, pvc := range sn.PVCs {
+									if idx.matchesNS(pvc.Namespace) {
 										cnt++
 									}
-								} else if a.matchesNS(pvc.Namespace) {
+								}
+								return cnt
+							}
+							cnt := 0
+							for _, pvc := range sn.PVCs {
+								if idx.matchPVC(pvc) {
 									cnt++
 								}
 							}
@@ -540,29 +622,43 @@ func (a *App) sidebarView() {
 						}))
 
 						ui.Text(a.t("nav.group.config")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
-						navBtn(sectionConfigMaps, a.t("nav.configmaps"), snapCount(func(sn *kube.ClusterSnapshot) int {
-							cnt := 0
-							smart := hasSmart()
-							for _, cm := range sn.ConfigMaps {
-								if smart {
-									if a.matchConfigMap(sn, cm) {
+						navBtn(sectionConfigMaps, a.t("nav.configmaps"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.ConfigMaps)
+								}
+								cnt := 0
+								for _, cm := range sn.ConfigMaps {
+									if idx.matchesNS(cm.Namespace) {
 										cnt++
 									}
-								} else if a.matchesNS(cm.Namespace) {
+								}
+								return cnt
+							}
+							cnt := 0
+							for _, cm := range sn.ConfigMaps {
+								if idx.matchConfigMap(cm) {
 									cnt++
 								}
 							}
 							return cnt
 						}))
-						navBtn(sectionSecrets, a.t("nav.secrets"), snapCount(func(sn *kube.ClusterSnapshot) int {
-							cnt := 0
-							smart := hasSmart()
-							for _, sec := range sn.Secrets {
-								if smart {
-									if a.matchSecret(sn, sec) {
+						navBtn(sectionSecrets, a.t("nav.secrets"), snapCount(func(sn *kube.ClusterSnapshot, idx *smartFilterIndex) int {
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(sn.Secrets)
+								}
+								cnt := 0
+								for _, sec := range sn.Secrets {
+									if idx.matchesNS(sec.Namespace) {
 										cnt++
 									}
-								} else if a.matchesNS(sec.Namespace) {
+								}
+								return cnt
+							}
+							cnt := 0
+							for _, sec := range sn.Secrets {
+								if idx.matchSecret(sec) {
 									cnt++
 								}
 							}
@@ -572,15 +668,23 @@ func (a *App) sidebarView() {
 						ui.Text(a.t("nav.group.helm")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
 						navBtn(sectionHelmReleases, a.t("nav.helmReleases"), func() int {
 							rels := *a.helmReleases.Get()
-							smart := hasSmart()
 							sn := a.snapshot.Get()
-							cnt := 0
-							for _, r := range rels {
-								if smart {
-									if a.matchHelmRelease(sn, r) {
+							idx := a.filterIndex(sn)
+							if !idx.q.HasScope() {
+								if idx.ns == "" {
+									return len(rels)
+								}
+								cnt := 0
+								for _, r := range rels {
+									if idx.matchesNS(r.Namespace) {
 										cnt++
 									}
-								} else if a.matchesNS(r.Namespace) {
+								}
+								return cnt
+							}
+							cnt := 0
+							for _, r := range rels {
+								if idx.matchHelmRelease(r) {
 									cnt++
 								}
 							}

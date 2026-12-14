@@ -67,6 +67,7 @@ type App struct {
 	namespace       *ui.Signal[string]
 	search          *ui.Signal[string]
 	drillReturn     *ui.Signal[*drillReturnState]
+	filterCache     *smartFilterIndex
 	autoRefresh     *ui.Signal[bool]
 	themeMode           *ui.Signal[int]    // 0 = System, 1 = Light, 2 = Dark
 	themePreset         *ui.Signal[string] // preset ID from themePresets
