@@ -128,11 +128,11 @@ func inspIconButton(icon *ui.SVG, label, tip string, onClick func()) ui.Element 
 func (a *App) inspectorFilterBar() {
 	ui.Row().Style(stInspSubBar).Children(func() {
 		ui.Icon(iconFilter).AccessHidden(true).Style(s.Size(13, 13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-		a.searchField(a.inspFilter, a.t("insp.filterLinesPh"), a.t("a11y.filterLines"), s.Grow(1), s.MaxWidth(300))
+		a.searchField(a.insp.filter, a.t("insp.filterLinesPh"), a.t("a11y.filterLines"), s.Grow(1), s.MaxWidth(300))
 		ui.Spacer()
 		inspIconButton(iconClose, a.t("common.close"), a.t("common.close"), func() {
-			a.inspFilter.Set("")
-			a.inspFilterOpen.Set(false)
+			a.insp.filter.Set("")
+			a.insp.filterOpen.Set(false)
 		})
 	})
 }
@@ -214,11 +214,11 @@ func (a *App) kubeInspectorBody() {
 
 	ui.Effect(func() {
 		ins := a.inspector.Get()
-		tab := a.inspTab.Get()
-		clean := a.inspClean.Get()
-		reveal := a.secretReveal.Get()
-		query := a.inspFilter.Get()
-		wrap := a.inspWrap.Get()
+		tab := a.insp.tab.Get()
+		clean := a.insp.clean.Get()
+		reveal := a.insp.secretReveal.Get()
+		query := a.insp.filter.Get()
+		wrap := a.insp.wrap.Get()
 		cmKey := ""
 		if ins.Kind == "ConfigMap" && activeInspectorTabKind(ins, tab) == tabKindData {
 			if e := cm.activeEntry(); e != nil {
@@ -226,13 +226,13 @@ func (a *App) kubeInspectorBody() {
 			}
 		}
 		if !ins.Open || ins.Kind == "HelmRelease" || !isCodeEditorTab(ins, tab) {
-			a.inspFormatting.Set(false)
+			a.insp.formatting.Set(false)
 			lastFmtKey = inspFmtKey{}
 			hasLastFmt = false
 			return
 		}
 		if ins.RawJSON == "" {
-			a.inspFormatting.Set(false)
+			a.insp.formatting.Set(false)
 			lastFmtKey = inspFmtKey{}
 			hasLastFmt = false
 			return
@@ -247,43 +247,43 @@ func (a *App) kubeInspectorBody() {
 			cmKey:   cmKey,
 		}
 		if hasLastFmt && lastFmtKey == fk {
-			if a.inspEditor.SoftWrap != wrap {
-				a.inspEditor.SoftWrap = wrap
-				a.inspEditor.Refresh()
+			if a.insp.editor.SoftWrap != wrap {
+				a.insp.editor.SoftWrap = wrap
+				a.insp.editor.Refresh()
 			}
 			return
 		}
 		lastFmtKey = fk
 		hasLastFmt = true
-		seq := a.inspFormatSeq.Add(1)
+		seq := a.insp.formatSeq.Add(1)
 		if len(ins.RawJSON) <= 32*1024 {
-			a.inspFormatting.Set(false)
+			a.insp.formatting.Set(false)
 			text, lang := formatInspectorDoc(ins.Kind, tab, ins.RawJSON, clean, reveal, query, cmKey)
-			syncEditorBuffer(a.inspEditor, text, lang, wrap)
+			syncEditorBuffer(a.insp.editor, text, lang, wrap)
 			return
 		}
-		a.inspFormatting.Set(true)
+		a.insp.formatting.Set(true)
 		kind, rawJSON := ins.Kind, ins.RawJSON
 		go func() {
 			text, lang := formatInspectorDoc(kind, tab, rawJSON, clean, reveal, query, cmKey)
 			a.postUI(func() {
-				if a.inspFormatSeq.Load() != seq {
+				if a.insp.formatSeq.Load() != seq {
 					return
 				}
-				syncEditorBuffer(a.inspEditor, text, lang, a.inspWrap.Peek())
-				a.inspFormatting.Set(false)
+				syncEditorBuffer(a.insp.editor, text, lang, a.insp.wrap.Peek())
+				a.insp.formatting.Set(false)
 			})
 		}()
 	})
 
-	ui.Watch(a.inspTab.Get, func(_, _ int) {
-		a.inspEditor.ScrollTo(0)
+	ui.Watch(a.insp.tab.Get, func(_, _ int) {
+		a.insp.editor.ScrollTo(0)
 	})
 
 	// Lazily load/stream Pod logs only when entering the Pod Logs tab.
 	ui.Watch(func() string {
 		ins := a.inspector.Get()
-		if !ins.Open || ins.Kind != "Pod" || a.inspTab.Get() != podTabLogs {
+		if !ins.Open || ins.Kind != "Pod" || a.insp.tab.Get() != podTabLogs {
 			return ""
 		}
 		return ins.Namespace + "|" + ins.Name
@@ -298,12 +298,12 @@ func (a *App) kubeInspectorBody() {
 	// user enters the Events tab for a resource (merging with live Watch events).
 	ui.Watch(func() string {
 		ins := a.inspector.Get()
-		if !ins.Open || activeInspectorTabKind(ins, a.inspTab.Get()) != tabKindEvents {
+		if !ins.Open || activeInspectorTabKind(ins, a.insp.tab.Get()) != tabKindEvents {
 			return ""
 		}
 		return ins.Kind + "|" + ins.Namespace + "|" + ins.Name
 	}, func(resKey, _ string) {
-		if resKey != "" && a.inspEventsLoaded != resKey {
+		if resKey != "" && a.insp.eventsLoaded != resKey {
 			a.loadInspectorEvents()
 		}
 	})
@@ -320,7 +320,7 @@ func (a *App) kubeInspectorBody() {
 	resourceEventsAll := memoViewItems(func() (resEvAllKey, func() []kube.EventItem) {
 		ins := a.inspector.Get()
 		sn := a.snapshot.Get()
-		apiEvts := a.inspEvents.Get()
+		apiEvts := a.insp.events.Get()
 		var keySnap *kube.ClusterSnapshot
 		if sn.Gens.Events == 0 {
 			keySnap = sn
@@ -367,9 +367,9 @@ func (a *App) kubeInspectorBody() {
 	}
 	filteredResourceEvents := memoViewItems(func() (resEvFiltKey, func() []kube.EventItem) {
 		all := resourceEventsAll()
-		warnOnly := a.inspEventsWarnOnly.Get()
-		rawQ := a.inspEventsFilter.Get()
-		ord := a.inspEventsSort.Get()
+		warnOnly := a.insp.eventsWarnOnly.Get()
+		rawQ := a.insp.eventsFilter.Get()
+		ord := a.insp.eventsSort.Get()
 		var allPtr *kube.EventItem
 		if len(all) > 0 {
 			allPtr = &all[0]
@@ -427,7 +427,7 @@ func (a *App) kubeInspectorBody() {
 			TooltipTruncated()
 
 		ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.logs"), a.t("insp.tab.shell"), a.t("insp.tab.containers"), a.t("insp.tab.events")).
+			ui.Segmented(a.insp.tab, a.t("insp.tab.yaml"), a.t("insp.tab.logs"), a.t("insp.tab.shell"), a.t("insp.tab.containers"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
@@ -435,34 +435,34 @@ func (a *App) kubeInspectorBody() {
 			ins := a.inspector.Get()
 			return ins.Kind == "Secret" && !isTLSSecretInspector(ins)
 		}, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.data"), a.t("insp.tab.events")).
+			ui.Segmented(a.insp.tab, a.t("insp.tab.yaml"), a.t("insp.tab.data"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
-			ui.Show(func() bool { return a.inspTab.Get() == dataTabIndex }, func() {
-				ui.Switch(a.secretReveal, a.t("insp.revealValues"))
+			ui.Show(func() bool { return a.insp.tab.Get() == dataTabIndex }, func() {
+				ui.Switch(a.insp.secretReveal, a.t("insp.revealValues"))
 			})
 		})
 
 		ui.Show(func() bool { return isTLSSecretInspector(a.inspector.Get()) }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.data"), a.t("insp.tab.cert"), a.t("insp.tab.events")).
+			ui.Segmented(a.insp.tab, a.t("insp.tab.yaml"), a.t("insp.tab.data"), a.t("insp.tab.cert"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
-			ui.Show(func() bool { return a.inspTab.Get() == dataTabIndex }, func() {
-				ui.Switch(a.secretReveal, a.t("insp.revealValues"))
+			ui.Show(func() bool { return a.insp.tab.Get() == dataTabIndex }, func() {
+				ui.Switch(a.insp.secretReveal, a.t("insp.revealValues"))
 			})
 		})
 
 		ui.Show(func() bool { return a.inspector.Get().Kind == "ConfigMap" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.data"), a.t("insp.tab.events")).
+			ui.Segmented(a.insp.tab, a.t("insp.tab.yaml"), a.t("insp.tab.data"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
 		ui.Show(func() bool { return !hasCustomInspectorTabs(a.inspector.Get().Kind) && a.inspector.Get().Kind != "Event" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.events")).
+			ui.Segmented(a.insp.tab, a.t("insp.tab.yaml"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
 		ui.Show(func() bool {
 			ins := a.inspector.Get()
-			return hasInspectorEventsTab(ins) && activeInspectorTabKind(ins, a.inspTab.Get()) != tabKindEvents && resourceWarningCount() > 0
+			return hasInspectorEventsTab(ins) && activeInspectorTabKind(ins, a.insp.tab.Get()) != tabKindEvents && resourceWarningCount() > 0
 		}, func() {
 			ui.Button(func() string {
 				return a.tf("insp.events.warnChip", resourceWarningCount())
@@ -489,7 +489,7 @@ func (a *App) kubeInspectorBody() {
 				})).
 				OnClick(func() {
 					if idx := inspectorTabIndex(a.inspector.Peek(), tabKindEvents); idx >= 0 {
-						a.inspTab.Set(idx)
+						a.insp.tab.Set(idx)
 					}
 				})
 		})
@@ -529,19 +529,19 @@ func (a *App) kubeInspectorBody() {
 		})
 
 		ui.Show(func() bool {
-			return isCodeEditorTab(a.inspector.Get(), a.inspTab.Get()) && !cm.isCertCardView()
+			return isCodeEditorTab(a.inspector.Get(), a.insp.tab.Get()) && !cm.isCertCardView()
 		}, func() {
 			inspIconButton(iconSearch, a.t("common.find"), a.t("insp.findTip"), func() {
-				a.inspEditor.Run(editor.Find)
+				a.insp.editor.Run(editor.Find)
 			})
 		})
 
 		ui.Show(func() bool {
-			return !(a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell)
+			return !(a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabShell)
 		}, func() {
 			inspIconButton(iconCopy, a.t("common.copy"), a.t("common.copy"), func() {
 				ins := a.inspector.Peek()
-				tab := a.inspTab.Peek()
+				tab := a.insp.tab.Peek()
 				switch activeInspectorTabKind(ins, tab) {
 				case tabKindLogs:
 					a.copyText(a.getPodLogsText(), "Pod logs")
@@ -565,10 +565,10 @@ func (a *App) kubeInspectorBody() {
 						certs := ui.Untrack(func() []kube.TLSCertInfo { return cm.certsMemo.Get().certs })
 						a.copyText(formatTLSCertsForCopy(certs), "Certificate")
 					} else {
-						a.copyText(a.inspEditor.Buffer.String(), "Data")
+						a.copyText(a.insp.editor.Buffer.String(), "Data")
 					}
 				default:
-					a.copyText(a.inspEditor.Buffer.String(), "YAML")
+					a.copyText(a.insp.editor.Buffer.String(), "YAML")
 				}
 			})
 		})
@@ -582,7 +582,7 @@ func (a *App) kubeInspectorBody() {
 			}).
 			PopoverMenuButton(func(m *ui.Menu) {
 				ins := a.inspector.Get()
-				tab := a.inspTab.Get()
+				tab := a.insp.tab.Get()
 				hasTop := false
 
 				switch ins.Kind {
@@ -675,21 +675,21 @@ func (a *App) kubeInspectorBody() {
 					}
 					if isYAMLInspectorTab(ins.Kind, tab) {
 						m.Item(a.t("insp.hideManaged")).
-							Checked(a.inspClean.Get()).
-							OnClick(func() { a.inspClean.Set(!a.inspClean.Peek()) })
+							Checked(a.insp.clean.Get()).
+							OnClick(func() { a.insp.clean.Set(!a.insp.clean.Peek()) })
 					}
 					m.Item(a.t("common.wrap")).
-						Checked(a.inspWrap.Get()).
-						OnClick(func() { a.inspWrap.Set(!a.inspWrap.Peek()) })
-					filterActive := a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != ""
+						Checked(a.insp.wrap.Get()).
+						OnClick(func() { a.insp.wrap.Set(!a.insp.wrap.Peek()) })
+					filterActive := a.insp.filterOpen.Get() || strings.TrimSpace(a.insp.filter.Get()) != ""
 					m.Item(a.t("insp.filterLines")).
 						Checked(filterActive).
 						OnClick(func() {
-							if a.inspFilterOpen.Peek() || strings.TrimSpace(a.inspFilter.Peek()) != "" {
-								a.inspFilter.Set("")
-								a.inspFilterOpen.Set(false)
+							if a.insp.filterOpen.Peek() || strings.TrimSpace(a.insp.filter.Peek()) != "" {
+								a.insp.filter.Set("")
+								a.insp.filterOpen.Set(false)
 							} else {
-								a.inspFilterOpen.Set(true)
+								a.insp.filterOpen.Set(true)
 							}
 						})
 					hasTop = true
@@ -710,7 +710,7 @@ func (a *App) kubeInspectorBody() {
 				}
 			}, ui.PopoverMenuButtonOptions{
 				Placement: ui.Placement{Align: s.End},
-				Open:      a.inspActionsOpen,
+				Open:      a.insp.actionsOpen,
 			})
 
 		inspIconButton(iconClose, a.t("common.close"), a.t("insp.closeTip"), a.closeInspector).
@@ -718,7 +718,7 @@ func (a *App) kubeInspectorBody() {
 	})
 
 	// Contextual slim sub-bar for Pod Logs
-	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabLogs }, func() {
+	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabLogs }, func() {
 		ui.Row().Style(stInspSubBar).Children(func() {
 			ui.Show(func() bool { return len(a.inspector.Get().Containers) > 1 }, func() {
 				ui.Select(a.logs.container, func() []string {
@@ -812,7 +812,7 @@ func (a *App) kubeInspectorBody() {
 					m.Item(a.t("insp.clear")).OnClick(a.clearPodLogs)
 				}, ui.PopoverMenuButtonOptions{
 					Placement: ui.Placement{Align: s.End},
-					Open:      a.inspLogOptsOpen,
+					Open:      a.insp.logOptsOpen,
 				})
 		})
 	})
@@ -825,7 +825,7 @@ func (a *App) kubeInspectorBody() {
 	}
 
 	// Contextual slim sub-bar for Pod Shell
-	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell }, func() {
+	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabShell }, func() {
 		ui.Row().Style(stInspSubBar).Children(func() {
 			ui.Show(func() bool { return len(a.inspector.Get().Containers) > 1 }, func() {
 				ui.Select(a.logs.container, func() []string {
@@ -861,22 +861,22 @@ func (a *App) kubeInspectorBody() {
 
 	// Optional line-filter bar on code editor tabs (only visible when toggled on)
 	ui.Show(func() bool {
-		return isCodeEditorTab(a.inspector.Get(), a.inspTab.Get()) &&
+		return isCodeEditorTab(a.inspector.Get(), a.insp.tab.Get()) &&
 			!cm.isCertCardView() &&
-			(a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != "")
+			(a.insp.filterOpen.Get() || strings.TrimSpace(a.insp.filter.Get()) != "")
 	}, a.inspectorFilterBar)
 
 	// Main inspector content area
-	ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.inspTab.Get()) == tabKindEvents }, func() {
+	ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.insp.tab.Get()) == tabKindEvents }, func() {
 		a.inspectorEventsTab(resourceEventsAll, filteredResourceEvents)
 	}, func() {
-		ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.inspTab.Get()) == tabKindContainers }, func() {
+		ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.insp.tab.Get()) == tabKindContainers }, func() {
 			a.inspectorPodContainersTab()
 		}, func() {
-			ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.inspTab.Get()) == tabKindCert }, func() {
+			ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.insp.tab.Get()) == tabKindCert }, func() {
 				a.inspectorTLSCertTab()
 			}, func() {
-			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell }, func() {
+			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabShell }, func() {
 			ui.DynamicOn(a.exec.sessionID.Get, func(sid int) {
 				term := a.exec.currentTerm()
 
@@ -902,7 +902,7 @@ func (a *App) kubeInspectorBody() {
 				})
 			})
 		}, func() {
-			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabLogs }, func() {
+			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabLogs }, func() {
 				ui.Show(a.logs.loading.Get, func() {
 					ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 						ui.Spinner().Label(a.t("loading.podLogs")).Style(s.Size(20, 20))
@@ -927,13 +927,13 @@ func (a *App) kubeInspectorBody() {
 				ui.Show(cm.isCertCardView, func() {
 					a.renderTLSCertCards(func() []kube.TLSCertInfo { return cm.certsMemo.Get().certs })
 				}, func() {
-					ui.Show(func() bool { return a.inspFormatting.Get() || a.inspRawLoading.Get() }, func() {
+					ui.Show(func() bool { return a.insp.formatting.Get() || a.insp.rawLoading.Get() }, func() {
 						ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 							ui.Spinner().Label(a.t("loading.formatting")).Style(s.Size(20, 20))
 							ui.Text(a.t("loading.formatting")).Style(stMuted)
 						})
 					}, func() {
-						editor.View(a.inspEditor).Style(stEditorBox, s.Grow(1))
+						editor.View(a.insp.editor).Style(stEditorBox, s.Grow(1))
 					})
 				})
 			})
@@ -970,17 +970,17 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 			}
 			return fmt.Sprintf("%d", shown)
 		})
-		ui.Switch(a.inspEventsWarnOnly, a.t("insp.events.warningsOnly"))
-		a.searchField(a.inspEventsFilter, a.t("insp.events.filterPh"), a.t("a11y.filterLines"), s.Width(205))
+		ui.Switch(a.insp.eventsWarnOnly, a.t("insp.events.warningsOnly"))
+		a.searchField(a.insp.eventsFilter, a.t("insp.events.filterPh"), a.t("a11y.filterLines"), s.Width(205))
 		ui.Spacer()
 		ui.Button("").
 			Label(a.t("insp.events.reload")).
 			Tooltip(a.t("insp.events.reload")).
-			Busy(a.inspEventsLoading).
+			Busy(a.insp.eventsLoading).
 			Style(stIconBtn).
 			OnClick(a.loadInspectorEvents).
 			Children(func() {
-				ui.Show(a.inspEventsLoading.Get, func() {
+				ui.Show(a.insp.eventsLoading.Get, func() {
 					ui.Spinner().AccessHidden(true).Style(s.Size(14, 14))
 				}, func() {
 					ui.Icon(iconRefresh).AccessHidden(true).Style(s.Size(14, 14))
@@ -988,8 +988,8 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 			})
 	})
 
-	ui.Show(func() bool { return a.inspEventsErr.Get() != "" }, func() {
-		ui.Text(a.inspEventsErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+	ui.Show(func() bool { return a.insp.eventsErr.Get() != "" }, func() {
+		ui.Text(a.insp.eventsErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 	})
 
 	cols := []ui.TableColumn{
@@ -1028,27 +1028,27 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 			}
 		}).Label(a.t("a11y.resourceEvents")).RowLabel(func(ev kube.EventItem) string {
 			return fmt.Sprintf("%s %s (%dx, %s): %s", ev.Type, ev.Reason, ev.Count, ev.Age, ev.Message)
-		}).RoundRows().Sort(a.inspEventsSort).Select(a.inspEventsSel).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
+		}).RoundRows().Sort(a.insp.eventsSort).Select(a.insp.eventsSel).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
 			m.Item(a.t("insp.events.copyMsg")).OnClick(func() {
 				a.copyText(ev.Message, "Event message")
 			})
 			m.Item(a.t("insp.events.copyYAML")).OnClick(func() {
-				a.copyEventYAML(ev, a.inspClean.Peek())
+				a.copyEventYAML(ev, a.insp.clean.Peek())
 			})
 			m.Item(a.t("common.copyJSON")).OnClick(func() {
 				a.copyEventJSON(ev)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		bindTableVimKeys(tb, itemsFn, keyFn, a.inspEventsSel, nil)
+		bindTableVimKeys(tb, itemsFn, keyFn, a.insp.eventsSel, nil)
 	}, func() {
-		ui.Show(a.inspEventsLoading.Get, func() {
+		ui.Show(a.insp.eventsLoading.Get, func() {
 			ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 				ui.Spinner().Label(a.t("insp.events.loading")).Style(s.Size(20, 20))
 				ui.Text(a.t("insp.events.loading")).Style(stMuted)
 			})
 		}, func() {
 			hasFilter := func() bool {
-				return a.inspEventsWarnOnly.Get() || strings.TrimSpace(a.inspEventsFilter.Get()) != ""
+				return a.insp.eventsWarnOnly.Get() || strings.TrimSpace(a.insp.eventsFilter.Get()) != ""
 			}
 			ui.Column().Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 				ui.Icon(iconEvents).AccessHidden(true).Style(s.Size(22, 22), s.TextColor(s.Palette.TextMuted))
@@ -1060,8 +1060,8 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 				}).Style(stMuted)
 				ui.Show(hasFilter, func() {
 					ui.Button(a.t("insp.events.clearFilter")).OnClick(func() {
-						a.inspEventsWarnOnly.Set(false)
-						a.inspEventsFilter.Set("")
+						a.insp.eventsWarnOnly.Set(false)
+						a.insp.eventsFilter.Set("")
 					})
 				})
 			})
@@ -1071,7 +1071,7 @@ func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 
 func (a *App) helmInspectorBody() {
 	activeHelmDoc := func() (string, *editor.Language, bool) {
-		det := a.helmDetail.Get()
+		det := a.helmUI.detail.Get()
 		if det == nil {
 			return a.t("insp.helm.loadingShort"), nil, true
 		}
@@ -1080,7 +1080,7 @@ func (a *App) helmInspectorBody() {
 			lang        *editor.Language
 			defaultWrap bool
 		)
-		switch a.helmInspTab.Get() {
+		switch a.helmUI.inspTab.Get() {
 		case 0:
 			var sb strings.Builder
 			fmt.Fprintf(&sb, "Release:      %s/%s\n", det.Namespace, det.Name)
@@ -1105,7 +1105,7 @@ func (a *App) helmInspectorBody() {
 			raw = det.ManifestYAML
 			lang = langYAML
 		}
-		q := a.inspFilter.Get()
+		q := a.insp.filter.Get()
 		if strings.TrimSpace(q) != "" {
 			return filterLines(raw, q), nil, defaultWrap
 		}
@@ -1135,35 +1135,35 @@ func (a *App) helmInspectorBody() {
 		if a.inspector.Get().Kind != "HelmRelease" {
 			return
 		}
-		tab := a.helmInspTab.Get()
+		tab := a.helmUI.inspTab.Get()
 		if tab < 4 {
 			text, lang, defaultWrap := activeHelmDoc()
-			syncEditorBuffer(a.helmEditor, text, lang, defaultWrap || a.inspWrap.Get())
+			syncEditorBuffer(a.helmUI.editor, text, lang, defaultWrap || a.insp.wrap.Get())
 			return
 		}
-		det := a.helmDetail.Get()
-		selRev := a.helmDiffRev.Get()
-		mode := a.helmDiffMode.Get()
-		expand := a.helmDiffExpand.Get()
-		wrap := a.inspWrap.Get()
+		det := a.helmUI.detail.Get()
+		selRev := a.helmUI.diffRev.Get()
+		mode := a.helmUI.diffMode.Get()
+		expand := a.helmUI.diffExpand.Get()
+		wrap := a.insp.wrap.Get()
 		oldText, newText, target := resolveHelmDiff(det, selRev, mode)
 		if target == nil {
-			syncDiffBuffers(a.helmDiffEditor, "", "", langYAML, true, wrap)
+			syncDiffBuffers(a.helmUI.diffEditor, "", "", langYAML, true, wrap)
 			return
 		}
-		syncDiffBuffers(a.helmDiffEditor, oldText, newText, langYAML, expand, wrap)
-		a.helmDiffHunkIdx.Set(0)
+		syncDiffBuffers(a.helmUI.diffEditor, oldText, newText, langYAML, expand, wrap)
+		a.helmUI.diffHunkIdx.Set(0)
 	})
 
-	ui.Watch(a.helmInspTab.Get, func(_, _ int) {
-		a.helmEditor.ScrollTo(0)
+	ui.Watch(a.helmUI.inspTab.Get, func(_, _ int) {
+		a.helmUI.editor.ScrollTo(0)
 	})
 
 	// Lazily load Helm revision history only when entering the History & Diff tab.
 	ui.Watch(func() string {
 		ins := a.inspector.Get()
-		det := a.helmDetail.Get()
-		if !ins.Open || ins.Kind != "HelmRelease" || a.helmInspTab.Get() != 4 || det == nil || len(det.History) > 0 {
+		det := a.helmUI.detail.Get()
+		if !ins.Open || ins.Kind != "HelmRelease" || a.helmUI.inspTab.Get() != 4 || det == nil || len(det.History) > 0 {
 			return ""
 		}
 		return det.Namespace + "/" + det.Name
@@ -1180,14 +1180,14 @@ func (a *App) helmInspectorBody() {
 			Style(s.FontSize(13), s.FontWeight(s.Bold), s.MaxWidth(210), s.SingleLine(true)).
 			TooltipTruncated()
 		ui.Badge(func() string {
-			det := a.helmDetail.Get()
+			det := a.helmUI.detail.Get()
 			if det == nil {
 				return "..."
 			}
 			return fmt.Sprintf("r%d · %s", det.Revision, det.Status)
 		})
 
-		ui.Segmented(a.helmInspTab,
+		ui.Segmented(a.helmUI.inspTab,
 			a.t("insp.helm.notesInfo"),
 			a.t("insp.helm.valuesUser"),
 			a.t("insp.helm.valuesAll"),
@@ -1197,12 +1197,12 @@ func (a *App) helmInspectorBody() {
 
 		ui.Spacer()
 
-		ui.Show(func() bool { return a.helmInspTab.Get() < 4 }, func() {
+		ui.Show(func() bool { return a.helmUI.inspTab.Get() < 4 }, func() {
 			inspIconButton(iconSearch, a.t("common.find"), a.t("insp.findTip"), func() {
-				a.helmEditor.Run(editor.Find)
+				a.helmUI.editor.Run(editor.Find)
 			})
 			inspIconButton(iconCopy, a.t("common.copy"), a.t("common.copy"), func() {
-				a.copyText(a.helmEditor.Buffer.String(), "Helm")
+				a.copyText(a.helmUI.editor.Buffer.String(), "Helm")
 			})
 		})
 
@@ -1217,25 +1217,25 @@ func (a *App) helmInspectorBody() {
 				m.Item(a.t("insp.helm.upgrade")).OnClick(func() {
 					ins := a.inspector.Peek()
 					vals := ""
-					if det := a.helmDetail.Peek(); det != nil {
+					if det := a.helmUI.detail.Peek(); det != nil {
 						vals = det.UserValuesYAML
 					}
 					a.openUpgradeReleaseModal(ins.Namespace, ins.Name, vals)
 				})
-				if a.helmInspTab.Get() < 4 {
+				if a.helmUI.inspTab.Get() < 4 {
 					m.Separator()
 					m.Item(a.t("common.wrap")).
-						Checked(a.inspWrap.Get()).
-						OnClick(func() { a.inspWrap.Set(!a.inspWrap.Peek()) })
-					filterActive := a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != ""
+						Checked(a.insp.wrap.Get()).
+						OnClick(func() { a.insp.wrap.Set(!a.insp.wrap.Peek()) })
+					filterActive := a.insp.filterOpen.Get() || strings.TrimSpace(a.insp.filter.Get()) != ""
 					m.Item(a.t("insp.filterLines")).
 						Checked(filterActive).
 						OnClick(func() {
-							if a.inspFilterOpen.Peek() || strings.TrimSpace(a.inspFilter.Peek()) != "" {
-								a.inspFilter.Set("")
-								a.inspFilterOpen.Set(false)
+							if a.insp.filterOpen.Peek() || strings.TrimSpace(a.insp.filter.Peek()) != "" {
+								a.insp.filter.Set("")
+								a.insp.filterOpen.Set(false)
 							} else {
-								a.inspFilterOpen.Set(true)
+								a.insp.filterOpen.Set(true)
 							}
 						})
 				}
@@ -1246,7 +1246,7 @@ func (a *App) helmInspectorBody() {
 				})
 			}, ui.PopoverMenuButtonOptions{
 				Placement: ui.Placement{Align: s.End},
-				Open:      a.inspActionsOpen,
+				Open:      a.insp.actionsOpen,
 			})
 
 		inspIconButton(iconClose, a.t("common.close"), a.t("insp.closeTip"), a.closeInspector).
@@ -1255,16 +1255,16 @@ func (a *App) helmInspectorBody() {
 
 	// Optional line-filter bar for Helm text tabs
 	ui.Show(func() bool {
-		return a.helmInspTab.Get() < 4 && (a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != "")
+		return a.helmUI.inspTab.Get() < 4 && (a.insp.filterOpen.Get() || strings.TrimSpace(a.insp.filter.Get()) != "")
 	}, a.inspectorFilterBar)
 
-	ui.Show(func() bool { return a.helmLoading.Get() || (a.helmInspTab.Get() == 4 && a.helmHistLoading.Get()) }, func() {
+	ui.Show(func() bool { return a.helmUI.loading.Get() || (a.helmUI.inspTab.Get() == 4 && a.helmUI.histLoading.Get()) }, func() {
 		ui.Row().Role(ui.RoleStatus).Busy(true).Style(s.Padding(12), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Spinner().Label(a.t("insp.helm.loading")).Style(s.Size(16, 16))
 			ui.Text(a.t("insp.helm.loading")).Style(stMuted)
 		})
 	}, func() {
-		ui.Show(func() bool { return a.helmInspTab.Get() == 4 }, func() {
+		ui.Show(func() bool { return a.helmUI.inspTab.Get() == 4 }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Gap(8)).Children(func() {
 				ui.ScrollView().Style(s.Width(235), s.Height(s.Fill), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(6)).Children(func() {
 					ui.Column().
@@ -1274,14 +1274,14 @@ func (a *App) helmInspectorBody() {
 						Style(s.Width(s.Fill), s.Gap(4)).
 						Children(func() {
 							ui.For(func() []helm.RevisionItem {
-								det := a.helmDetail.Get()
+								det := a.helmUI.detail.Get()
 								if det == nil {
 									return nil
 								}
 								return det.History
 							}, func(rv helm.RevisionItem) int { return rv.Revision }, func(rv helm.RevisionItem) {
-								isSel := func() bool { return a.helmDiffRev.Get() == rv.Revision }
-								selectRev := func() { a.helmDiffRev.Set(rv.Revision) }
+								isSel := func() bool { return a.helmUI.diffRev.Get() == rv.Revision }
+								selectRev := func() { a.helmUI.diffRev.Set(rv.Revision) }
 								ui.Row().Style(s.Dynamic(func() s.Attr {
 									if isSel() {
 										return stNavAct
@@ -1313,24 +1313,24 @@ func (a *App) helmInspectorBody() {
 
 				ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Gap(6)).Children(func() {
 					ui.Row().Style(stInspSubBar).Children(func() {
-						ui.Segmented(a.helmDiffMode, a.t("insp.helm.diffValues"), a.t("insp.helm.diffManifest")).
+						ui.Segmented(a.helmUI.diffMode, a.t("insp.helm.diffValues"), a.t("insp.helm.diffManifest")).
 							Label(a.t("a11y.diffTarget"))
-						ui.Segmented(a.helmDiffLayout, a.t("insp.helm.split"), a.t("insp.helm.unified")).
+						ui.Segmented(a.helmUI.diffLayout, a.t("insp.helm.split"), a.t("insp.helm.unified")).
 							Label(a.t("a11y.diffLayout"))
 
 						ui.Text(func() string {
-							det := a.helmDetail.Get()
+							det := a.helmUI.detail.Get()
 							if det == nil {
 								return ""
 							}
-							return a.tf("insp.helm.revCompare", a.helmDiffRev.Get(), det.Revision)
+							return a.tf("insp.helm.revCompare", a.helmUI.diffRev.Get(), det.Revision)
 						}).Style(stSmallMute, s.SingleLine(true))
 
 						ui.Badge(func() string {
-							if a.helmDiffEditor.Comparing() {
+							if a.helmUI.diffEditor.Comparing() {
 								return a.t("insp.helm.comparing")
 							}
-							added, deleted := a.helmDiffEditor.Stats()
+							added, deleted := a.helmUI.diffEditor.Stats()
 							if added == 0 && deleted == 0 {
 								return a.t("insp.helm.identical")
 							}
@@ -1342,36 +1342,36 @@ func (a *App) helmInspectorBody() {
 						ui.Button(a.t("insp.helm.prevHunk")).
 							Label(a.t("insp.helm.prevHunkTip")).
 							Style(stIconBtn).
-							Disabled(func() bool { return len(a.helmDiffEditor.Hunks()) == 0 }).
+							Disabled(func() bool { return len(a.helmUI.diffEditor.Hunks()) == 0 }).
 							OnClick(func() {
-								hunks := a.helmDiffEditor.Hunks()
+								hunks := a.helmUI.diffEditor.Hunks()
 								if len(hunks) == 0 {
 									return
 								}
-								idx := a.helmDiffHunkIdx.Peek() - 1
+								idx := a.helmUI.diffHunkIdx.Peek() - 1
 								if idx < 0 {
 									idx = len(hunks) - 1
 								}
-								a.helmDiffHunkIdx.Set(idx)
-								a.helmDiffEditor.GoToHunk(idx)
+								a.helmUI.diffHunkIdx.Set(idx)
+								a.helmUI.diffEditor.GoToHunk(idx)
 							}).Tooltip(a.t("insp.helm.prevHunkTip"))
 
 						ui.Button(a.t("insp.helm.nextHunk")).
 							Label(a.t("insp.helm.nextHunkTip")).
 							Style(stIconBtn).
-							Disabled(func() bool { return len(a.helmDiffEditor.Hunks()) == 0 }).
+							Disabled(func() bool { return len(a.helmUI.diffEditor.Hunks()) == 0 }).
 							OnClick(func() {
-								hunks := a.helmDiffEditor.Hunks()
+								hunks := a.helmUI.diffEditor.Hunks()
 								if len(hunks) == 0 {
 									return
 								}
-								idx := (a.helmDiffHunkIdx.Peek() + 1) % len(hunks)
-								a.helmDiffHunkIdx.Set(idx)
-								a.helmDiffEditor.GoToHunk(idx)
+								idx := (a.helmUI.diffHunkIdx.Peek() + 1) % len(hunks)
+								a.helmUI.diffHunkIdx.Set(idx)
+								a.helmUI.diffEditor.GoToHunk(idx)
 							}).Tooltip(a.t("insp.helm.nextHunkTip"))
 
 						inspIconButton(iconSearch, a.t("common.find"), a.t("insp.findTip"), func() {
-							a.helmDiffEditor.Run(editor.Find)
+							a.helmUI.diffEditor.Run(editor.Find)
 						})
 
 						ui.Button("").
@@ -1383,16 +1383,16 @@ func (a *App) helmInspectorBody() {
 							}).
 							PopoverMenuButton(func(m *ui.Menu) {
 								m.Item(a.t("insp.helm.expandAll")).
-									Checked(a.helmDiffExpand.Get()).
-									OnClick(func() { a.helmDiffExpand.Set(!a.helmDiffExpand.Peek()) })
+									Checked(a.helmUI.diffExpand.Get()).
+									OnClick(func() { a.helmUI.diffExpand.Set(!a.helmUI.diffExpand.Peek()) })
 								m.Item(a.t("common.wrap")).
-									Checked(a.inspWrap.Get()).
-									OnClick(func() { a.inspWrap.Set(!a.inspWrap.Peek()) })
+									Checked(a.insp.wrap.Get()).
+									OnClick(func() { a.insp.wrap.Set(!a.insp.wrap.Peek()) })
 								m.Separator()
 								m.Item(a.t("insp.helm.copyPatch")).OnClick(func() {
-									det := a.helmDetail.Peek()
-									selRev := a.helmDiffRev.Peek()
-									mode := a.helmDiffMode.Peek()
+									det := a.helmUI.detail.Peek()
+									selRev := a.helmUI.diffRev.Peek()
+									mode := a.helmUI.diffMode.Peek()
 									oldText, newText, target := resolveHelmDiff(det, selRev, mode)
 									if target == nil || det == nil {
 										return
@@ -1411,22 +1411,22 @@ func (a *App) helmInspectorBody() {
 								})
 							}, ui.PopoverMenuButtonOptions{
 								Placement: ui.Placement{Align: s.End},
-								Open:      a.inspDiffOptsOpen,
+								Open:      a.insp.diffOptsOpen,
 							})
 					})
 
-					ui.DynamicOn(a.helmDiffLayout.Get, func(layout int) {
+					ui.DynamicOn(a.helmUI.diffLayout.Get, func(layout int) {
 						if layout == 1 {
-							a.helmDiffEditor.Layout = editor.DiffUnified
+							a.helmUI.diffEditor.Layout = editor.DiffUnified
 						} else {
-							a.helmDiffEditor.Layout = editor.DiffSplit
+							a.helmUI.diffEditor.Layout = editor.DiffSplit
 						}
-						editor.DiffView(a.helmDiffEditor).Style(stEditorBox, s.Grow(1))
+						editor.DiffView(a.helmUI.diffEditor).Style(stEditorBox, s.Grow(1))
 					})
 				})
 			})
 		}, func() {
-			editor.View(a.helmEditor).Style(stEditorBox, s.Grow(1))
+			editor.View(a.helmUI.editor).Style(stEditorBox, s.Grow(1))
 		})
 	})
 }

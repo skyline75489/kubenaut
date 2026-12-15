@@ -57,7 +57,7 @@ func TestPodInspectorContainersTab(t *testing.T) {
 
 	tester := ui.NewTester(a.View, 1440, 800)
 	a.openInspector("Pod", "prod", "ml-0", podRaw, []string{"worker", "init-cfg"}, 0)
-	a.inspTab.Set(podTabContainers)
+	a.insp.tab.Set(podTabContainers)
 	tester.Frame()
 
 	for _, want := range []string{"Containers", "worker", "init-cfg", "Init", "Running", "Completed", "120m/200m/1", "180Mi/256Mi/512Mi", "GPU", "8080/TCP", "ghcr.io/example/worker:v1.2"} {

@@ -56,7 +56,7 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	rels := []helm.ReleaseItem{
 		{Name: "prometheus", Namespace: "monitoring", Revision: 3, Status: "deployed", Chart: "kube-prometheus-stack-65.0.0", AppVersion: "v0.77.1", Description: "Upgrade complete", UpdatedAt: now, Age: "3h"},
 	}
-	a.helmReleases.Set(&rels)
+	a.helmUI.releases.Set(&rels)
 	pfs := []kube.PortForwardItem{
 		{ID: "pf-1", TargetKind: "Service", Namespace: "default", TargetName: "api-svc", PodName: "api-server-1", LocalPort: 8443, RemotePort: 443, Status: "Active", StartedAt: now},
 	}
@@ -112,20 +112,20 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	// Secret Inspector: YAML first (tab 0), Data tab (tab 1) with mask & reveal, Events (tab 2)
 	a.openInspector("Secret", "default", "app-secret", secRaw, nil, 0)
 	tester.Frame()
-	if a.inspEditor.Buffer.Language() != langYAML {
-		t.Fatalf("expected YAML syntax language on Secret default YAML tab, got %v", a.inspEditor.Buffer.Language())
+	if a.insp.editor.Buffer.Language() != langYAML {
+		t.Fatalf("expected YAML syntax language on Secret default YAML tab, got %v", a.insp.editor.Buffer.Language())
 	}
-	a.inspTab.Set(dataTabIndex)
+	a.insp.tab.Set(dataTabIndex)
 	tester.Frame()
-	if strings.Contains(a.inspEditor.Buffer.String(), "top-secret-tok") {
-		t.Fatalf("secret value must be masked by default, got: %s", a.inspEditor.Buffer.String())
+	if strings.Contains(a.insp.editor.Buffer.String(), "top-secret-tok") {
+		t.Fatalf("secret value must be masked by default, got: %s", a.insp.editor.Buffer.String())
 	}
-	a.secretReveal.Set(true)
+	a.insp.secretReveal.Set(true)
 	tester.Frame()
-	if !strings.Contains(a.inspEditor.Buffer.String(), "top-secret-tok") {
-		t.Fatalf("expected decoded secret value after enabling Reveal Values, got: %s", a.inspEditor.Buffer.String())
+	if !strings.Contains(a.insp.editor.Buffer.String(), "top-secret-tok") {
+		t.Fatalf("expected decoded secret value after enabling Reveal Values, got: %s", a.insp.editor.Buffer.String())
 	}
-	a.inspTab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
+	a.insp.tab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
 	tester.Frame()
 	if activeInspectorTabKind(a.inspector.Peek(), 2) != tabKindEvents {
 		t.Fatalf("expected tab 2 to be Events tab for Secret")
@@ -135,9 +135,9 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 
 	// Helm Release Inspector: syntax-highlighted YAML & native DiffView (Split + Unified)
 	a.openInspector("HelmRelease", "monitoring", "prometheus", "", nil, 0)
-	a.helmLoading.Set(false)
-	a.helmDiffRev.Set(2)
-	a.helmDetail.Set(&helm.ReleaseDetail{
+	a.helmUI.loading.Set(false)
+	a.helmUI.diffRev.Set(2)
+	a.helmUI.detail.Set(&helm.ReleaseDetail{
 		Name:               "prometheus",
 		Namespace:          "monitoring",
 		Revision:           3,
@@ -157,22 +157,22 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 		},
 	})
 	tester.Frame()
-	a.helmInspTab.Set(1) // Values (User)
+	a.helmUI.inspTab.Set(1) // Values (User)
 	tester.Frame()
-	if a.helmEditor.Buffer.Language() != langYAML || !strings.Contains(a.helmEditor.Buffer.String(), "retention: 14d") {
-		t.Fatalf("expected Helm Values editor with YAML language, got lang=%v text=%q", a.helmEditor.Buffer.Language(), a.helmEditor.Buffer.String())
+	if a.helmUI.editor.Buffer.Language() != langYAML || !strings.Contains(a.helmUI.editor.Buffer.String(), "retention: 14d") {
+		t.Fatalf("expected Helm Values editor with YAML language, got lang=%v text=%q", a.helmUI.editor.Buffer.Language(), a.helmUI.editor.Buffer.String())
 	}
-	a.helmInspTab.Set(4) // History & Diff (Split)
+	a.helmUI.inspTab.Set(4) // History & Diff (Split)
 	tester.Frame()
-	added, deleted := a.helmDiffEditor.Stats()
-	if added == 0 || deleted == 0 || len(a.helmDiffEditor.Hunks()) == 0 {
-		t.Fatalf("expected non-empty Helm DiffView stats & hunks, got +%d -%d hunks=%d", added, deleted, len(a.helmDiffEditor.Hunks()))
+	added, deleted := a.helmUI.diffEditor.Stats()
+	if added == 0 || deleted == 0 || len(a.helmUI.diffEditor.Hunks()) == 0 {
+		t.Fatalf("expected non-empty Helm DiffView stats & hunks, got +%d -%d hunks=%d", added, deleted, len(a.helmUI.diffEditor.Hunks()))
 	}
-	a.helmDiffLayout.Set(1) // Switch to Unified DiffView
+	a.helmUI.diffLayout.Set(1) // Switch to Unified DiffView
 	tester.Frame()
-	a.helmDiffMode.Set(1) // Switch to Manifest Diff
+	a.helmUI.diffMode.Set(1) // Switch to Manifest Diff
 	tester.Frame()
-	if !strings.Contains(a.helmDiffEditor.Old.String(), "prom-old") || !strings.Contains(a.helmDiffEditor.New.String(), "name: prom") {
+	if !strings.Contains(a.helmUI.diffEditor.Old.String(), "prom-old") || !strings.Contains(a.helmUI.diffEditor.New.String(), "name: prom") {
 		t.Fatalf("expected Manifest Diff buffers to sync")
 	}
 	a.closeInspector()
@@ -181,18 +181,18 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	// Writable syntax-highlighted YAML & Helm Values dialogs (mount + remount)
 	a.openNewYAMLModal("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n")
 	tester.Frame()
-	if a.yamlEditor.Buffer.Language() != langYAML || !strings.Contains(a.yamlEditor.Buffer.String(), "kind: ConfigMap") {
+	if a.dialogs.yamlEdit.editor.Buffer.Language() != langYAML || !strings.Contains(a.dialogs.yamlEdit.editor.Buffer.String(), "kind: ConfigMap") {
 		t.Fatalf("expected writable YAML editor modal to load manifest")
 	}
-	a.yamlEditOpen.Set(false)
+	a.dialogs.yamlEdit.open.Set(false)
 	tester.Frame()
 
 	a.openInstallChartModal("bitnami/nginx", "18.0.0", "")
 	tester.Frame()
-	if a.helmValuesEditor.Buffer.Language() != langYAML {
+	if a.dialogs.helmModal.valuesEditor.Buffer.Language() != langYAML {
 		t.Fatalf("expected Helm Values editor modal with YAML language")
 	}
-	a.helmModalOpen.Set(false)
+	a.dialogs.helmModal.open.Set(false)
 	tester.Frame()
 
 	// Node Inspector Cordon / Uncordon action button
@@ -211,14 +211,14 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 
 	// Pod Inspector live streaming controls, Shell tab, and Port Forward modal
 	a.openInspector("Pod", "monitoring", "broken-job-0", `{"kind":"Pod"}`, []string{"worker"}, 0)
-	a.inspTab.Set(podTabLogs)
+	a.insp.tab.Set(podTabLogs)
 	a.logs.text.Set("line 1\nline 2\n")
 	a.logs.streamLive.Set(true)
 	tester.Frame()
 	if !tester.HasText("LIVE") || !tester.HasText("Follow") {
 		t.Fatalf("expected Pod streaming controls and LIVE badge")
 	}
-	a.inspTab.Set(podTabShell)
+	a.insp.tab.Set(podTabShell)
 	tester.Frame()
 	if !tester.HasText("Connect Shell") {
 		t.Fatalf("expected Pod Shell tab prompt")
@@ -287,7 +287,7 @@ func TestGhosttyTerminalPluginWithCustomConn(t *testing.T) {
 
 	a := New(nil, nil)
 	a.openInspector("Pod", "default", "demo-pod", `{"kind":"Pod"}`, []string{"app"}, 0)
-	a.inspTab.Set(podTabShell)
+	a.insp.tab.Set(podTabShell)
 	a.exec.mu.Lock()
 	a.exec.term = term
 	a.exec.mu.Unlock()
@@ -388,9 +388,9 @@ func TestPreferencesPersistenceAndThemes(t *testing.T) {
 	a.BindPreferences(store)
 
 	if a.themePreset.Peek() != "catppuccin" || a.accentColor.Peek() != "emerald" ||
-		a.namespace.Peek() != "monitoring" || a.inspEditor.Font.Size != 15 ||
-		a.helmDiffEditor.Font.Size != 15 || a.logs.tail.Peek() != "500" ||
-		!a.inspWrap.Peek() || a.inspClean.Peek() {
+		a.namespace.Peek() != "monitoring" || a.insp.editor.Font.Size != 15 ||
+		a.helmUI.diffEditor.Font.Size != 15 || a.logs.tail.Peek() != "500" ||
+		!a.insp.wrap.Peek() || a.insp.clean.Peek() {
 		t.Fatalf("BindPreferences did not restore expected signals/editor settings")
 	}
 
@@ -428,9 +428,9 @@ func TestPreferencesPersistenceAndThemes(t *testing.T) {
 	tester.Frame()
 
 	curTheme = ui.Untrack(a.uiCtx.Theme)
-	if curTheme.Dark || curTheme.Background != s.Hex("#eceff4") || a.inspEditor.Font.Size != 14 {
+	if curTheme.Dark || curTheme.Background != s.Hex("#eceff4") || a.insp.editor.Font.Size != 14 {
 		t.Fatalf("expected live switch to Nord Light + 14px editor font, got Dark=%v Bg=%v Font=%.1f",
-			curTheme.Dark, curTheme.Background, a.inspEditor.Font.Size)
+			curTheme.Dark, curTheme.Background, a.insp.editor.Font.Size)
 	}
 
 	// Flush persistence and verify round-trip save
@@ -594,15 +594,15 @@ func TestExternalEditorDetectionAndCommandBuilder(t *testing.T) {
 	tester.Frame()
 
 	// Exercise non-blocking external edit session dialog rendering & clean dismissal
-	a.extEditTitle.Set("Deployment default/api")
-	a.extEditEditor.Set("Notepad")
-	a.extEditFile.Set(`C:\Temp\` + brand.TempFilePrefix + `Deployment-default-api.yaml`)
-	a.extEditOpen.Set(true)
+	a.extEdit.title.Set("Deployment default/api")
+	a.extEdit.editor.Set("Notepad")
+	a.extEdit.file.Set(`C:\Temp\` + brand.TempFilePrefix + `Deployment-default-api.yaml`)
+	a.extEdit.open.Set(true)
 	tester.Frame()
 	if !tester.HasText("Apply Changes") || !tester.HasText("Waiting for saved changes…") {
 		t.Fatalf("expected external edit session dialog content")
 	}
-	a.extEditModified.Set(true)
+	a.extEdit.modified.Set(true)
 	tester.Frame()
 	if !tester.HasText("File modified — ready to apply") {
 		t.Fatalf("expected modified status pill in external edit dialog")
@@ -778,28 +778,28 @@ func TestGatewayAPIViewsAndInteractions(t *testing.T) {
 	if !tester.HasText("View Routes") {
 		t.Fatalf("expected View Routes quick button in Gateway inspector")
 	}
-	a.inspActionsOpen.Set(true)
+	a.insp.actionsOpen.Set(true)
 	tester.Frame()
 	if !tester.HasText("Edit YAML…") || !tester.HasText("Hide managed fields") || !tester.HasText("Delete…") {
 		t.Fatalf("expected Edit YAML, Hide managed fields, and Delete inside collapsed Actions menu")
 	}
-	a.inspActionsOpen.Set(false)
+	a.insp.actionsOpen.Set(false)
 	tester.Frame()
 
 	// Exercise collapsed Pod Log Options menu and optional Line Filter toggle
 	a.openInspector("Pod", "default", "demo-pod", `{"kind":"Pod"}`, []string{"app"}, 0)
-	a.inspTab.Set(podTabLogs)
+	a.insp.tab.Set(podTabLogs)
 	tester.Frame()
-	a.inspLogOptsOpen.Set(true)
+	a.insp.logOptsOpen.Set(true)
 	tester.Frame()
 	if !tester.HasText("Timestamps") || !tester.HasText("Previous") || !tester.HasText("Clear") {
 		t.Fatalf("expected Timestamps, Previous, and Clear inside collapsed Pod Log Options menu")
 	}
-	a.inspLogOptsOpen.Set(false)
-	a.inspTab.Set(inspTabYAML) // YAML tab
-	a.inspFilterOpen.Set(true)
+	a.insp.logOptsOpen.Set(false)
+	a.insp.tab.Set(inspTabYAML) // YAML tab
+	a.insp.filterOpen.Set(true)
 	tester.Frame()
-	a.inspFilterOpen.Set(false)
+	a.insp.filterOpen.Set(false)
 	a.closeInspector()
 	tester.Frame()
 
@@ -959,32 +959,32 @@ func TestNoContextOnboardingMultiContextSwitcherAndSlowLoading(t *testing.T) {
 	}
 
 	a.section.Set(sectionHelmReleases)
-	a.helmListLoading.Set(true)
+	a.helmUI.listLoading.Set(true)
 	tester.Frame()
 	if !tester.HasText("Loading Helm Releases…") {
 		t.Fatalf("expected Helm Releases loading state")
 	}
-	a.helmListLoading.Set(false)
+	a.helmUI.listLoading.Set(false)
 
 	// 4. Large >32KB JSON resource formats asynchronously off the UI thread without freezing
 	bigVal := strings.Repeat("x", 40*1024)
 	bigJSON := `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"giant-cm","namespace":"default"},"data":{"blob":"` + bigVal + `"}}`
 	a.openInspector("ConfigMap", "default", "giant-cm", bigJSON, nil, 0)
-	a.inspTab.Set(inspTabYAML) // YAML tab
+	a.insp.tab.Set(inspTabYAML) // YAML tab
 	tester.Frame()
-	if !a.inspFormatting.Peek() {
+	if !a.insp.formatting.Peek() {
 		// It may have already completed if fast; poll briefly for formatted result
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tester.Frame()
-		if !a.inspFormatting.Peek() && strings.Contains(a.inspEditor.Buffer.String(), "giant-cm") {
+		if !a.insp.formatting.Peek() && strings.Contains(a.insp.editor.Buffer.String(), "giant-cm") {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if a.inspFormatting.Peek() || !strings.Contains(a.inspEditor.Buffer.String(), "giant-cm") {
-		t.Fatalf("expected async large YAML formatting to complete cleanly, formatting=%v len=%d", a.inspFormatting.Peek(), len(a.inspEditor.Buffer.String()))
+	if a.insp.formatting.Peek() || !strings.Contains(a.insp.editor.Buffer.String(), "giant-cm") {
+		t.Fatalf("expected async large YAML formatting to complete cleanly, formatting=%v len=%d", a.insp.formatting.Peek(), len(a.insp.editor.Buffer.String()))
 	}
 
 	// Verify Preferences General tab renders Minimize to Tray, and Cluster tab renders Kubeconfig Sources
@@ -1007,7 +1007,7 @@ func TestNoContextOnboardingMultiContextSwitcherAndSlowLoading(t *testing.T) {
 	if a.ShouldHideOnClose() {
 		t.Fatalf("expected ShouldHideOnClose false when tray is not attached")
 	}
-	a.trayAttached.Store(true)
+	a.sysTray.attached.Store(true)
 	if !a.ShouldHideOnClose() {
 		t.Fatalf("expected ShouldHideOnClose true when opted in and tray attached")
 	}
@@ -1053,7 +1053,7 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 		Events:              []kube.EventItem{{Key: "ev-1", Type: "Warning", Reason: "BackOff", Namespace: "default", Object: "Pod/crash-pod", Count: 3, Message: "Back-off restarting", Timestamp: now, Age: "1m", RawJSON: `{"kind":"Event"}`}},
 	})
 	rels := []helm.ReleaseItem{{Name: "web", Namespace: "default", Revision: 2, Status: "deployed", Chart: "nginx-1.0.0", UpdatedAt: now, Age: "1h"}}
-	a.helmReleases.Set(&rels)
+	a.helmUI.releases.Set(&rels)
 	pfs := []kube.PortForwardItem{{ID: "pf-1", TargetKind: "Service", Namespace: "default", TargetName: "web", LocalPort: 8080, RemotePort: 80, Status: "Active", StartedAt: now}}
 	a.pf.items.Set(&pfs)
 
@@ -1164,7 +1164,7 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 	// 4. Pod Table + Pod Logs Inspector (RoleComplementary, RoleLog, labeled selects & search)
 	a.section.Set(sectionPods)
 	a.openInspector("Pod", "default", "crash-pod", `{"kind":"Pod"}`, []string{"app", "sidecar"}, 0)
-	a.inspTab.Set(podTabLogs)
+	a.insp.tab.Set(podTabLogs)
 	a.logs.text.Set("hello pod log\n")
 	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RoleTable, "Pods"); !ok {
@@ -1200,9 +1200,9 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 
 	// 5. Helm History & Diff Inspector (labeled hunk buttons, revision listbox, diff segmented controls)
 	a.openInspector("HelmRelease", "default", "web", "", nil, 0)
-	a.helmLoading.Set(false)
-	a.helmDiffRev.Set(1)
-	a.helmDetail.Set(&helm.ReleaseDetail{
+	a.helmUI.loading.Set(false)
+	a.helmUI.diffRev.Set(1)
+	a.helmUI.detail.Set(&helm.ReleaseDetail{
 		Name: "web", Namespace: "default", Revision: 2, Status: "deployed",
 		UserValuesYAML: "replicas: 2\n", ManifestYAML: "kind: Service\n",
 		History: []helm.RevisionItem{
@@ -1210,7 +1210,7 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 			{Revision: 1, Status: "superseded", Chart: "nginx-0.9.0", Description: "Install", UserValuesYAML: "replicas: 1\n"},
 		},
 	})
-	a.helmInspTab.Set(4)
+	a.helmUI.inspTab.Set(4)
 	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RoleButton, "Previous change hunk"); !ok {
 		t.Fatalf("expected descriptive accessible name on previous change hunk button")
@@ -1306,19 +1306,19 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 	a.openScaleModal("Deployment", "default", "web", 2)
 	tester.Frame()
 	assertNoUnlabeledControls("ScaleModal")
-	a.scaleOpen.Set(false)
+	a.dialogs.scale.open.Set(false)
 	a.openNewYAMLModal("apiVersion: v1\nkind: ConfigMap\n")
 	tester.Frame()
 	assertNoUnlabeledControls("YAMLEditModal")
-	a.yamlEditOpen.Set(false)
+	a.dialogs.yamlEdit.open.Set(false)
 	a.openInstallChartModal("bitnami/nginx", "18.0.0", "")
 	tester.Frame()
 	assertNoUnlabeledControls("HelmInstallModal")
-	a.helmModalOpen.Set(false)
+	a.dialogs.helmModal.open.Set(false)
 	a.openPasteKubeconfigModal()
 	tester.Frame()
 	assertNoUnlabeledControls("PasteKubeconfigModal")
-	a.kcPasteOpen.Set(false)
+	a.dialogs.kcPaste.open.Set(false)
 	tester.Frame()
 
 	// 8. OS Accessibility Preferences (HighContrast + TextScale) apply live to active theme
@@ -1403,8 +1403,8 @@ func TestInspectorResourceEventsTab(t *testing.T) {
 		t.Fatalf("click warning chip: %v", err)
 	}
 	tester.Frame()
-	if want := inspectorTabIndex(a.inspector.Peek(), tabKindEvents); a.inspTab.Peek() != want {
-		t.Fatalf("expected clicking warning chip to jump to Events tab (%d), got %d", want, a.inspTab.Peek())
+	if want := inspectorTabIndex(a.inspector.Peek(), tabKindEvents); a.insp.tab.Peek() != want {
+		t.Fatalf("expected clicking warning chip to jump to Events tab (%d), got %d", want, a.insp.tab.Peek())
 	}
 	if !tester.HasText("Back-off restarting container") || !tester.HasText("Container image already present") {
 		t.Fatalf("expected both Pod events in Events tab")
@@ -1417,23 +1417,23 @@ func TestInspectorResourceEventsTab(t *testing.T) {
 	}
 
 	// Filter Warnings only -> hides Normal event
-	a.inspEventsWarnOnly.Set(true)
+	a.insp.eventsWarnOnly.Set(true)
 	tester.Frame()
 	if !tester.HasText("Back-off restarting container") || tester.HasText("Container image already present") {
 		t.Fatalf("expected Warnings only toggle to hide Normal events")
 	}
-	a.inspEventsWarnOnly.Set(false)
-	a.inspEventsFilter.Set("no-match-xyz")
+	a.insp.eventsWarnOnly.Set(false)
+	a.insp.eventsFilter.Set("no-match-xyz")
 	tester.Frame()
 	if !tester.HasText("No events match the current filter.") {
 		t.Fatalf("expected filtered empty state on Events tab")
 	}
-	a.inspEventsFilter.Set("")
+	a.insp.eventsFilter.Set("")
 	tester.Frame()
 
 	// 2. Deployment inspector lazily fetches targeted resource events via fieldSelector API
 	a.openInspector("Deployment", "default", "api-server", `{"kind":"Deployment"}`, nil, 2)
-	a.inspTab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
+	a.insp.tab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tester.Frame()
@@ -1448,14 +1448,14 @@ func TestInspectorResourceEventsTab(t *testing.T) {
 
 	// 3. Cluster-scoped Node & shorthand PVC resources match their events cleanly
 	a.openInspector("Node", "", "worker-1", `{"kind":"Node"}`, nil, 0)
-	a.inspTab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
+	a.insp.tab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
 	tester.Frame()
 	if !tester.HasText("Node worker-1 is Ready") {
 		t.Fatalf("expected cluster-scoped Node event in Node inspector Events tab")
 	}
 
 	a.openInspector("PVC", "default", "pg-data", `{"kind":"PersistentVolumeClaim"}`, nil, 0)
-	a.inspTab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
+	a.insp.tab.Set(inspectorTabIndex(a.inspector.Peek(), tabKindEvents))
 	tester.Frame()
 	if !tester.HasText("Successfully provisioned volume") {
 		t.Fatalf("expected PersistentVolumeClaim event in PVC inspector Events tab")
@@ -1851,7 +1851,7 @@ func TestDoubleClickSmartFilterDrillDown(t *testing.T) {
 		},
 	})
 	rels := []helm.ReleaseItem{{Name: "api-rel", Namespace: "prod", Revision: 1, Status: "deployed", Chart: "api-1.0.0", UpdatedAt: now, Age: "1d"}}
-	a.helmReleases.Set(&rels)
+	a.helmUI.releases.Set(&rels)
 	a.section.Set(sectionDeployments)
 
 	tester := ui.NewTester(a.View, float32(DefaultWindowWidth), float32(DefaultWindowHeight))
@@ -2007,12 +2007,12 @@ func TestDoubleClickSmartFilterDrillDown(t *testing.T) {
 	}
 	tester.ClickCount(podRect.Center(), 1)
 	tester.Frame()
-	a.inspTab.Set(2) // Switch to YAML tab
+	a.insp.tab.Set(2) // Switch to YAML tab
 	tester.Frame()
 	dblClick(podRect.Center())
 	tester.Frame()
-	if !a.inspector.Peek().Open || a.inspTab.Peek() != 2 || a.search.Peek() != "" {
-		t.Fatalf("expected double-clicking a Pod to be a no-op without resetting Inspector tab, open=%v tab=%d search=%q", a.inspector.Peek().Open, a.inspTab.Peek(), a.search.Peek())
+	if !a.inspector.Peek().Open || a.insp.tab.Peek() != 2 || a.search.Peek() != "" {
+		t.Fatalf("expected double-clicking a Pod to be a no-op without resetting Inspector tab, open=%v tab=%d search=%q", a.inspector.Peek().Open, a.insp.tab.Peek(), a.search.Peek())
 	}
 
 	// 5. Long filter query clips strictly between search icon and Clear button (zero overlap)
@@ -2478,7 +2478,7 @@ func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
 	a.openInspector("Pod", "prod", "web-0", "", []string{"web"}, 0)
 	for range 30 {
 		tester.Frame()
-		if strings.Contains(a.inspEditor.Buffer.String(), "nginx:1.27") {
+		if strings.Contains(a.insp.editor.Buffer.String(), "nginx:1.27") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -2489,12 +2489,12 @@ func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
 	if got := podLogFetches.Load(); got != 0 {
 		t.Fatalf("expected 0 Pod log fetches while viewing YAML tab, got %d", got)
 	}
-	if !strings.Contains(a.inspEditor.Buffer.String(), "nginx:1.27") {
-		t.Fatalf("expected YAML editor to show fetched Pod manifest, got %q", a.inspEditor.Buffer.String())
+	if !strings.Contains(a.insp.editor.Buffer.String(), "nginx:1.27") {
+		t.Fatalf("expected YAML editor to show fetched Pod manifest, got %q", a.insp.editor.Buffer.String())
 	}
 
 	// 2. Switching to Pod Logs tab lazily loads Pod logs once into Ghostty logTerm
-	a.inspTab.Set(podTabLogs)
+	a.insp.tab.Set(podTabLogs)
 	for range 30 {
 		tester.Frame()
 		if strings.Contains(a.getPodLogsText(), "ready on :8080") {
@@ -2510,41 +2510,41 @@ func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
 	}
 
 	// 3. closeInspector must release editor buffers, logTerm, podLogs, and helmDetail
-	a.helmDetail.Set(&helm.ReleaseDetail{Name: "demo", Namespace: "prod", ManifestYAML: "kind: Service\n"})
-	a.helmEditor.Buffer.Reset("kind: Service\n")
-	a.helmDiffEditor.Old.Reset("old: 1\n")
-	a.helmDiffEditor.New.Reset("old: 2\n")
+	a.helmUI.detail.Set(&helm.ReleaseDetail{Name: "demo", Namespace: "prod", ManifestYAML: "kind: Service\n"})
+	a.helmUI.editor.Buffer.Reset("kind: Service\n")
+	a.helmUI.diffEditor.Old.Reset("old: 1\n")
+	a.helmUI.diffEditor.New.Reset("old: 2\n")
 	a.closeInspector()
 	tester.Frame()
 
-	if a.inspEditor.Buffer.String() != "" || a.helmEditor.Buffer.String() != "" ||
-		a.helmDiffEditor.Old.String() != "" || a.helmDiffEditor.New.String() != "" ||
-		a.logs.text.Peek() != "" || a.logs.termID.Peek() != 0 || a.helmDetail.Peek() != nil {
+	if a.insp.editor.Buffer.String() != "" || a.helmUI.editor.Buffer.String() != "" ||
+		a.helmUI.diffEditor.Old.String() != "" || a.helmUI.diffEditor.New.String() != "" ||
+		a.logs.text.Peek() != "" || a.logs.termID.Peek() != 0 || a.helmUI.detail.Peek() != nil {
 		t.Fatalf("expected closeInspector to clear retained buffers and state")
 	}
 
 	// 4. Closing YAML, Helm, and Kubeconfig Paste modals clears their editor buffers
 	a.openBuiltinYAMLModal("apiVersion: v1\nkind: ConfigMap\n")
 	tester.Frame()
-	a.yamlEditOpen.Set(false)
+	a.dialogs.yamlEdit.open.Set(false)
 	tester.Frame()
-	if a.yamlEditor.Buffer.String() != "" {
+	if a.dialogs.yamlEdit.editor.Buffer.String() != "" {
 		t.Fatalf("expected closing YAML modal to clear yamlEditor buffer")
 	}
 
 	a.openUpgradeReleaseModal("prod", "demo", "replicas: 3\n")
 	tester.Frame()
-	a.helmModalOpen.Set(false)
+	a.dialogs.helmModal.open.Set(false)
 	tester.Frame()
-	if a.helmValuesEditor.Buffer.String() != "" {
+	if a.dialogs.helmModal.valuesEditor.Buffer.String() != "" {
 		t.Fatalf("expected closing Helm modal to clear helmValuesEditor buffer")
 	}
 
 	a.openPasteKubeconfigModal()
 	tester.Frame()
-	a.kcPasteOpen.Set(false)
+	a.dialogs.kcPaste.open.Set(false)
 	tester.Frame()
-	if a.kubeconfigPasteEditor.Buffer.String() != "" {
+	if a.dialogs.kcPaste.editor.Buffer.String() != "" {
 		t.Fatalf("expected closing Kubeconfig Paste modal to clear kubeconfigPasteEditor buffer")
 	}
 
@@ -2578,7 +2578,7 @@ func TestPodShellRejectedWhenNotRunning(t *testing.T) {
 
 	// 1. Non-running pod: Shell tab shows unavailable warning & startPodExecSession rejects immediately
 	a.openInspector("Pod", "prod", "db-migrate-0", "", []string{"migrate"}, 0)
-	a.inspTab.Set(podTabShell)
+	a.insp.tab.Set(podTabShell)
 	tester.Frame()
 	if !tester.HasText("Unavailable") || !tester.HasText("pod is not running (status: Completed)") {
 		t.Fatalf("expected Pod Shell tab to show unavailable rejection for Completed pod")
@@ -2594,7 +2594,7 @@ func TestPodShellRejectedWhenNotRunning(t *testing.T) {
 
 	// 2. Running pod: Shell tab shows normal connect hint
 	a.openInspector("Pod", "prod", "web-0", "", []string{"web"}, 0)
-	a.inspTab.Set(podTabShell)
+	a.insp.tab.Set(podTabShell)
 	tester.Frame()
 	if !tester.HasText("Choose container & shell profile above, then click Connect Shell.") {
 		t.Fatalf("expected Running pod Shell tab to show normal connect hint")
@@ -2725,7 +2725,7 @@ func TestGhosttyPodLogsNormalizerAndSearch(t *testing.T) {
 	a := New(nil, nil)
 	a.autoRefresh.Set(false)
 	a.openInspector("Pod", "prod", "busy-0", `{"kind":"Pod"}`, []string{"app"}, 0)
-	a.inspTab.Set(podTabLogs)
+	a.insp.tab.Set(podTabLogs)
 
 	tester := ui.NewTester(a.View, 1280, 720)
 	defer tester.Close()
@@ -2841,21 +2841,21 @@ func TestResourceMutationsConfirmDialogsAndCopyHelpers(t *testing.T) {
 	// 1. Confirm Delete Resource, Cordon/Uncordon, Restart Workload, Delete CRD Instance
 	a.confirmDeleteResource("Pod", "prod", "web-0")
 	tester.Frame()
-	if !a.confirmOpen.Peek() || a.confirmData.OnConfirm == nil {
+	if !a.dialogs.confirm.open.Peek() || a.dialogs.confirm.data.OnConfirm == nil {
 		t.Fatalf("expected confirm dialog for Delete Pod")
 	}
-	a.confirmData.OnConfirm()
+	a.dialogs.confirm.data.OnConfirm()
 	waitForReq("DELETE /api/v1/namespaces/prod/pods/web-0")
 
 	a.confirmCordonNode("worker-1")
-	a.confirmData.OnConfirm()
+	a.dialogs.confirm.data.OnConfirm()
 	waitForReq("PATCH /api/v1/nodes/worker-1")
 
 	a.confirmUncordonNode("worker-1")
-	a.confirmData.OnConfirm()
+	a.dialogs.confirm.data.OnConfirm()
 
 	a.confirmRestartWorkload("Deployment", "prod", "api")
-	a.confirmData.OnConfirm()
+	a.dialogs.confirm.data.OnConfirm()
 	waitForReq("PATCH /apis/apps/v1/namespaces/prod/deployments/api")
 
 	crInst := kube.CRInstanceItem{
@@ -2863,7 +2863,7 @@ func TestResourceMutationsConfirmDialogsAndCopyHelpers(t *testing.T) {
 		Kind: "Widget", Scope: "Namespaced", Namespace: "prod", Name: "w1",
 	}
 	a.confirmDeleteCRDInstance(crInst)
-	a.confirmData.OnConfirm()
+	a.dialogs.confirm.data.OnConfirm()
 	waitForReq("DELETE /apis/example.io/v1/namespaces/prod/widgets/w1")
 
 	// 2. CronJob trigger & suspend
@@ -2879,17 +2879,17 @@ func TestResourceMutationsConfirmDialogsAndCopyHelpers(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tester.Frame()
-		if a.yamlEditOpen.Peek() && strings.Contains(a.yamlEditor.Buffer.String(), "web-svc") {
+		if a.dialogs.yamlEdit.open.Peek() && strings.Contains(a.dialogs.yamlEdit.editor.Buffer.String(), "web-svc") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !a.yamlEditOpen.Peek() {
+	if !a.dialogs.yamlEdit.open.Peek() {
 		t.Fatalf("expected Edit YAML modal to open after lazy fetch")
 	}
 	a.applyEditedYAML("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: applied-cm\n  namespace: prod\n")
 	waitForReq("PATCH /api/v1/namespaces/prod/configmaps/applied-cm")
-	a.yamlEditOpen.Set(false)
+	a.dialogs.yamlEdit.open.Set(false)
 	tester.Frame()
 
 	// 4. Lazy Port Forward modal
@@ -3046,7 +3046,7 @@ func TestMetricsViewsExtraResourcesAndSaveLogs(t *testing.T) {
 	}
 
 	a.openInspector("Pod", "prod", "web-0", `{"kind":"Pod","metadata":{"name":"web-0","namespace":"prod"}}`, []string{"web"}, 0)
-	a.inspTab.Set(podTabLogs)
+	a.insp.tab.Set(podTabLogs)
 	tester.Frame()
 	a.closeInspector()
 	tester.Frame()
@@ -3076,7 +3076,7 @@ func TestMetricsViewsExtraResourcesAndSaveLogs(t *testing.T) {
 	if !hasText("Certificate") {
 		t.Fatalf("expected kubernetes.io/tls Secret to dynamically show Certificate tab")
 	}
-	a.inspTab.Set(tlsCertTabIndex)
+	a.insp.tab.Set(tlsCertTabIndex)
 	tester.Frame()
 	if !hasText("ingress.example.com") || !hasText("ECDSA P-256 · ECDSA-SHA256") {
 		t.Fatalf("expected Certificate tab to display parsed Subject and Key Algorithm")
@@ -3152,57 +3152,57 @@ func TestConfigMapDataKeySelectorSyntaxAndCerts(t *testing.T) {
 
 	tester := ui.NewTester(a.View, 1280, 800)
 	a.openInspector("ConfigMap", "prod", "app-config", string(cmObj), nil, 0)
-	a.inspTab.Set(dataTabIndex)
+	a.insp.tab.Set(dataTabIndex)
 	tester.Frame()
 
 	// 1. First key alphabetically ("app.json") is auto-selected with JSON syntax highlighting
-	if got := a.cmSelectedKey.Peek(); got != "app.json" {
+	if got := a.insp.cmSelectedKey.Peek(); got != "app.json" {
 		t.Fatalf("expected initial key app.json, got %q", got)
 	}
-	if !strings.Contains(a.inspEditor.Buffer.String(), `"port":8080`) {
-		t.Fatalf("expected app.json content in editor, got %q", a.inspEditor.Buffer.String())
+	if !strings.Contains(a.insp.editor.Buffer.String(), `"port":8080`) {
+		t.Fatalf("expected app.json content in editor, got %q", a.insp.editor.Buffer.String())
 	}
-	if a.inspEditor.Buffer.Language() == nil {
+	if a.insp.editor.Buffer.Language() == nil {
 		t.Fatalf("expected JSON syntax highlighting language for app.json")
 	}
 
 	// 2. Switch to config.yaml -> YAML syntax highlighting
-	a.cmSelectedKey.Set("config.yaml")
+	a.insp.cmSelectedKey.Set("config.yaml")
 	tester.Frame()
-	if a.inspEditor.Buffer.Language() != langYAML {
+	if a.insp.editor.Buffer.Language() != langYAML {
 		t.Fatalf("expected YAML language for config.yaml")
 	}
-	if !strings.Contains(a.inspEditor.Buffer.String(), "host: 0.0.0.0") {
+	if !strings.Contains(a.insp.editor.Buffer.String(), "host: 0.0.0.0") {
 		t.Fatalf("expected config.yaml content in editor")
 	}
 
 	// 3. Switch to ca.crt -> best-effort X.509 certificate cards rendered by default
-	a.cmSelectedKey.Set("ca.crt")
-	a.cmCertViewMode.Set(0)
+	a.insp.cmSelectedKey.Set("ca.crt")
+	a.insp.cmCertViewMode.Set(0)
 	tester.Frame()
 	if !tester.HasText("cm-ca.internal") {
 		t.Fatalf("expected best-effort parsed X.509 certificate card for ca.crt")
 	}
 
 	// Toggle to Raw PEM -> shows raw PEM text in code editor
-	a.cmCertViewMode.Set(1)
+	a.insp.cmCertViewMode.Set(1)
 	tester.Frame()
-	if !strings.Contains(a.inspEditor.Buffer.String(), "BEGIN CERTIFICATE") {
+	if !strings.Contains(a.insp.editor.Buffer.String(), "BEGIN CERTIFICATE") {
 		t.Fatalf("expected raw PEM in editor when Raw PEM mode is selected")
 	}
 
 	// 4. Switch to not-a-cert.pem -> best-effort falls back silently to raw editor
-	a.cmSelectedKey.Set("not-a-cert.pem")
-	a.cmCertViewMode.Set(0)
+	a.insp.cmSelectedKey.Set("not-a-cert.pem")
+	a.insp.cmCertViewMode.Set(0)
 	tester.Frame()
-	if !strings.Contains(a.inspEditor.Buffer.String(), "plain text, not a certificate") {
+	if !strings.Contains(a.insp.editor.Buffer.String(), "plain text, not a certificate") {
 		t.Fatalf("expected silent fallback to raw editor for non-cert .pem key")
 	}
 
 	// 5. Switch to "All keys" sentinel -> shows combined formatted ConfigMap data and survives language switch
-	a.cmSelectedKey.Set(cmAllKeysSentinel)
+	a.insp.cmSelectedKey.Set(cmAllKeysSentinel)
 	tester.Frame()
-	if !strings.Contains(a.inspEditor.Buffer.String(), "app.json") || !strings.Contains(a.inspEditor.Buffer.String(), "config.yaml") {
+	if !strings.Contains(a.insp.editor.Buffer.String(), "app.json") || !strings.Contains(a.insp.editor.Buffer.String(), "config.yaml") {
 		t.Fatalf("expected All keys view to include multiple keys")
 	}
 	if !tester.HasText("All keys (4)") {
@@ -3224,9 +3224,9 @@ func TestConfigMapDataKeySelectorSyntaxAndCerts(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.openInspector("ConfigMap", "prod", "large-cm", string(bigCM), nil, 0)
-	a.inspTab.Set(dataTabIndex)
-	a.cmKeyPickerOpen.Set(true)
-	a.cmKeySearch.Set("099")
+	a.insp.tab.Set(dataTabIndex)
+	a.insp.cmKeyPickerOpen.Set(true)
+	a.insp.cmKeySearch.Set("099")
 	tester.Frame()
 	if !tester.HasText("service-099.yaml") {
 		t.Fatalf("expected searchable popover to match service-099.yaml among 120 keys")
@@ -3234,7 +3234,7 @@ func TestConfigMapDataKeySelectorSyntaxAndCerts(t *testing.T) {
 	if tester.HasText("service-001.yaml") {
 		t.Fatalf("expected non-matching key service-001.yaml to be filtered out")
 	}
-	a.cmKeyPickerOpen.Set(false)
+	a.insp.cmKeyPickerOpen.Set(false)
 
 	a.closeInspector()
 	tester.Frame()

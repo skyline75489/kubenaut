@@ -162,7 +162,7 @@ func TestLiveK3sCluster(t *testing.T) {
 	uiApp := New(client, helmClient)
 	uiApp.autoRefresh.Set(false)
 	uiApp.snapshot.Set(&snap)
-	uiApp.helmReleases.Set(&rels)
+	uiApp.helmUI.releases.Set(&rels)
 	uiTester := ui.NewTester(uiApp.View, 1280, 820)
 	defer uiTester.Close()
 	uiTester.Frame()

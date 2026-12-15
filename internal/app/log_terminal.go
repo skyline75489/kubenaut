@@ -307,9 +307,7 @@ func (a *App) savePodLogsToFile() {
 		return
 	}
 
-	a.trayMu.Lock()
-	win := a.mainWin
-	a.trayMu.Unlock()
+	win := a.sysTray.window()
 
 	fileName := defaultPodLogFilename(ins.Namespace, ins.Name, a.logs.container.Peek(), time.Now())
 	defaultPath := fileName

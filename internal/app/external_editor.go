@@ -9,10 +9,34 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/skyline75489/kubenaut/internal/brand"
 )
+
+type extEditState struct {
+	mu       sync.Mutex
+	sess     *externalEditorSession
+	open     *ui.Signal[bool]
+	title    *ui.Signal[string]
+	editor   *ui.Signal[string]
+	file     *ui.Signal[string]
+	modified *ui.Signal[bool]
+	err      *ui.Signal[string]
+}
+
+func newExtEditState() extEditState {
+	return extEditState{
+		open:     ui.NewSignal(false),
+		title:    ui.NewSignal(""),
+		editor:   ui.NewSignal(""),
+		file:     ui.NewSignal(""),
+		modified: ui.NewSignal(false),
+		err:      ui.NewSignal(""),
+	}
+}
 
 // ExternalEditorOption describes an available YAML editor (built-in, auto-detected, or custom).
 type ExternalEditorOption struct {
@@ -529,10 +553,10 @@ func (a *App) editorSelectOptions() []string {
 }
 
 func (a *App) closeExternalEditSession() {
-	a.extEditMu.Lock()
-	sess := a.extEditSess
-	a.extEditSess = nil
-	a.extEditMu.Unlock()
+	a.extEdit.mu.Lock()
+	sess := a.extEdit.sess
+	a.extEdit.sess = nil
+	a.extEdit.mu.Unlock()
 
 	if sess != nil {
 		if sess.CancelWatch != nil {
@@ -542,9 +566,9 @@ func (a *App) closeExternalEditSession() {
 			_ = os.Remove(sess.FilePath)
 		}
 	}
-	a.extEditOpen.Set(false)
-	a.extEditModified.Set(false)
-	a.extEditErr.Set("")
+	a.extEdit.open.Set(false)
+	a.extEdit.modified.Set(false)
+	a.extEdit.err.Set("")
 }
 
 // launchExternalEditor writes initialYAML to a temp .yaml file and opens it in opt.
@@ -639,7 +663,7 @@ func (a *App) launchExternalEditor(
 			if onFallback != nil {
 				a.postUI(func() {
 					onFallback(updatedYAML)
-					a.yamlEditErr.Set(err.Error())
+					a.dialogs.yamlEdit.err.Set(err.Error())
 				})
 			}
 			return
@@ -665,16 +689,16 @@ func (a *App) openExternalEditSessionDialog(
 		CancelWatch:  cancel,
 	}
 
-	a.extEditMu.Lock()
-	a.extEditSess = sess
-	a.extEditMu.Unlock()
+	a.extEdit.mu.Lock()
+	a.extEdit.sess = sess
+	a.extEdit.mu.Unlock()
 
-	a.extEditTitle.Set(title)
-	a.extEditEditor.Set(editorName)
-	a.extEditFile.Set(filePath)
-	a.extEditModified.Set(false)
-	a.extEditErr.Set("")
-	a.extEditOpen.Set(true)
+	a.extEdit.title.Set(title)
+	a.extEdit.editor.Set(editorName)
+	a.extEdit.file.Set(filePath)
+	a.extEdit.modified.Set(false)
+	a.extEdit.err.Set("")
+	a.extEdit.open.Set(true)
 
 	// Poll the temp file for saves so the dialog lights up as soon as the user hits Ctrl+S.
 	go func() {
@@ -694,11 +718,11 @@ func (a *App) openExternalEditSessionDialog(
 				if mod != lastMod {
 					lastMod = mod
 					a.postUI(func() {
-						a.extEditMu.Lock()
-						stillSame := a.extEditSess == sess
-						a.extEditMu.Unlock()
+						a.extEdit.mu.Lock()
+						stillSame := a.extEdit.sess == sess
+						a.extEdit.mu.Unlock()
 						if stillSame {
-							a.extEditModified.Set(mod)
+							a.extEdit.modified.Set(mod)
 						}
 					})
 				}

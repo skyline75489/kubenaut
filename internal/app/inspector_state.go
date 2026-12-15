@@ -3,10 +3,90 @@ package app
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/skyline75489/kubenaut/internal/kube"
 )
+
+type inspectorState struct {
+	Open          bool
+	Kind          string
+	APIVersion    string
+	Title         string
+	Namespace     string
+	Name          string
+	Containers    []string
+	RawJSON       string
+	Replicas      int
+	Suspended     bool
+	Unschedulable bool
+	SecretType    string
+	CRDTarget     *kube.CRDItem
+	CRInstance    *kube.CRInstanceItem
+	FallbackEvent *kube.EventItem
+}
+
+type inspectorUIState struct {
+	tab            *ui.Signal[int]
+	clean          *ui.Signal[bool]
+	wrap           *ui.Signal[bool]
+	filter         *ui.Signal[string]
+	filterOpen     *ui.Signal[bool]
+	actionsOpen    *ui.Signal[bool]
+	logOptsOpen    *ui.Signal[bool]
+	diffOptsOpen   *ui.Signal[bool]
+	formatting     *ui.Signal[bool]
+	formatSeq      atomic.Uint64
+	rawLoading     *ui.Signal[bool]
+	rawSeq         atomic.Uint64
+	events         *ui.Signal[*[]kube.EventItem]
+	eventsLoading  *ui.Signal[bool]
+	eventsErr      *ui.Signal[string]
+	eventsFilter   *ui.Signal[string]
+	eventsWarnOnly *ui.Signal[bool]
+	eventsSort     *ui.Signal[ui.SortOrder]
+	eventsSel      *ui.Signal[string]
+	eventsSeq      atomic.Uint64
+	eventsLoaded   string
+	editor         *editor.State
+	secretReveal   *ui.Signal[bool]
+	cmSelectedKey  *ui.Signal[string]
+	cmCertViewMode *ui.Signal[int]
+	cmKeyPickerOpen *ui.Signal[bool]
+	cmKeySearch    *ui.Signal[string]
+}
+
+func newInspectorUIState() inspectorUIState {
+	emptyEvts := []kube.EventItem{}
+	return inspectorUIState{
+		tab:             ui.NewSignal(0),
+		clean:           ui.NewSignal(true),
+		wrap:            ui.NewSignal(false),
+		filter:          ui.NewSignal(""),
+		filterOpen:      ui.NewSignal(false),
+		actionsOpen:     ui.NewSignal(false),
+		logOptsOpen:     ui.NewSignal(false),
+		diffOptsOpen:    ui.NewSignal(false),
+		formatting:      ui.NewSignal(false),
+		rawLoading:      ui.NewSignal(false),
+		events:          ui.NewSignal(&emptyEvts),
+		eventsLoading:   ui.NewSignal(false),
+		eventsErr:       ui.NewSignal(""),
+		eventsFilter:    ui.NewSignal(""),
+		eventsWarnOnly:  ui.NewSignal(false),
+		eventsSort:      ui.NewSignal(ui.SortOrder{Column: "age"}),
+		eventsSel:       ui.NewSignal(""),
+		editor:          newReadOnlyCodeEditor(langYAML, false),
+		secretReveal:    ui.NewSignal(false),
+		cmSelectedKey:   ui.NewSignal(""),
+		cmCertViewMode:  ui.NewSignal(0),
+		cmKeyPickerOpen: ui.NewSignal(false),
+		cmKeySearch:     ui.NewSignal(""),
+	}
+}
 
 // fetchStateRawJSON returns the full JSON document for the inspected resource,
 // reusing ins.RawJSON when already present, otherwise fetching from the API server.
@@ -52,31 +132,31 @@ func (a *App) loadInspectorRawJSON() {
 	}
 
 	gen := a.contextGen.Load()
-	seq := a.inspRawSeq.Add(1)
+	seq := a.insp.rawSeq.Add(1)
 	snapIns := *ins
-	a.inspRawLoading.Set(true)
+	a.insp.rawLoading.Set(true)
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		raw, err := a.fetchStateRawJSON(ctx, &snapIns)
 		a.postUI(func() {
-			if a.contextGen.Load() != gen || a.inspRawSeq.Load() != seq {
+			if a.contextGen.Load() != gen || a.insp.rawSeq.Load() != seq {
 				return
 			}
-			a.inspRawLoading.Set(false)
+			a.insp.rawLoading.Set(false)
 			cur := a.inspector.Peek()
 			if !cur.Open || cur.Kind != snapIns.Kind || cur.Namespace != snapIns.Namespace || cur.Name != snapIns.Name {
 				return
 			}
 			if err != nil {
-				syncEditorBuffer(a.inspEditor, "# Error loading resource manifest: "+err.Error()+"\n", nil, true)
+				syncEditorBuffer(a.insp.editor, "# Error loading resource manifest: "+err.Error()+"\n", nil, true)
 				return
 			}
 			if cur.RawJSON == raw {
 				return
 			}
-			prevKind := activeInspectorTabKind(cur, a.inspTab.Peek())
+			prevKind := activeInspectorTabKind(cur, a.insp.tab.Peek())
 			upd := *cur
 			upd.RawJSON = raw
 			if cur.Kind == "Node" {
@@ -86,8 +166,8 @@ func (a *App) loadInspectorRawJSON() {
 				upd.SecretType = kube.ExtractSecretType(raw)
 			}
 			a.inspector.Set(&upd)
-			if newIdx := inspectorTabIndex(&upd, prevKind); newIdx >= 0 && newIdx != a.inspTab.Peek() {
-				a.inspTab.Set(newIdx)
+			if newIdx := inspectorTabIndex(&upd, prevKind); newIdx >= 0 && newIdx != a.insp.tab.Peek() {
+				a.insp.tab.Set(newIdx)
 			}
 		})
 	}()
@@ -107,14 +187,14 @@ func (a *App) openEventInspector(ev kube.EventItem) {
 func (a *App) openInspectorState(st inspectorState) {
 	a.stopLogStream()
 	a.stopPodExecSession()
-	a.inspRawSeq.Add(1)
-	a.inspFormatSeq.Add(1)
-	a.helmDetailSeq.Add(1)
-	a.helmHistSeq.Add(1)
-	a.inspRawLoading.Set(false)
-	a.inspFormatting.Set(false)
-	a.helmHistLoading.Set(false)
-	a.helmHistLoaded = ""
+	a.insp.rawSeq.Add(1)
+	a.insp.formatSeq.Add(1)
+	a.helmUI.detailSeq.Add(1)
+	a.helmUI.histSeq.Add(1)
+	a.insp.rawLoading.Set(false)
+	a.insp.formatting.Set(false)
+	a.helmUI.histLoading.Set(false)
+	a.helmUI.histLoaded = ""
 
 	st.Open = true
 	if st.Kind == "Secret" && st.SecretType == "" && st.RawJSON != "" {
@@ -129,57 +209,57 @@ func (a *App) openInspectorState(st inspectorState) {
 	if st.Kind == "HelmRelease" {
 		a.syncWatchInspectedTarget("", "", "")
 		a.logs.text.Set("")
-		clearEditorBuffer(a.inspEditor, nil)
+		clearEditorBuffer(a.insp.editor, nil)
 	} else {
 		a.syncWatchInspectedTarget(st.Kind, st.Namespace, st.Name)
-		a.helmDetail.Set(nil)
-		clearEditorBuffer(a.helmEditor, nil)
-		clearDiffBuffers(a.helmDiffEditor)
+		a.helmUI.detail.Set(nil)
+		clearEditorBuffer(a.helmUI.editor, nil)
+		clearDiffBuffers(a.helmUI.diffEditor)
 		if st.Kind != "Pod" {
 			a.logs.text.Set("")
 		}
 		if st.RawJSON == "" {
-			clearEditorBuffer(a.inspEditor, nil)
+			clearEditorBuffer(a.insp.editor, nil)
 		}
 	}
 
-	a.inspFilter.Set("")
-	a.inspFilterOpen.Set(false)
-	a.inspActionsOpen.Set(false)
-	a.inspLogOptsOpen.Set(false)
-	a.inspDiffOptsOpen.Set(false)
-	a.inspEventsSeq.Add(1)
-	a.inspEventsLoaded = ""
+	a.insp.filter.Set("")
+	a.insp.filterOpen.Set(false)
+	a.insp.actionsOpen.Set(false)
+	a.insp.logOptsOpen.Set(false)
+	a.insp.diffOptsOpen.Set(false)
+	a.insp.eventsSeq.Add(1)
+	a.insp.eventsLoaded = ""
 	a.logs.loaded = ""
 	a.logs.find.Set("")
 	a.closeLogTerminal()
 	emptyEvts := []kube.EventItem{}
-	a.inspEvents.Set(&emptyEvts)
-	a.inspEventsLoading.Set(false)
-	a.inspEventsErr.Set("")
-	a.inspEventsFilter.Set("")
-	a.inspEventsWarnOnly.Set(false)
-	a.inspEventsSel.Set("")
-	a.inspTab.Set(0)
-	a.secretReveal.Set(false)
-	a.cmSelectedKey.Set("")
-	a.cmCertViewMode.Set(0)
-	a.cmKeyPickerOpen.Set(false)
-	a.cmKeySearch.Set("")
+	a.insp.events.Set(&emptyEvts)
+	a.insp.eventsLoading.Set(false)
+	a.insp.eventsErr.Set("")
+	a.insp.eventsFilter.Set("")
+	a.insp.eventsWarnOnly.Set(false)
+	a.insp.eventsSel.Set("")
+	a.insp.tab.Set(0)
+	a.insp.secretReveal.Set(false)
+	a.insp.cmSelectedKey.Set("")
+	a.insp.cmCertViewMode.Set(0)
+	a.insp.cmKeyPickerOpen.Set(false)
+	a.insp.cmKeySearch.Set("")
 	firstCtr := ""
 	if len(st.Containers) > 0 {
 		firstCtr = st.Containers[0]
 	}
 	a.logs.container.Set(firstCtr)
 	a.logs.prev.Set(false)
-	a.inspEditor.ScrollTo(0)
-	a.helmEditor.ScrollTo(0)
-	a.helmDiffHunkIdx.Set(0)
+	a.insp.editor.ScrollTo(0)
+	a.helmUI.editor.ScrollTo(0)
+	a.helmUI.diffHunkIdx.Set(0)
 	a.inspector.Set(&st)
 	a.announce(a.tf("a11y.inspectorOpened", st.Title))
 
 	if st.Kind == "HelmRelease" {
-		a.helmInspTab.Set(0)
+		a.helmUI.inspTab.Set(0)
 		a.loadHelmDetail(st.Namespace, st.Name)
 	} else if st.RawJSON == "" {
 		a.loadInspectorRawJSON()
@@ -204,47 +284,47 @@ func (a *App) clearTableSelections() {
 func (a *App) closeInspector() {
 	a.stopLogStream()
 	a.stopPodExecSession()
-	a.inspRawSeq.Add(1)
-	a.inspFormatSeq.Add(1)
-	a.helmDetailSeq.Add(1)
-	a.helmHistSeq.Add(1)
-	a.inspEventsSeq.Add(1)
+	a.insp.rawSeq.Add(1)
+	a.insp.formatSeq.Add(1)
+	a.helmUI.detailSeq.Add(1)
+	a.helmUI.histSeq.Add(1)
+	a.insp.eventsSeq.Add(1)
 	a.syncWatchInspectedTarget("", "", "")
 	wasOpen := a.inspector.Peek().Open
 	if wasOpen {
 		a.inspector.Set(&inspectorState{})
 	}
-	a.inspRawLoading.Set(false)
-	a.inspFormatting.Set(false)
-	a.helmLoading.Set(false)
-	a.helmHistLoading.Set(false)
-	a.helmHistLoaded = ""
+	a.insp.rawLoading.Set(false)
+	a.insp.formatting.Set(false)
+	a.helmUI.loading.Set(false)
+	a.helmUI.histLoading.Set(false)
+	a.helmUI.histLoaded = ""
 	a.logs.text.Set("")
 	a.logs.loaded = ""
 	a.logs.find.Set("")
 	a.closeLogTerminal()
-	a.helmDetail.Set(nil)
-	clearEditorBuffer(a.inspEditor, nil)
-	clearEditorBuffer(a.helmEditor, nil)
-	clearDiffBuffers(a.helmDiffEditor)
+	a.helmUI.detail.Set(nil)
+	clearEditorBuffer(a.insp.editor, nil)
+	clearEditorBuffer(a.helmUI.editor, nil)
+	clearDiffBuffers(a.helmUI.diffEditor)
 	if wasOpen {
-		a.inspFilterOpen.Set(false)
-		a.inspActionsOpen.Set(false)
-		a.inspLogOptsOpen.Set(false)
-		a.inspDiffOptsOpen.Set(false)
-		a.inspEventsLoaded = ""
+		a.insp.filterOpen.Set(false)
+		a.insp.actionsOpen.Set(false)
+		a.insp.logOptsOpen.Set(false)
+		a.insp.diffOptsOpen.Set(false)
+		a.insp.eventsLoaded = ""
 		emptyEvts := []kube.EventItem{}
-		a.inspEvents.Set(&emptyEvts)
-		a.inspEventsLoading.Set(false)
-		a.inspEventsErr.Set("")
-		a.inspEventsFilter.Set("")
-		a.inspEventsWarnOnly.Set(false)
-		a.inspEventsSel.Set("")
-		a.secretReveal.Set(false)
-		a.cmSelectedKey.Set("")
-		a.cmCertViewMode.Set(0)
-		a.cmKeyPickerOpen.Set(false)
-		a.cmKeySearch.Set("")
+		a.insp.events.Set(&emptyEvts)
+		a.insp.eventsLoading.Set(false)
+		a.insp.eventsErr.Set("")
+		a.insp.eventsFilter.Set("")
+		a.insp.eventsWarnOnly.Set(false)
+		a.insp.eventsSel.Set("")
+		a.insp.secretReveal.Set(false)
+		a.insp.cmSelectedKey.Set("")
+		a.insp.cmCertViewMode.Set(0)
+		a.insp.cmKeyPickerOpen.Set(false)
+		a.insp.cmKeySearch.Set("")
 		a.clearTableSelections()
 		a.announce(a.t("a11y.inspectorClosed"))
 	}
@@ -259,29 +339,29 @@ func (a *App) loadInspectorEvents() {
 		return
 	}
 	resKey := ins.Kind + "|" + ins.Namespace + "|" + ins.Name
-	a.inspEventsLoaded = resKey
-	seq := a.inspEventsSeq.Add(1)
+	a.insp.eventsLoaded = resKey
+	seq := a.insp.eventsSeq.Add(1)
 	gen := a.contextGen.Load()
 	cli := a.client
 	kind, ns, name := ins.Kind, ins.Namespace, ins.Name
 
-	a.inspEventsLoading.Set(true)
-	a.inspEventsErr.Set("")
+	a.insp.eventsLoading.Set(true)
+	a.insp.eventsErr.Set("")
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		evts, err := cli.FetchResourceEvents(ctx, kind, ns, name)
 		a.postUI(func() {
-			if a.contextGen.Load() != gen || a.inspEventsSeq.Load() != seq {
+			if a.contextGen.Load() != gen || a.insp.eventsSeq.Load() != seq {
 				return
 			}
-			a.inspEventsLoading.Set(false)
+			a.insp.eventsLoading.Set(false)
 			if err != nil {
-				a.inspEventsErr.Set(err.Error())
+				a.insp.eventsErr.Set(err.Error())
 				return
 			}
-			a.inspEvents.Set(&evts)
+			a.insp.events.Set(&evts)
 		})
 	}()
 }

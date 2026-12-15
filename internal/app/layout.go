@@ -52,8 +52,8 @@ func (a *App) View() {
 		if isAllNamespaces(a.namespace.Peek()) {
 			a.namespace.Set(a.t("ns.all"))
 		}
-		if isAllRepos(a.helmRepoFilter.Peek()) {
-			a.helmRepoFilter.Set(a.t("helm.repos.all"))
+		if isAllRepos(a.helmUI.repoFilter.Peek()) {
+			a.helmUI.repoFilter.Set(a.t("helm.repos.all"))
 		}
 		if isAllRouteTypes(a.gwRouteKind.Peek()) {
 			a.gwRouteKind.Set(a.t("gw.routes.all"))
@@ -84,10 +84,10 @@ func (a *App) View() {
 		_ = a.termFontSize.Get()
 		_ = a.externalEditor.Get()
 		_ = a.customEditorCmd.Get()
-		_ = a.inspWrap.Get()
-		_ = a.inspClean.Get()
-		_ = a.helmDiffLayout.Get()
-		_ = a.helmDiffExpand.Get()
+		_ = a.insp.wrap.Get()
+		_ = a.insp.clean.Get()
+		_ = a.helmUI.diffLayout.Get()
+		_ = a.helmUI.diffExpand.Get()
 		_ = a.exec.shell.Get()
 		_ = a.autoRefresh.Get()
 		_ = a.restoreLastCtx.Get()
@@ -126,7 +126,7 @@ func (a *App) View() {
 	})
 
 	// Clean up temp file & watcher if External Editor dialog is dismissed via Escape/backdrop.
-	ui.Watch(a.extEditOpen.Get, func(open, prev bool) {
+	ui.Watch(a.extEdit.open.Get, func(open, prev bool) {
 		if prev && !open {
 			a.closeExternalEditSession()
 		}
@@ -137,7 +137,7 @@ func (a *App) View() {
 		if a.section.Get() != sectionHelmRepos {
 			return ""
 		}
-		return a.helmRepoFilter.Get() + "|" + a.helmChartQuery.Get()
+		return a.helmUI.repoFilter.Get() + "|" + a.helmUI.chartQuery.Get()
 	}, func(k, _ string) {
 		if k != "" {
 			a.reloadHelmRepos()
@@ -167,18 +167,18 @@ func (a *App) View() {
 		})
 
 		// Confirmation Dialog
-		ui.Show(a.confirmOpen, func() {
+		ui.Show(a.dialogs.confirm.open, func() {
 			ui.AlertDialog(
-				a.confirmOpen,
-				func() string { return a.confirmData.Title },
-				func() string { return a.confirmData.Message },
+				a.dialogs.confirm.open,
+				func() string { return a.dialogs.confirm.data.Title },
+				func() string { return a.dialogs.confirm.data.Message },
 				ui.AlertButton{Label: a.t("common.cancel")},
 				ui.AlertButton{
-					Label:       a.confirmData.ActionLabel,
-					Destructive: a.confirmData.Destructive,
+					Label:       a.dialogs.confirm.data.ActionLabel,
+					Destructive: a.dialogs.confirm.data.Destructive,
 					OnClick: func() {
-						if a.confirmData.OnConfirm != nil {
-							a.confirmData.OnConfirm()
+						if a.dialogs.confirm.data.OnConfirm != nil {
+							a.dialogs.confirm.data.OnConfirm()
 						}
 					},
 				},
@@ -747,7 +747,7 @@ func (a *App) sidebarView() {
 
 						ui.Text(a.t("nav.group.helm")).Role(ui.RoleHeading).Level(2).Style(s.Of(stHeadTxt, s.Padding(10, 10, 2, 10)))
 						navBtn(sectionHelmReleases, a.t("nav.helmReleases"), func() int {
-							rels := *a.helmReleases.Get()
+							rels := *a.helmUI.releases.Get()
 							sn := a.snapshot.Get()
 							idx := a.filterIndex(sn)
 							if !idx.q.HasScope() {
@@ -1044,7 +1044,7 @@ func (a *App) mainSectionHost() {
 
 func (a *App) focusFind() {
 	ins := a.inspector.Peek()
-	if ins.Open && ins.Kind == "Pod" && a.inspTab.Peek() == podTabLogs && a.logs.findEl.Valid() {
+	if ins.Open && ins.Kind == "Pod" && a.insp.tab.Peek() == podTabLogs && a.logs.findEl.Valid() {
 		a.logs.findEl.Focus()
 		return
 	}

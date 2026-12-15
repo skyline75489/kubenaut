@@ -55,7 +55,7 @@ func (a *App) inspectorTLSCertTab() {
 		return a != nil && b != nil && a.raw == b.raw && a.err == b.err && len(a.certs) == len(b.certs)
 	})
 
-	ui.Show(func() bool { return a.inspRawLoading.Get() && a.inspector.Get().RawJSON == "" }, func() {
+	ui.Show(func() bool { return a.insp.rawLoading.Get() && a.inspector.Get().RawJSON == "" }, func() {
 		ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 			ui.Spinner().Label(a.t("loading.formatting")).Style(s.Size(20, 20))
 			ui.Text(a.t("loading.formatting")).Style(stMuted)

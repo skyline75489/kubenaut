@@ -67,15 +67,15 @@ func (a *App) applyEditorFontSize(size float32) {
 	if size < 10 {
 		size = 12.5
 	}
-	for _, st := range []*editor.State{a.inspEditor, a.helmEditor, a.yamlEditor, a.helmValuesEditor, a.kubeconfigPasteEditor} {
+	for _, st := range []*editor.State{a.insp.editor, a.helmUI.editor, a.dialogs.yamlEdit.editor, a.dialogs.helmModal.valuesEditor, a.dialogs.kcPaste.editor} {
 		if st != nil && st.Font.Size != size {
 			st.Font.Size = size
 			st.Refresh()
 		}
 	}
-	if a.helmDiffEditor != nil && a.helmDiffEditor.Font.Size != size {
-		a.helmDiffEditor.Font.Size = size
-		a.helmDiffEditor.Refresh()
+	if a.helmUI.diffEditor != nil && a.helmUI.diffEditor.Font.Size != size {
+		a.helmUI.diffEditor.Font.Size = size
+		a.helmUI.diffEditor.Refresh()
 	}
 }
 
@@ -86,17 +86,17 @@ func (a *App) syncEditorThemesOnly(dark bool) {
 		edTheme = bundle.darkEd
 	}
 	size := float32(a.editorFontSize.Peek())
-	for _, st := range []*editor.State{a.inspEditor, a.helmEditor, a.yamlEditor, a.helmValuesEditor, a.kubeconfigPasteEditor} {
+	for _, st := range []*editor.State{a.insp.editor, a.helmUI.editor, a.dialogs.yamlEdit.editor, a.dialogs.helmModal.valuesEditor, a.dialogs.kcPaste.editor} {
 		if st != nil {
 			st.Theme = edTheme
 			st.Font.Size = size
 			st.Refresh()
 		}
 	}
-	if a.helmDiffEditor != nil {
-		a.helmDiffEditor.Theme = edTheme
-		a.helmDiffEditor.Font.Size = size
-		a.helmDiffEditor.Refresh()
+	if a.helmUI.diffEditor != nil {
+		a.helmUI.diffEditor.Theme = edTheme
+		a.helmUI.diffEditor.Font.Size = size
+		a.helmUI.diffEditor.Refresh()
 	}
 }
 

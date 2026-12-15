@@ -33,7 +33,7 @@ func (a *App) helmReleasesView() {
 	itemsFn := memoViewItems(func() (helmRelKey, func() []helm.ReleaseItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		relsPtr := a.helmReleases.Get()
+		relsPtr := a.helmUI.releases.Get()
 		ord := a.tables.helmReleases.sort.Get()
 		k := helmRelKey{rels: relsPtr, ns: idx.ns, raw: idx.raw, ord: ord}
 		return k, func() []helm.ReleaseItem {
@@ -72,7 +72,7 @@ func (a *App) helmReleasesView() {
 
 	sectionHeader(sectionHelmReleases, a.t("sec.helmReleases"),
 		func() int { return len(itemsFn()) },
-		func() int { return len(*a.helmReleases.Get()) },
+		func() int { return len(*a.helmUI.releases.Get()) },
 		func() {
 			ui.Button(a.t("btn.browseChartRepos")).OnClick(func() {
 				a.selectSection(sectionHelmRepos)
@@ -83,8 +83,8 @@ func (a *App) helmReleasesView() {
 		},
 	)
 
-	ui.Show(func() bool { return a.helmErr.Get() != "" }, func() {
-		ui.Text(func() string { return a.tf("warn.helm", a.helmErr.Get()) }).
+	ui.Show(func() bool { return a.helmUI.err.Get() != "" }, func() {
+		ui.Text(func() string { return a.tf("warn.helm", a.helmUI.err.Get()) }).
 			Role(ui.RoleAlert).
 			Style(s.TextColor(s.Palette.Warning), s.FontSize(12))
 	})
@@ -94,7 +94,7 @@ func (a *App) helmReleasesView() {
 			return
 		}
 		selNS, selName, _ := strings.Cut(sel, "/")
-		for _, r := range *a.helmReleases.Peek() {
+		for _, r := range *a.helmUI.releases.Peek() {
 			if r.Namespace == selNS && r.Name == selName {
 				a.openInspector("HelmRelease", r.Namespace, r.Name, "", nil, 0)
 				break
@@ -165,7 +165,7 @@ func (a *App) helmReleasesView() {
 		}).Style(s.Width(s.Fill), s.Grow(1))
 		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.helmReleases.sel)
 	}, func() {
-		ui.Show(a.helmListLoading.Get, func() {
+		ui.Show(a.helmUI.listLoading.Get, func() {
 			ui.Column().Role(ui.RoleStatus).Busy(true).Style(
 				s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center),
 				s.Padding(28), s.Gap(10), s.Radius(8),
@@ -184,7 +184,7 @@ func (a *App) helmReleasesView() {
 
 func (a *App) helmReposView() {
 	sectionHeader(sectionHelmRepos, a.t("sec.helmRepos"),
-		func() int { return len(*a.helmCharts.Get()) },
+		func() int { return len(*a.helmUI.charts.Get()) },
 		nil,
 		func() {
 			ui.MenuButton(a.t("btn.quickAddRepo"), func(m *ui.Menu) {
@@ -197,25 +197,25 @@ func (a *App) helmReposView() {
 				for _, pr := range presets {
 					p := pr
 					m.Item(p.name + " (" + p.url + ")").OnClick(func() {
-						a.newRepoName.Set(p.name)
-						a.newRepoURL.Set(p.url)
+						a.helmUI.newRepoName.Set(p.name)
+						a.helmUI.newRepoURL.Set(p.url)
 					})
 				}
 			})
 			ui.Button(func() string {
-				if a.helmRepoLoading.Get() {
+				if a.helmUI.repoLoading.Get() {
 					return a.t("btn.updatingIndexes")
 				}
 				return a.t("btn.updateAllIndexes")
-			}).Disabled(a.helmRepoLoading).OnClick(func() {
+			}).Disabled(a.helmUI.repoLoading).OnClick(func() {
 				if a.helm == nil {
 					return
 				}
-				a.helmRepoLoading.Set(true)
+				a.helmUI.repoLoading.Set(true)
 				go func() {
 					err := a.helm.UpdateAllRepos()
 					a.postUI(func() {
-						a.helmRepoLoading.Set(false)
+						a.helmUI.repoLoading.Set(false)
 						if err != nil {
 							a.toast("Repo update error: " + err.Error())
 						} else {
@@ -233,29 +233,29 @@ func (a *App) helmReposView() {
 
 	ui.Row().Role(ui.RoleForm).Label(a.t("helm.addRepo")).Style(stPanelCard, s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text(a.t("helm.addRepo")).Style(s.FontWeight(s.Semibold), s.FontSize(12))
-		ui.TextInput(a.newRepoName).Placeholder(a.t("helm.repoNamePh")).Label(a.t("a11y.repoName")).Style(s.Width(160))
-		ui.TextInput(a.newRepoURL).Placeholder(a.t("helm.repoURLPh")).Label(a.t("a11y.repoURL")).Style(s.Grow(1))
-		ui.PrimaryButton(a.t("helm.addFetchIndex")).Disabled(a.helmRepoLoading).OnClick(func() {
+		ui.TextInput(a.helmUI.newRepoName).Placeholder(a.t("helm.repoNamePh")).Label(a.t("a11y.repoName")).Style(s.Width(160))
+		ui.TextInput(a.helmUI.newRepoURL).Placeholder(a.t("helm.repoURLPh")).Label(a.t("a11y.repoURL")).Style(s.Grow(1))
+		ui.PrimaryButton(a.t("helm.addFetchIndex")).Disabled(a.helmUI.repoLoading).OnClick(func() {
 			if a.helm == nil {
 				return
 			}
-			name := strings.TrimSpace(a.newRepoName.Peek())
-			repoURL := strings.TrimSpace(a.newRepoURL.Peek())
+			name := strings.TrimSpace(a.helmUI.newRepoName.Peek())
+			repoURL := strings.TrimSpace(a.helmUI.newRepoURL.Peek())
 			if name == "" || repoURL == "" {
 				a.toast("Enter both repository name and URL")
 				return
 			}
-			a.helmRepoLoading.Set(true)
+			a.helmUI.repoLoading.Set(true)
 			go func() {
 				err := a.helm.AddOrUpdateRepo(name, repoURL)
 				a.postUI(func() {
-					a.helmRepoLoading.Set(false)
+					a.helmUI.repoLoading.Set(false)
 					if err != nil {
 						a.toast("Add repo failed: " + err.Error())
 						return
 					}
-					a.newRepoName.Set("")
-					a.newRepoURL.Set("")
+					a.helmUI.newRepoName.Set("")
+					a.helmUI.newRepoURL.Set("")
 					a.toast(a.tf("toast.helmRepoAdded", name))
 					a.reloadHelmRepos()
 				})
@@ -264,22 +264,22 @@ func (a *App) helmReposView() {
 	})
 
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-		ui.Select(a.helmRepoFilter, func() []string {
+		ui.Select(a.helmUI.repoFilter, func() []string {
 			opts := []string{a.t("helm.repos.all")}
-			for _, rp := range *a.helmRepos.Get() {
+			for _, rp := range *a.helmUI.repos.Get() {
 				opts = append(opts, rp.Name)
 			}
 			return opts
 		}).Label(a.t("a11y.repoFilter")).Style(s.Width(190))
 
-		a.searchField(a.helmChartQuery, a.t("helm.searchChartsPh"), a.t("a11y.searchCharts"), s.Width(280))
+		a.searchField(a.helmUI.chartQuery, a.t("helm.searchChartsPh"), a.t("a11y.searchCharts"), s.Width(280))
 
 		ui.Button(a.t("helm.installSelected")).
 			Disabled(func() bool { return a.tables.helmCharts.sel.Get() == "" }).
 			OnClick(func() {
 				sel := a.tables.helmCharts.sel.Peek()
 				ver := ""
-				for _, ch := range *a.helmCharts.Peek() {
+				for _, ch := range *a.helmUI.charts.Peek() {
 					if ch.Ref == sel {
 						ver = ch.Version
 						break
@@ -291,8 +291,8 @@ func (a *App) helmReposView() {
 			})
 
 		ui.Spacer()
-		ui.For(func() []helm.RepoItem { return *a.helmRepos.Get() }, func(r helm.RepoItem) string { return r.Name }, func(r helm.RepoItem) {
-			filterRepo := func() { a.helmRepoFilter.Set(r.Name) }
+		ui.For(func() []helm.RepoItem { return *a.helmUI.repos.Get() }, func(r helm.RepoItem) string { return r.Name }, func(r helm.RepoItem) {
+			filterRepo := func() { a.helmUI.repoFilter.Set(r.Name) }
 			ui.Row().
 				Role(ui.RoleButton).
 				Focusable().
@@ -306,8 +306,8 @@ func (a *App) helmReposView() {
 					m.Separator()
 					m.Item(a.t("menu.removeRepo")).Danger().OnClick(func() {
 						_ = a.helm.RemoveRepo(r.Name)
-						if a.helmRepoFilter.Peek() == r.Name {
-							a.helmRepoFilter.Set(a.t("helm.repos.all"))
+						if a.helmUI.repoFilter.Peek() == r.Name {
+							a.helmUI.repoFilter.Set(a.t("helm.repos.all"))
 						}
 						a.toast(a.tf("toast.helmRepoRemoved", r.Name))
 						a.reloadHelmRepos()
@@ -331,7 +331,7 @@ func (a *App) helmReposView() {
 		ord ui.SortOrder
 	}
 	chartItemsFn := memoViewItems(func() (chartKey, func() []helm.ChartItem) {
-		ptr := a.helmCharts.Get()
+		ptr := a.helmUI.charts.Get()
 		ord := a.tables.helmCharts.sort.Get()
 		return chartKey{ptr: ptr, ord: ord}, func() []helm.ChartItem {
 			src := *ptr
@@ -355,7 +355,7 @@ func (a *App) helmReposView() {
 		}
 	})
 
-	ui.Show(func() bool { return len(*a.helmCharts.Get()) > 0 }, func() {
+	ui.Show(func() bool { return len(*a.helmUI.charts.Get()) > 0 }, func() {
 		keyFn := func(ch helm.ChartItem) string { return ch.Ref }
 		tb := ui.Table(chartItemsFn, keyFn, cols, func(ch helm.ChartItem, col int) {
 			switch col {

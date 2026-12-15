@@ -89,7 +89,7 @@ func (a *App) inspectorPodContainersTab() {
 		baseCols[6], baseCols[7],
 	}
 
-	ui.Show(func() bool { return a.inspRawLoading.Get() && a.inspector.Get().RawJSON == "" }, func() {
+	ui.Show(func() bool { return a.insp.rawLoading.Get() && a.inspector.Get().RawJSON == "" }, func() {
 		ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 			ui.Spinner().Label(a.t("loading.formatting")).Style(s.Size(20, 20))
 			ui.Text(a.t("loading.formatting")).Style(stMuted)
@@ -191,7 +191,7 @@ func (a *App) inspectorPodContainersTab() {
 				}).RoundRows().CellMenu(func(m *ui.Menu, c kube.PodContainerInfo, _ int) {
 					m.Item(a.t("menu.viewLogs")).OnClick(func() {
 						a.logs.container.Set(c.Name)
-						a.inspTab.Set(podTabLogs)
+						a.insp.tab.Set(podTabLogs)
 						a.loadPodLogs()
 					})
 					m.Separator()

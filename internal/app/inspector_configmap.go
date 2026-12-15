@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// cmAllKeysSentinel is an internal non-localized sentinel stored in a.cmSelectedKey
+// cmAllKeysSentinel is an internal non-localized sentinel stored in a.insp.cmSelectedKey
 // when the user chooses to view all ConfigMap keys together. Storing a sentinel
 // instead of the localized "All keys (N)" string ensures language switches and
 // live Watch key-count changes never lose the user's selection.
@@ -53,12 +53,12 @@ func (a *App) newCMInspectorState() *cmInspectorState {
 	ui.Effect(func() {
 		entries := st.entriesMemo.Get().entries
 		if len(entries) == 0 {
-			if a.cmSelectedKey.Peek() != "" {
-				a.cmSelectedKey.Set("")
+			if a.insp.cmSelectedKey.Peek() != "" {
+				a.insp.cmSelectedKey.Set("")
 			}
 			return
 		}
-		cur := a.cmSelectedKey.Peek()
+		cur := a.insp.cmSelectedKey.Peek()
 		if cur == cmAllKeysSentinel && len(entries) > 1 {
 			return
 		}
@@ -67,13 +67,13 @@ func (a *App) newCMInspectorState() *cmInspectorState {
 				return
 			}
 		}
-		a.cmSelectedKey.Set(entries[0].Key)
-		a.cmCertViewMode.Set(0)
+		a.insp.cmSelectedKey.Set(entries[0].Key)
+		a.insp.cmCertViewMode.Set(0)
 	})
 
 	st.certsMemo = ui.NewMemoFunc(func() *cmCertSnap {
 		ins := a.inspector.Get()
-		if !ins.Open || ins.Kind != "ConfigMap" || activeInspectorTabKind(ins, a.inspTab.Get()) != tabKindData {
+		if !ins.Open || ins.Kind != "ConfigMap" || activeInspectorTabKind(ins, a.insp.tab.Get()) != tabKindData {
 			return &cmCertSnap{}
 		}
 		entry := st.activeEntry()
@@ -98,7 +98,7 @@ func (st *cmInspectorState) activeEntry() *kube.ConfigMapEntry {
 	if len(entries) == 0 {
 		return nil
 	}
-	sel := st.a.cmSelectedKey.Get()
+	sel := st.a.insp.cmSelectedKey.Get()
 	if len(entries) > 1 && sel == cmAllKeysSentinel {
 		return nil
 	}
@@ -112,15 +112,15 @@ func (st *cmInspectorState) activeEntry() *kube.ConfigMapEntry {
 
 func (st *cmInspectorState) isCertCardView() bool {
 	ins := st.a.inspector.Get()
-	if !ins.Open || ins.Kind != "ConfigMap" || activeInspectorTabKind(ins, st.a.inspTab.Get()) != tabKindData {
+	if !ins.Open || ins.Kind != "ConfigMap" || activeInspectorTabKind(ins, st.a.insp.tab.Get()) != tabKindData {
 		return false
 	}
-	return len(st.certsMemo.Get().certs) > 0 && st.a.cmCertViewMode.Get() == 0
+	return len(st.certsMemo.Get().certs) > 0 && st.a.insp.cmCertViewMode.Get() == 0
 }
 
 func (st *cmInspectorState) displayLabel() string {
 	entries := st.entriesMemo.Get().entries
-	sel := st.a.cmSelectedKey.Get()
+	sel := st.a.insp.cmSelectedKey.Get()
 	if sel == cmAllKeysSentinel {
 		return st.a.tf("insp.cm.allKeys", len(entries))
 	}
@@ -130,16 +130,16 @@ func (st *cmInspectorState) displayLabel() string {
 func (a *App) inspectorConfigMapBar(cm *cmInspectorState) {
 	ui.Show(func() bool {
 		ins := a.inspector.Get()
-		return ins.Kind == "ConfigMap" && activeInspectorTabKind(ins, a.inspTab.Get()) == tabKindData && len(cm.entriesMemo.Get().entries) > 0
+		return ins.Kind == "ConfigMap" && activeInspectorTabKind(ins, a.insp.tab.Get()) == tabKindData && len(cm.entriesMemo.Get().entries) > 0
 	}, func() {
 		ui.Row().Style(stInspSubBar).Children(func() {
 			ui.Text(a.t("insp.cm.key")).Style(stSmallMute, s.NoShrink(true))
 
 			selectCMKey := func(k string) {
-				a.cmSelectedKey.Set(k)
-				a.cmCertViewMode.Set(0)
-				a.cmKeyPickerOpen.Set(false)
-				a.inspEditor.ScrollTo(0)
+				a.insp.cmSelectedKey.Set(k)
+				a.insp.cmCertViewMode.Set(0)
+				a.insp.cmKeyPickerOpen.Set(false)
+				a.insp.editor.ScrollTo(0)
 			}
 
 			keyAnchor := ui.Button("").
@@ -147,14 +147,14 @@ func (a *App) inspectorConfigMapBar(cm *cmInspectorState) {
 					return a.t("a11y.cmKeySelect") + ": " + cm.displayLabel()
 				}).
 				HasPopup(ui.PopupListBox).
-				Expanded(a.cmKeyPickerOpen).
+				Expanded(a.insp.cmKeyPickerOpen).
 				Style(s.MinWidth(140), s.MaxWidth(320), s.Shrink(1)).
 				OnClick(func() {
-					next := !a.cmKeyPickerOpen.Peek()
+					next := !a.insp.cmKeyPickerOpen.Peek()
 					if next {
-						a.cmKeySearch.Set("")
+						a.insp.cmKeySearch.Set("")
 					}
-					a.cmKeyPickerOpen.Set(next)
+					a.insp.cmKeyPickerOpen.Set(next)
 				}).
 				Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
@@ -166,7 +166,7 @@ func (a *App) inspectorConfigMapBar(cm *cmInspectorState) {
 					})
 				})
 
-			ui.Popover(keyAnchor, a.cmKeyPickerOpen, func(panel ui.Element) {
+			ui.Popover(keyAnchor, a.insp.cmKeyPickerOpen, func(panel ui.Element) {
 				panel.Label(a.t("a11y.cmKeySelect")).Style(
 					s.Width(340),
 					s.MaxWidth(s.Percent(90)),
@@ -181,12 +181,12 @@ func (a *App) inspectorConfigMapBar(cm *cmInspectorState) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 					// Search box when ConfigMap has many keys (> 8)
 					ui.Show(func() bool { return len(cm.entriesMemo.Get().entries) > 8 }, func() {
-						a.searchField(a.cmKeySearch, a.t("insp.cm.filterPh"), a.t("a11y.cmKeySelect"), s.Width(s.Fill))
+						a.searchField(a.insp.cmKeySearch, a.t("insp.cm.filterPh"), a.t("a11y.cmKeySelect"), s.Width(s.Fill))
 					})
 
 					filteredEntries := func() []kube.ConfigMapEntry {
 						all := cm.entriesMemo.Get().entries
-						q := strings.ToLower(strings.TrimSpace(a.cmKeySearch.Get()))
+						q := strings.ToLower(strings.TrimSpace(a.insp.cmKeySearch.Get()))
 						if q == "" {
 							return all
 						}
@@ -201,10 +201,10 @@ func (a *App) inspectorConfigMapBar(cm *cmInspectorState) {
 
 					// Pinned "All keys (N)" option when >1 key and search is empty
 					ui.Show(func() bool {
-						return len(cm.entriesMemo.Get().entries) > 1 && strings.TrimSpace(a.cmKeySearch.Get()) == ""
+						return len(cm.entriesMemo.Get().entries) > 1 && strings.TrimSpace(a.insp.cmKeySearch.Get()) == ""
 					}, func() {
 						allLbl := func() string { return a.tf("insp.cm.allKeys", len(cm.entriesMemo.Get().entries)) }
-						isAll := func() bool { return a.cmSelectedKey.Get() == cmAllKeysSentinel }
+						isAll := func() bool { return a.insp.cmSelectedKey.Get() == cmAllKeysSentinel }
 						chooseAll := func() { selectCMKey(cmAllKeysSentinel) }
 						ui.Row().
 							Role(ui.RoleOption).
@@ -236,7 +236,7 @@ func (a *App) inspectorConfigMapBar(cm *cmInspectorState) {
 								Children(func() {
 									ui.For(filteredEntries, func(e kube.ConfigMapEntry) string { return e.Key }, func(e kube.ConfigMapEntry) {
 										keyName := e.Key
-										isSel := func() bool { return a.cmSelectedKey.Get() == keyName }
+										isSel := func() bool { return a.insp.cmSelectedKey.Get() == keyName }
 										choose := func() { selectCMKey(keyName) }
 										hint := formatByteSize(e.Size)
 										if e.Binary {
@@ -308,7 +308,7 @@ func (a *App) inspectorConfigMapBar(cm *cmInspectorState) {
 
 			// Best-effort Certificate / Raw PEM toggle when a .pem/.crt key parses as X.509
 			ui.Show(func() bool { return len(cm.certsMemo.Get().certs) > 0 }, func() {
-				ui.Segmented(a.cmCertViewMode, a.t("insp.cm.viewCert"), a.t("insp.cm.viewRaw"))
+				ui.Segmented(a.insp.cmCertViewMode, a.t("insp.cm.viewCert"), a.t("insp.cm.viewRaw"))
 			})
 		})
 	})

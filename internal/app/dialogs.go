@@ -15,6 +15,108 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
+type confirmState struct {
+	Title       string
+	Message     string
+	ActionLabel string
+	Destructive bool
+	OnConfirm   func()
+}
+
+type confirmDialogState struct {
+	open *ui.Signal[bool]
+	data *confirmState
+}
+
+type scaleDialogState struct {
+	open     *ui.Signal[bool]
+	kind     *ui.Signal[string]
+	ns       *ui.Signal[string]
+	name     *ui.Signal[string]
+	replicas *ui.Signal[float64]
+}
+
+type yamlEditDialogState struct {
+	open   *ui.Signal[bool]
+	wrap   *ui.Signal[bool]
+	err    *ui.Signal[string]
+	editor *editor.State
+}
+
+type kcPasteDialogState struct {
+	open   *ui.Signal[bool]
+	name   *ui.Signal[string]
+	err    *ui.Signal[string]
+	editor *editor.State
+}
+
+type helmModalDialogState struct {
+	open         *ui.Signal[bool]
+	isUpgrade    *ui.Signal[bool]
+	name         *ui.Signal[string]
+	ns           *ui.Signal[string]
+	chart        *ui.Signal[string]
+	repoURL      *ui.Signal[string]
+	version      *ui.Signal[string]
+	createNS     *ui.Signal[bool]
+	reuseVals    *ui.Signal[bool]
+	resetVals    *ui.Signal[bool]
+	wrap         *ui.Signal[bool]
+	err          *ui.Signal[string]
+	valuesEditor *editor.State
+}
+
+type dialogStates struct {
+	confirm   confirmDialogState
+	scale     scaleDialogState
+	yamlEdit  yamlEditDialogState
+	kcPaste   kcPasteDialogState
+	helmModal helmModalDialogState
+}
+
+func newDialogStates() dialogStates {
+	return dialogStates{
+		confirm: confirmDialogState{
+			open: ui.NewSignal(false),
+			data: &confirmState{Title: "Confirm", ActionLabel: "Confirm"},
+		},
+		scale: scaleDialogState{
+			open:     ui.NewSignal(false),
+			kind:     ui.NewSignal("Deployment"),
+			ns:       ui.NewSignal(""),
+			name:     ui.NewSignal(""),
+			replicas: ui.NewSignal[float64](1),
+		},
+		yamlEdit: yamlEditDialogState{
+			open:   ui.NewSignal(false),
+			wrap:   ui.NewSignal(false),
+			err:    ui.NewSignal(""),
+			editor: newWritableYAMLEditor("# Paste or edit a Kubernetes resource manifest (YAML)..."),
+		},
+		kcPaste: kcPasteDialogState{
+			open:   ui.NewSignal(false),
+			name:   ui.NewSignal("imported-cluster"),
+			err:    ui.NewSignal(""),
+			editor: newWritableYAMLEditor("# Paste kubeconfig YAML here..."),
+		},
+		helmModal: helmModalDialogState{
+			open:         ui.NewSignal(false),
+			isUpgrade:    ui.NewSignal(false),
+			name:         ui.NewSignal(""),
+			ns:           ui.NewSignal("default"),
+			chart:        ui.NewSignal(""),
+			repoURL:      ui.NewSignal(""),
+			version:      ui.NewSignal(""),
+			createNS:     ui.NewSignal(true),
+			reuseVals:    ui.NewSignal(false),
+			resetVals:    ui.NewSignal(false),
+			wrap:         ui.NewSignal(false),
+			err:          ui.NewSignal(""),
+			valuesEditor: newWritableYAMLEditor("# Custom values.yaml overrides"),
+		},
+	}
+}
+
 func suggestLocalPort(remote int) int {
 	if remote <= 0 {
 		return 8080
@@ -42,50 +144,50 @@ func (a *App) openInstallChartModal(prefillChart, prefillVersion, prefillRepoURL
 		parts := strings.Split(prefillChart, "/")
 		relName = parts[len(parts)-1]
 	}
-	a.helmModalIsUpgrade.Set(false)
-	a.helmModalName.Set(relName)
-	a.helmModalNS.Set(ns)
-	a.helmModalChart.Set(prefillChart)
-	a.helmModalRepoURL.Set(prefillRepoURL)
-	a.helmModalVersion.Set(prefillVersion)
-	a.helmModalCreateNS.Set(true)
-	a.helmModalReuseVals.Set(false)
-	a.helmModalResetVals.Set(false)
-	a.helmValuesEditor.Buffer.Reset("# Custom values.yaml overrides\n")
-	a.helmValuesEditor.ScrollTo(0)
-	a.helmValuesEditor.SoftWrap = a.helmModalWrap.Peek()
-	a.helmValuesEditor.Refresh()
-	a.helmModalErr.Set("")
-	a.helmModalOpen.Set(true)
+	a.dialogs.helmModal.isUpgrade.Set(false)
+	a.dialogs.helmModal.name.Set(relName)
+	a.dialogs.helmModal.ns.Set(ns)
+	a.dialogs.helmModal.chart.Set(prefillChart)
+	a.dialogs.helmModal.repoURL.Set(prefillRepoURL)
+	a.dialogs.helmModal.version.Set(prefillVersion)
+	a.dialogs.helmModal.createNS.Set(true)
+	a.dialogs.helmModal.reuseVals.Set(false)
+	a.dialogs.helmModal.resetVals.Set(false)
+	a.dialogs.helmModal.valuesEditor.Buffer.Reset("# Custom values.yaml overrides\n")
+	a.dialogs.helmModal.valuesEditor.ScrollTo(0)
+	a.dialogs.helmModal.valuesEditor.SoftWrap = a.dialogs.helmModal.wrap.Peek()
+	a.dialogs.helmModal.valuesEditor.Refresh()
+	a.dialogs.helmModal.err.Set("")
+	a.dialogs.helmModal.open.Set(true)
 }
 
 func (a *App) openUpgradeReleaseModal(ns, name, currentValuesYAML string) {
-	a.helmModalIsUpgrade.Set(true)
-	a.helmModalName.Set(name)
-	a.helmModalNS.Set(ns)
-	a.helmModalChart.Set("")
-	a.helmModalRepoURL.Set("")
-	a.helmModalVersion.Set("")
-	a.helmModalReuseVals.Set(false)
-	a.helmModalResetVals.Set(false)
+	a.dialogs.helmModal.isUpgrade.Set(true)
+	a.dialogs.helmModal.name.Set(name)
+	a.dialogs.helmModal.ns.Set(ns)
+	a.dialogs.helmModal.chart.Set("")
+	a.dialogs.helmModal.repoURL.Set("")
+	a.dialogs.helmModal.version.Set("")
+	a.dialogs.helmModal.reuseVals.Set(false)
+	a.dialogs.helmModal.resetVals.Set(false)
 	if strings.TrimSpace(currentValuesYAML) == "" || strings.TrimSpace(currentValuesYAML) == "{}" {
 		currentValuesYAML = "# Edit release values (leave Chart empty to upgrade values on the current chart)\n"
 	}
-	a.helmValuesEditor.Buffer.Reset(currentValuesYAML)
-	a.helmValuesEditor.ScrollTo(0)
-	a.helmValuesEditor.SoftWrap = a.helmModalWrap.Peek()
-	a.helmValuesEditor.Refresh()
-	a.helmModalErr.Set("")
-	a.helmModalOpen.Set(true)
+	a.dialogs.helmModal.valuesEditor.Buffer.Reset(currentValuesYAML)
+	a.dialogs.helmModal.valuesEditor.ScrollTo(0)
+	a.dialogs.helmModal.valuesEditor.SoftWrap = a.dialogs.helmModal.wrap.Peek()
+	a.dialogs.helmModal.valuesEditor.Refresh()
+	a.dialogs.helmModal.err.Set("")
+	a.dialogs.helmModal.open.Set(true)
 }
 
 func (a *App) openBuiltinYAMLModal(yamlText string) {
-	a.yamlEditor.Buffer.Reset(yamlText)
-	a.yamlEditor.ScrollTo(0)
-	a.yamlEditor.SoftWrap = a.yamlEditWrap.Peek()
-	a.yamlEditor.Refresh()
-	a.yamlEditErr.Set("")
-	a.yamlEditOpen.Set(true)
+	a.dialogs.yamlEdit.editor.Buffer.Reset(yamlText)
+	a.dialogs.yamlEdit.editor.ScrollTo(0)
+	a.dialogs.yamlEdit.editor.SoftWrap = a.dialogs.yamlEdit.wrap.Peek()
+	a.dialogs.yamlEdit.editor.Refresh()
+	a.dialogs.yamlEdit.err.Set("")
+	a.dialogs.yamlEdit.open.Set(true)
 }
 
 func (a *App) applyEditedYAML(edited string) error {
@@ -196,11 +298,11 @@ func (a *App) openNewYAMLModal(templateYAML string) {
 }
 
 func (a *App) openScaleModal(kind, ns, name string, currentReplicas int) {
-	a.scaleKind.Set(kind)
-	a.scaleNS.Set(ns)
-	a.scaleName.Set(name)
-	a.scaleReplicas.Set(float64(currentReplicas))
-	a.scaleOpen.Set(true)
+	a.dialogs.scale.kind.Set(kind)
+	a.dialogs.scale.ns.Set(ns)
+	a.dialogs.scale.name.Set(name)
+	a.dialogs.scale.replicas.Set(float64(currentReplicas))
+	a.dialogs.scale.open.Set(true)
 }
 
 func (a *App) openPortForwardModalWithPorts(kind, ns, name string, ports []int) {
@@ -596,23 +698,23 @@ func (a *App) pfModalView() {
 }
 
 func (a *App) scaleDialogView() {
-	ui.Dialog(a.scaleOpen, func(panel ui.Element) {
+	ui.Dialog(a.dialogs.scale.open, func(panel ui.Element) {
 		panel.Style(stModal, s.Width(390))
 		titleEl := ui.Text(func() string {
-			return a.tf("dlg.scale.title", a.scaleKind.Get(), a.scaleNS.Get(), a.scaleName.Get())
+			return a.tf("dlg.scale.title", a.dialogs.scale.kind.Get(), a.dialogs.scale.ns.Get(), a.dialogs.scale.name.Get())
 		}).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
 		ui.Field(a.t("dlg.scale.replicas"), func() {
-			ui.Stepper(a.scaleReplicas, 0, 200, 1)
+			ui.Stepper(a.dialogs.scale.replicas, 0, 200, 1)
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button(a.t("common.cancel")).OnClick(func() { a.scaleOpen.Set(false) })
+			ui.Button(a.t("common.cancel")).OnClick(func() { a.dialogs.scale.open.Set(false) })
 			ui.PrimaryButton(a.t("dlg.scale.action")).OnClick(func() {
-				kind := a.scaleKind.Peek()
-				ns := a.scaleNS.Peek()
-				name := a.scaleName.Peek()
-				reps := int(a.scaleReplicas.Peek())
-				a.scaleOpen.Set(false)
+				kind := a.dialogs.scale.kind.Peek()
+				ns := a.dialogs.scale.ns.Peek()
+				name := a.dialogs.scale.name.Peek()
+				reps := int(a.dialogs.scale.replicas.Peek())
+				a.dialogs.scale.open.Set(false)
 				go func() {
 					ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 					defer cancel()
@@ -629,19 +731,19 @@ func (a *App) scaleDialogView() {
 }
 
 func (a *App) yamlEditDialogView() {
-	ui.Watch(a.yamlEditOpen.Get, func(open, wasOpen bool) {
+	ui.Watch(a.dialogs.yamlEdit.open.Get, func(open, wasOpen bool) {
 		if wasOpen && !open {
-			clearEditorBuffer(a.yamlEditor, langYAML)
+			clearEditorBuffer(a.dialogs.yamlEdit.editor, langYAML)
 		}
 	})
-	ui.Dialog(a.yamlEditOpen, func(panel ui.Element) {
+	ui.Dialog(a.dialogs.yamlEdit.open, func(panel ui.Element) {
 		panel.Style(stModal, s.Width(800))
 		titleEl := ui.Text(a.t("dlg.yaml.title")).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
 		ui.Text(a.t("dlg.yaml.sub")).Style(stMuted)
 
-		ui.Show(func() bool { return a.yamlEditErr.Get() != "" }, func() {
-			ui.Text(a.yamlEditErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+		ui.Show(func() bool { return a.dialogs.yamlEdit.err.Get() != "" }, func() {
+			ui.Text(a.dialogs.yamlEdit.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -667,32 +769,32 @@ func (a *App) yamlEditDialogView() {
 					if !ok {
 						return
 					}
-					cur := a.yamlEditor.Buffer.String()
-					a.yamlEditOpen.Set(false)
+					cur := a.dialogs.yamlEdit.editor.Buffer.String()
+					a.dialogs.yamlEdit.open.Set(false)
 					a.launchExternalEditor(opt, "YAML", "manifest", cur, a.applyEditedYAML, a.openBuiltinYAMLModal)
 				}).Tooltip(a.t("dlg.yaml.openExtTip"))
 			})
-			ui.Checkbox(a.yamlEditWrap, a.t("common.wrap")).OnChange(func() {
-				a.yamlEditor.SoftWrap = a.yamlEditWrap.Peek()
-				a.yamlEditor.Refresh()
+			ui.Checkbox(a.dialogs.yamlEdit.wrap, a.t("common.wrap")).OnChange(func() {
+				a.dialogs.yamlEdit.editor.SoftWrap = a.dialogs.yamlEdit.wrap.Peek()
+				a.dialogs.yamlEdit.editor.Refresh()
 			})
 			ui.Button(a.t("dlg.yaml.findReplace")).OnClick(func() {
-				a.yamlEditor.Run(editor.FindReplace)
+				a.dialogs.yamlEdit.editor.Run(editor.FindReplace)
 			})
 			ui.Button(a.t("dlg.yaml.foldAll")).OnClick(func() {
-				a.yamlEditor.Run(editor.FoldAll)
+				a.dialogs.yamlEdit.editor.Run(editor.FoldAll)
 			})
 			ui.Button(a.t("dlg.yaml.unfoldAll")).OnClick(func() {
-				a.yamlEditor.Run(editor.UnfoldAll)
+				a.dialogs.yamlEdit.editor.Run(editor.UnfoldAll)
 			})
 		})
 
-		editor.View(a.yamlEditor).Style(stEditorBox, s.Basis(330), s.MinHeight(120), s.Grow(1), s.Shrink(1)).AutoFocus()
+		editor.View(a.dialogs.yamlEdit.editor).Style(stEditorBox, s.Basis(330), s.MinHeight(120), s.Grow(1), s.Shrink(1)).AutoFocus()
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(func() string { return formatEditorStatus(a.yamlEditor, "YAML") }).Style(stSmallMute, stMono)
+			ui.Text(func() string { return formatEditorStatus(a.dialogs.yamlEdit.editor, "YAML") }).Style(stSmallMute, stMono)
 			ui.Spacer()
-			ui.Button(a.t("common.cancel")).Disabled(a.opBusy).OnClick(func() { a.yamlEditOpen.Set(false) })
+			ui.Button(a.t("common.cancel")).Disabled(a.opBusy).OnClick(func() { a.dialogs.yamlEdit.open.Set(false) })
 			ui.PrimaryButton(func() string {
 				if a.opBusy.Get() {
 					return a.t("common.applying")
@@ -702,9 +804,9 @@ func (a *App) yamlEditDialogView() {
 				if a.client == nil {
 					return
 				}
-				raw := a.yamlEditor.Buffer.String()
+				raw := a.dialogs.yamlEdit.editor.Buffer.String()
 				a.opBusy.Set(true)
-				a.yamlEditErr.Set("")
+				a.dialogs.yamlEdit.err.Set("")
 				go func() {
 					ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 					defer cancel()
@@ -712,10 +814,10 @@ func (a *App) yamlEditDialogView() {
 					a.postUI(func() {
 						a.opBusy.Set(false)
 						if err != nil {
-							a.yamlEditErr.Set(err.Error())
+							a.dialogs.yamlEdit.err.Set(err.Error())
 							return
 						}
-						a.yamlEditOpen.Set(false)
+						a.dialogs.yamlEdit.open.Set(false)
 						a.toast(a.t("toast.appliedYAML"))
 						a.Refresh()
 					})
@@ -726,47 +828,47 @@ func (a *App) yamlEditDialogView() {
 }
 
 func (a *App) helmModalView() {
-	ui.Watch(a.helmModalOpen.Get, func(open, wasOpen bool) {
+	ui.Watch(a.dialogs.helmModal.open.Get, func(open, wasOpen bool) {
 		if wasOpen && !open {
-			clearEditorBuffer(a.helmValuesEditor, langYAML)
+			clearEditorBuffer(a.dialogs.helmModal.valuesEditor, langYAML)
 		}
 	})
-	ui.Dialog(a.helmModalOpen, func(panel ui.Element) {
+	ui.Dialog(a.dialogs.helmModal.open, func(panel ui.Element) {
 		panel.Style(stModal, s.Width(760))
 
 		titleEl := ui.Text(func() string {
-			if a.helmModalIsUpgrade.Get() {
+			if a.dialogs.helmModal.isUpgrade.Get() {
 				return a.t("dlg.helm.upgradeTitle")
 			}
 			return a.t("dlg.helm.installTitle")
 		}).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
 
-		ui.Show(func() bool { return a.helmModalErr.Get() != "" }, func() {
-			ui.Text(a.helmModalErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+		ui.Show(func() bool { return a.dialogs.helmModal.err.Get() != "" }, func() {
+			ui.Text(a.dialogs.helmModal.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			ui.Field(a.t("dlg.helm.releaseName"), func() {
-				ui.TextInput(a.helmModalName).
+				ui.TextInput(a.dialogs.helmModal.name).
 					Placeholder("my-release").
-					ReadOnly(a.helmModalIsUpgrade).
+					ReadOnly(a.dialogs.helmModal.isUpgrade).
 					Style(s.Width(s.Fill))
 			}).Style(s.Grow(1))
 
 			ui.Field(a.t("dlg.helm.namespace"), func() {
-				ui.TextInput(a.helmModalNS).
+				ui.TextInput(a.dialogs.helmModal.ns).
 					Placeholder("default").
-					ReadOnly(a.helmModalIsUpgrade).
+					ReadOnly(a.dialogs.helmModal.isUpgrade).
 					Style(s.Width(s.Fill))
 			}).Style(s.Grow(1))
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			ui.Field(a.t("dlg.helm.chartLabel"), func() {
-				ui.TextInput(a.helmModalChart).
+				ui.TextInput(a.dialogs.helmModal.chart).
 					Placeholder(func() string {
-						if a.helmModalIsUpgrade.Get() {
+						if a.dialogs.helmModal.isUpgrade.Get() {
 							return a.t("dlg.helm.chartUpgPh")
 						}
 						return a.t("dlg.helm.chartInstPh")
@@ -775,44 +877,44 @@ func (a *App) helmModalView() {
 			}).Style(s.Grow(2))
 
 			ui.Field(a.t("dlg.helm.versionLabel"), func() {
-				ui.TextInput(a.helmModalVersion).Placeholder(a.t("dlg.helm.versionPh")).Style(s.Width(s.Fill))
+				ui.TextInput(a.dialogs.helmModal.version).Placeholder(a.t("dlg.helm.versionPh")).Style(s.Width(s.Fill))
 			}).Style(s.Grow(1))
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.TextInput(a.helmModalRepoURL).Placeholder(a.t("dlg.helm.repoURLPh")).Label(a.t("dlg.helm.repoURLPh")).Style(s.Grow(1))
+			ui.TextInput(a.dialogs.helmModal.repoURL).Placeholder(a.t("dlg.helm.repoURLPh")).Label(a.t("dlg.helm.repoURLPh")).Style(s.Grow(1))
 
-			ui.Show(func() bool { return !a.helmModalIsUpgrade.Get() }, func() {
-				ui.Checkbox(a.helmModalCreateNS, a.t("dlg.helm.createNS"))
+			ui.Show(func() bool { return !a.dialogs.helmModal.isUpgrade.Get() }, func() {
+				ui.Checkbox(a.dialogs.helmModal.createNS, a.t("dlg.helm.createNS"))
 			}, func() {
-				ui.Checkbox(a.helmModalReuseVals, a.t("dlg.helm.reuseVals"))
-				ui.Checkbox(a.helmModalResetVals, a.t("dlg.helm.resetVals"))
+				ui.Checkbox(a.dialogs.helmModal.reuseVals, a.t("dlg.helm.reuseVals"))
+				ui.Checkbox(a.dialogs.helmModal.resetVals, a.t("dlg.helm.resetVals"))
 			})
 
 			ui.Button(a.t("dlg.helm.loadDefaults")).Disabled(a.opBusy).OnClick(func() {
 				if a.helm == nil {
 					return
 				}
-				chartRef := strings.TrimSpace(a.helmModalChart.Peek())
+				chartRef := strings.TrimSpace(a.dialogs.helmModal.chart.Peek())
 				if chartRef == "" {
-					a.helmModalErr.Set(a.t("dlg.helm.errNoChart"))
+					a.dialogs.helmModal.err.Set(a.t("dlg.helm.errNoChart"))
 					return
 				}
-				repoURL := a.helmModalRepoURL.Peek()
-				ver := a.helmModalVersion.Peek()
+				repoURL := a.dialogs.helmModal.repoURL.Peek()
+				ver := a.dialogs.helmModal.version.Peek()
 				a.opBusy.Set(true)
-				a.helmModalErr.Set("")
+				a.dialogs.helmModal.err.Set("")
 				go func() {
 					vals, err := a.helm.LoadChartDefaultValues(chartRef, repoURL, ver)
 					a.postUI(func() {
 						a.opBusy.Set(false)
 						if err != nil {
-							a.helmModalErr.Set("Load values error: " + err.Error())
+							a.dialogs.helmModal.err.Set("Load values error: " + err.Error())
 							return
 						}
-						a.helmValuesEditor.Buffer.Reset(vals)
-						a.helmValuesEditor.ScrollTo(0)
-						a.helmValuesEditor.Refresh()
+						a.dialogs.helmModal.valuesEditor.Buffer.Reset(vals)
+						a.dialogs.helmModal.valuesEditor.ScrollTo(0)
+						a.dialogs.helmModal.valuesEditor.Refresh()
 					})
 				}()
 			})
@@ -841,44 +943,44 @@ func (a *App) helmModalView() {
 					if !ok {
 						return
 					}
-					cur := a.helmValuesEditor.Buffer.String()
-					relName := strings.TrimSpace(a.helmModalName.Peek())
+					cur := a.dialogs.helmModal.valuesEditor.Buffer.String()
+					relName := strings.TrimSpace(a.dialogs.helmModal.name.Peek())
 					if relName == "" {
 						relName = "helm-values"
 					}
 					a.launchExternalEditor(opt, "Helm Values ("+relName+")", "helm-values-"+relName, cur, func(edited string) error {
 						a.postUI(func() {
-							a.helmValuesEditor.Buffer.Reset(edited)
-							a.helmValuesEditor.ScrollTo(0)
-							a.helmValuesEditor.Refresh()
+							a.dialogs.helmModal.valuesEditor.Buffer.Reset(edited)
+							a.dialogs.helmModal.valuesEditor.ScrollTo(0)
+							a.dialogs.helmModal.valuesEditor.Refresh()
 							a.toast(a.tf("toast.loadedHelmVals", opt.Name))
 						})
 						return nil
 					}, nil)
 				}).Tooltip(a.t("dlg.helm.editExtTip"))
 			})
-			ui.Checkbox(a.helmModalWrap, a.t("common.wrap")).OnChange(func() {
-				a.helmValuesEditor.SoftWrap = a.helmModalWrap.Peek()
-				a.helmValuesEditor.Refresh()
+			ui.Checkbox(a.dialogs.helmModal.wrap, a.t("common.wrap")).OnChange(func() {
+				a.dialogs.helmModal.valuesEditor.SoftWrap = a.dialogs.helmModal.wrap.Peek()
+				a.dialogs.helmModal.valuesEditor.Refresh()
 			})
 			ui.Button(a.t("common.find")).OnClick(func() {
-				a.helmValuesEditor.Run(editor.Find)
+				a.dialogs.helmModal.valuesEditor.Run(editor.Find)
 			}).Tooltip(a.t("insp.findTip"))
 		})
 
-		editor.View(a.helmValuesEditor).Style(stEditorBox, s.Basis(240), s.MinHeight(100), s.Grow(1), s.Shrink(1))
+		editor.View(a.dialogs.helmModal.valuesEditor).Style(stEditorBox, s.Basis(240), s.MinHeight(100), s.Grow(1), s.Shrink(1))
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(func() string { return formatEditorStatus(a.helmValuesEditor, "YAML") }).Style(stSmallMute, stMono)
+			ui.Text(func() string { return formatEditorStatus(a.dialogs.helmModal.valuesEditor, "YAML") }).Style(stSmallMute, stMono)
 			ui.Spacer()
 			ui.Button(a.t("common.cancel")).Disabled(a.opBusy).OnClick(func() {
-				a.helmModalOpen.Set(false)
+				a.dialogs.helmModal.open.Set(false)
 			})
 			ui.PrimaryButton(func() string {
 				if a.opBusy.Get() {
 					return a.t("common.working")
 				}
-				if a.helmModalIsUpgrade.Get() {
+				if a.dialogs.helmModal.isUpgrade.Get() {
 					return a.t("dlg.helm.upgradeAction")
 				}
 				return a.t("dlg.helm.installAction")
@@ -888,40 +990,40 @@ func (a *App) helmModalView() {
 }
 
 func (a *App) extEditDialogView() {
-	ui.Dialog(a.extEditOpen, func(panel ui.Element) {
+	ui.Dialog(a.extEdit.open, func(panel ui.Element) {
 		panel.Style(stModal, s.Width(540))
 
 		titleEl := ui.Text(func() string {
-			return a.tf("dlg.ext.title", a.extEditTitle.Get(), a.extEditEditor.Get())
+			return a.tf("dlg.ext.title", a.extEdit.title.Get(), a.extEdit.editor.Get())
 		}).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
 
 		ui.Text(a.t("dlg.ext.sub")).Style(stMuted)
 
 		ui.Row().Style(stPanelCard, s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(a.extEditFile).Style(stSmallMute, stMono, s.Grow(1), s.SingleLine(true)).TooltipTruncated()
+			ui.Text(a.extEdit.file).Style(stSmallMute, stMono, s.Grow(1), s.SingleLine(true)).TooltipTruncated()
 			ui.Button(a.t("common.copyPath")).OnClick(func() {
-				a.copyText(a.extEditFile.Peek(), "YAML path")
+				a.copyText(a.extEdit.file.Peek(), "YAML path")
 			})
 		})
 
 		ui.Row().Role(ui.RoleStatus).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Show(a.extEditModified.Get, func() {
+			ui.Show(a.extEdit.modified.Get, func() {
 				statusPill(a.t("dlg.ext.modified"), s.Palette.Success)
 			}, func() {
 				statusPill(a.t("dlg.ext.waiting"), s.Palette.Warning)
 			})
 		})
 
-		ui.Show(func() bool { return a.extEditErr.Get() != "" }, func() {
-			ui.Text(a.extEditErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+		ui.Show(func() bool { return a.extEdit.err.Get() != "" }, func() {
+			ui.Text(a.extEdit.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Button(a.t("dlg.ext.builtinBtn")).Disabled(a.opBusy).OnClick(func() {
-				a.extEditMu.Lock()
-				sess := a.extEditSess
-				a.extEditMu.Unlock()
+				a.extEdit.mu.Lock()
+				sess := a.extEdit.sess
+				a.extEdit.mu.Unlock()
 				if sess == nil {
 					a.closeExternalEditSession()
 					return
@@ -944,32 +1046,32 @@ func (a *App) extEditDialogView() {
 				}
 				return a.t("dlg.ext.applyBtn")
 			}).Disabled(a.opBusy).OnClick(func() {
-				a.extEditMu.Lock()
-				sess := a.extEditSess
-				a.extEditMu.Unlock()
+				a.extEdit.mu.Lock()
+				sess := a.extEdit.sess
+				a.extEdit.mu.Unlock()
 				if sess == nil {
 					a.closeExternalEditSession()
 					return
 				}
 				data, err := os.ReadFile(sess.FilePath)
 				if err != nil {
-					a.extEditErr.Set("Could not read file: " + err.Error())
+					a.extEdit.err.Set("Could not read file: " + err.Error())
 					return
 				}
 				edited := string(data)
 				if normalizeLineEndings(edited) == normalizeLineEndings(sess.OriginalYAML) {
-					a.extEditErr.Set(a.t("dlg.ext.noChanges"))
+					a.extEdit.err.Set(a.t("dlg.ext.noChanges"))
 					return
 				}
 				a.opBusy.Set(true)
-				a.extEditErr.Set("")
+				a.extEdit.err.Set("")
 				onApply := sess.OnApply
 				go func() {
 					err := onApply(edited)
 					a.postUI(func() {
 						a.opBusy.Set(false)
 						if err != nil {
-							a.extEditErr.Set(err.Error())
+							a.extEdit.err.Set(err.Error())
 							return
 						}
 						a.closeExternalEditSession()
@@ -984,19 +1086,19 @@ func (a *App) submitHelmModal() {
 	if a.helm == nil {
 		return
 	}
-	isUpg := a.helmModalIsUpgrade.Peek()
-	name := a.helmModalName.Peek()
-	ns := a.helmModalNS.Peek()
-	chartRef := a.helmModalChart.Peek()
-	repoURL := a.helmModalRepoURL.Peek()
-	ver := a.helmModalVersion.Peek()
-	vals := a.helmValuesEditor.Buffer.String()
-	createNS := a.helmModalCreateNS.Peek()
-	reuseVals := a.helmModalReuseVals.Peek()
-	resetVals := a.helmModalResetVals.Peek()
+	isUpg := a.dialogs.helmModal.isUpgrade.Peek()
+	name := a.dialogs.helmModal.name.Peek()
+	ns := a.dialogs.helmModal.ns.Peek()
+	chartRef := a.dialogs.helmModal.chart.Peek()
+	repoURL := a.dialogs.helmModal.repoURL.Peek()
+	ver := a.dialogs.helmModal.version.Peek()
+	vals := a.dialogs.helmModal.valuesEditor.Buffer.String()
+	createNS := a.dialogs.helmModal.createNS.Peek()
+	reuseVals := a.dialogs.helmModal.reuseVals.Peek()
+	resetVals := a.dialogs.helmModal.resetVals.Peek()
 
 	a.opBusy.Set(true)
-	a.helmModalErr.Set("")
+	a.dialogs.helmModal.err.Set("")
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -1032,10 +1134,10 @@ func (a *App) submitHelmModal() {
 		a.postUI(func() {
 			a.opBusy.Set(false)
 			if err != nil {
-				a.helmModalErr.Set(err.Error())
+				a.dialogs.helmModal.err.Set(err.Error())
 				return
 			}
-			a.helmModalOpen.Set(false)
+			a.dialogs.helmModal.open.Set(false)
 			a.selectSection(sectionHelmReleases)
 			if res != nil {
 				if isUpg {

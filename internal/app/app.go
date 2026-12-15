@@ -5,41 +5,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/skyline75489/kubenaut/internal/helm"
 	"github.com/skyline75489/kubenaut/internal/kube"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 )
-
-type inspectorState struct {
-	Open          bool
-	Kind          string
-	APIVersion    string
-	Title         string
-	Namespace     string
-	Name          string
-	Containers    []string
-	RawJSON       string
-	Replicas      int
-	Suspended     bool
-	Unschedulable bool
-	SecretType    string
-	CRDTarget     *kube.CRDItem
-	CRInstance    *kube.CRInstanceItem
-	FallbackEvent *kube.EventItem
-}
-
-type confirmState struct {
-	Title       string
-	Message     string
-	ActionLabel string
-	Destructive bool
-	OnConfirm   func()
-}
 
 type App struct {
 	client             *kube.Client
@@ -92,42 +64,24 @@ type App struct {
 	inspectorEl         ui.Element
 
 	// External editor non-blocking session dialog (e.g. Windows 11 tabbed Notepad)
-	extEditMu       sync.Mutex
-	extEditSess     *externalEditorSession
-	extEditOpen     *ui.Signal[bool]
-	extEditTitle    *ui.Signal[string]
-	extEditEditor   *ui.Signal[string]
-	extEditFile     *ui.Signal[string]
-	extEditModified *ui.Signal[bool]
-	extEditErr      *ui.Signal[string]
+	extEdit extEditState
 
 	// Preference persistence
-	prefMu      sync.Mutex
-	prefStore   PrefStore
-	prefLoading bool
-	prefTimer   *time.Timer
+	pref prefPersistence
 
 	// Native System Tray & Window handle (desktop runtime only)
-	trayMu       sync.Mutex
-	tray         *mygo.Tray
-	mainWin      *mygo.Window
-	trayAttached atomic.Bool
-	quitting     atomic.Bool
+	sysTray trayState
 
 	// Cluster & Helm data
 	snapshot        *ui.Signal[*kube.ClusterSnapshot]
 	metrics         *ui.Signal[*kube.MetricsSnapshot]
 	metricsMu       sync.Mutex
 	metricsFetching bool
-	helmReleases    *ui.Signal[*[]helm.ReleaseItem]
-	helmListLoading *ui.Signal[bool]
-	helmErr         *ui.Signal[string]
 	loading         *ui.Signal[bool]
 	opBusy          *ui.Signal[bool]
 	contextGen      atomic.Uint64
 	refreshMu       sync.Mutex
 	refreshCancel   context.CancelFunc
-	helmDetailSeq   atomic.Uint64
 
 	// Table sort & selection signals
 	tables      tableStates
@@ -138,34 +92,8 @@ type App struct {
 	crd crdState
 
 	// Inspector state
-	inspector       *ui.Signal[*inspectorState]
-	inspTab         *ui.Signal[int]
-	inspClean       *ui.Signal[bool]
-	inspWrap        *ui.Signal[bool]
-	inspFilter      *ui.Signal[string]
-	inspFilterOpen   *ui.Signal[bool]
-	inspActionsOpen  *ui.Signal[bool]
-	inspLogOptsOpen  *ui.Signal[bool]
-	inspDiffOptsOpen *ui.Signal[bool]
-	inspFormatting     *ui.Signal[bool]
-	inspFormatSeq      atomic.Uint64
-	inspRawLoading     *ui.Signal[bool]
-	inspRawSeq         atomic.Uint64
-	inspEvents         *ui.Signal[*[]kube.EventItem]
-	inspEventsLoading  *ui.Signal[bool]
-	inspEventsErr      *ui.Signal[string]
-	inspEventsFilter   *ui.Signal[string]
-	inspEventsWarnOnly *ui.Signal[bool]
-	inspEventsSort     *ui.Signal[ui.SortOrder]
-	inspEventsSel      *ui.Signal[string]
-	inspEventsSeq      atomic.Uint64
-	inspEventsLoaded   string
-	inspEditor         *editor.State
-	secretReveal     *ui.Signal[bool]
-	cmSelectedKey    *ui.Signal[string]
-	cmCertViewMode   *ui.Signal[int]
-	cmKeyPickerOpen  *ui.Signal[bool]
-	cmKeySearch      *ui.Signal[string]
+	inspector *ui.Signal[*inspectorState]
+	insp      inspectorUIState
 
 	// Pod Logs viewer & live stream
 	logs podLogState
@@ -177,81 +105,19 @@ type App struct {
 	pf portForwardState
 
 	// Live Kubernetes Watch Informer Hub
-	watch         watchState
-	helmRefreshMu sync.Mutex
-	helmFetching  bool
+	watch watchState
 
-	// Helm Release Inspector state
-	helmDetail      *ui.Signal[*helm.ReleaseDetail]
-	helmLoading     *ui.Signal[bool]
-	helmHistLoading *ui.Signal[bool]
-	helmHistSeq     atomic.Uint64
-	helmHistLoaded  string
-	helmInspTab     *ui.Signal[int]
-	helmDiffRev     *ui.Signal[int]
-	helmDiffMode    *ui.Signal[int]
-	helmDiffLayout  *ui.Signal[int] // 0 = Split, 1 = Unified
-	helmDiffExpand  *ui.Signal[bool]
-	helmDiffHunkIdx *ui.Signal[int]
-	helmEditor      *editor.State
-	helmDiffEditor  *editor.DiffState
+	// Helm Releases, Inspector, Diff & Chart Repositories
+	helmUI helmUIState
 
-	// Helm Repositories & Chart Browser state
-	helmRepos       *ui.Signal[*[]helm.RepoItem]
-	helmCharts      *ui.Signal[*[]helm.ChartItem]
-	helmRepoFilter  *ui.Signal[string]
-	helmChartQuery  *ui.Signal[string]
-	newRepoName     *ui.Signal[string]
-	newRepoURL      *ui.Signal[string]
-	helmRepoLoading *ui.Signal[bool]
-
-	// Confirmation AlertDialog
-	confirmOpen *ui.Signal[bool]
-	confirmData *confirmState
-
-	// Scale Workload Dialog
-	scaleOpen     *ui.Signal[bool]
-	scaleKind     *ui.Signal[string]
-	scaleNS       *ui.Signal[string]
-	scaleName     *ui.Signal[string]
-	scaleReplicas *ui.Signal[float64]
-
-	// Edit & Apply YAML Dialog
-	yamlEditOpen *ui.Signal[bool]
-	yamlEditWrap *ui.Signal[bool]
-	yamlEditErr  *ui.Signal[string]
-	yamlEditor   *editor.State
-
-	// Paste / Import Kubeconfig Modal
-	kcPasteOpen           *ui.Signal[bool]
-	kcPasteName           *ui.Signal[string]
-	kcPasteErr            *ui.Signal[string]
-	kubeconfigPasteEditor *editor.State
-
-	// Helm Install / Upgrade Dialog
-	helmModalOpen      *ui.Signal[bool]
-	helmModalIsUpgrade *ui.Signal[bool]
-	helmModalName      *ui.Signal[string]
-	helmModalNS        *ui.Signal[string]
-	helmModalChart     *ui.Signal[string]
-	helmModalRepoURL   *ui.Signal[string]
-	helmModalVersion   *ui.Signal[string]
-	helmModalCreateNS  *ui.Signal[bool]
-	helmModalReuseVals *ui.Signal[bool]
-	helmModalResetVals *ui.Signal[bool]
-	helmModalWrap      *ui.Signal[bool]
-	helmModalErr       *ui.Signal[string]
-	helmValuesEditor   *editor.State
+	// Modal dialogs (Confirm, Scale, YAML Edit, Kubeconfig Import, Helm Install/Upgrade)
+	dialogs dialogStates
 }
 
 func New(client *kube.Client, helmClient *helm.Client) *App {
 	if client != nil && helmClient != nil {
 		helmClient.SetRestConfigProvider(client.RestConfig)
 	}
-	emptyRels := []helm.ReleaseItem{}
-	emptyRepos := []helm.RepoItem{}
-	emptyCharts := []helm.ChartItem{}
-	emptyInspEvts := []kube.EventItem{}
 	emptyCtxs := []kube.ContextInfo{}
 	emptyKCPaths := []string{}
 	detectedEds := DetectExternalEditors()
@@ -293,21 +159,13 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		prefsOpen:           ui.NewSignal(false),
 		prefsTab:            ui.NewSignal(0),
 
-		extEditOpen:     ui.NewSignal(false),
-		extEditTitle:    ui.NewSignal(""),
-		extEditEditor:   ui.NewSignal(""),
-		extEditFile:     ui.NewSignal(""),
-		extEditModified: ui.NewSignal(false),
-		extEditErr:      ui.NewSignal(""),
+		extEdit: newExtEditState(),
 
-		snapshot:        ui.NewSignal(&kube.ClusterSnapshot{Namespaces: []string{"All Namespaces"}}),
-		metrics:         ui.NewSignal(&kube.MetricsSnapshot{}),
-		helmReleases:    ui.NewSignal(&emptyRels),
-		helmListLoading: ui.NewSignal(false),
-		helmErr:         ui.NewSignal(""),
-		loading:         ui.NewSignal(false),
-		watch:           newWatchState(),
-		opBusy:          ui.NewSignal(false),
+		snapshot: ui.NewSignal(&kube.ClusterSnapshot{Namespaces: []string{"All Namespaces"}}),
+		metrics:  ui.NewSignal(&kube.MetricsSnapshot{}),
+		loading:  ui.NewSignal(false),
+		watch:    newWatchState(),
+		opBusy:   ui.NewSignal(false),
 
 		tables:      newTableStates(),
 		gwTab:       ui.NewSignal(0),
@@ -315,88 +173,17 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 
 		crd: newCRDState(),
 
-		inspector:        ui.NewSignal(&inspectorState{}),
-		inspTab:          ui.NewSignal(0),
-		inspClean:        ui.NewSignal(true),
-		inspWrap:         ui.NewSignal(false),
-		inspFilter:       ui.NewSignal(""),
-		inspFilterOpen:   ui.NewSignal(false),
-		inspActionsOpen:  ui.NewSignal(false),
-		inspLogOptsOpen:  ui.NewSignal(false),
-		inspDiffOptsOpen: ui.NewSignal(false),
-		inspFormatting:     ui.NewSignal(false),
-		inspRawLoading:     ui.NewSignal(false),
-		inspEvents:         ui.NewSignal(&emptyInspEvts),
-		inspEventsLoading:  ui.NewSignal(false),
-		inspEventsErr:      ui.NewSignal(""),
-		inspEventsFilter:   ui.NewSignal(""),
-		inspEventsWarnOnly: ui.NewSignal(false),
-		inspEventsSort:     ui.NewSignal(ui.SortOrder{Column: "age"}),
-		inspEventsSel:      ui.NewSignal(""),
-		inspEditor:         newReadOnlyCodeEditor(langYAML, false),
-		secretReveal:     ui.NewSignal(false),
-		cmSelectedKey:    ui.NewSignal(""),
-		cmCertViewMode:   ui.NewSignal(0),
-		cmKeyPickerOpen:  ui.NewSignal(false),
-		cmKeySearch:      ui.NewSignal(""),
-		logs:             newPodLogState(),
+		inspector: ui.NewSignal(&inspectorState{}),
+		insp:      newInspectorUIState(),
+		logs:      newPodLogState(),
 
 		exec: newExecState(),
 
 		pf: newPortForwardState(),
 
-		helmDetail:      ui.NewSignal[*helm.ReleaseDetail](nil),
-		helmLoading:     ui.NewSignal(false),
-		helmHistLoading: ui.NewSignal(false),
-		helmInspTab:     ui.NewSignal(0),
-		helmDiffRev:     ui.NewSignal(0),
-		helmDiffMode:    ui.NewSignal(0),
-		helmDiffLayout:  ui.NewSignal(0),
-		helmDiffExpand:  ui.NewSignal(false),
-		helmDiffHunkIdx: ui.NewSignal(0),
-		helmEditor:      newReadOnlyCodeEditor(langYAML, false),
-		helmDiffEditor:  newYAMLDiffState(),
+		helmUI: newHelmUIState(),
 
-		helmRepos:       ui.NewSignal(&emptyRepos),
-		helmCharts:      ui.NewSignal(&emptyCharts),
-		helmRepoFilter:  ui.NewSignal("All Repositories"),
-		helmChartQuery:  ui.NewSignal(""),
-		newRepoName:     ui.NewSignal(""),
-		newRepoURL:      ui.NewSignal(""),
-		helmRepoLoading: ui.NewSignal(false),
-
-		confirmOpen: ui.NewSignal(false),
-		confirmData: &confirmState{Title: "Confirm", ActionLabel: "Confirm"},
-
-		scaleOpen:     ui.NewSignal(false),
-		scaleKind:     ui.NewSignal("Deployment"),
-		scaleNS:       ui.NewSignal(""),
-		scaleName:     ui.NewSignal(""),
-		scaleReplicas: ui.NewSignal[float64](1),
-
-		yamlEditOpen: ui.NewSignal(false),
-		yamlEditWrap: ui.NewSignal(false),
-		yamlEditErr:  ui.NewSignal(""),
-		yamlEditor:   newWritableYAMLEditor("# Paste or edit a Kubernetes resource manifest (YAML)..."),
-
-		kcPasteOpen:           ui.NewSignal(false),
-		kcPasteName:           ui.NewSignal("imported-cluster"),
-		kcPasteErr:            ui.NewSignal(""),
-		kubeconfigPasteEditor: newWritableYAMLEditor("# Paste kubeconfig YAML here..."),
-
-		helmModalOpen:      ui.NewSignal(false),
-		helmModalIsUpgrade: ui.NewSignal(false),
-		helmModalName:      ui.NewSignal(""),
-		helmModalNS:        ui.NewSignal("default"),
-		helmModalChart:     ui.NewSignal(""),
-		helmModalRepoURL:   ui.NewSignal(""),
-		helmModalVersion:   ui.NewSignal(""),
-		helmModalCreateNS:  ui.NewSignal(true),
-		helmModalReuseVals: ui.NewSignal(false),
-		helmModalResetVals: ui.NewSignal(false),
-		helmModalWrap:      ui.NewSignal(false),
-		helmModalErr:       ui.NewSignal(""),
-		helmValuesEditor:   newWritableYAMLEditor("# Custom values.yaml overrides"),
+		dialogs: newDialogStates(),
 	}
 
 	a.pf.manager = kube.NewPortForwardManager(func(list []kube.PortForwardItem) {
@@ -453,12 +240,12 @@ func (a *App) toast(msg string) {
 }
 
 func (a *App) askConfirm(title, message, actionLabel string, destructive bool, fn func()) {
-	a.confirmData = &confirmState{
+	a.dialogs.confirm.data = &confirmState{
 		Title:       title,
 		Message:     message,
 		ActionLabel: actionLabel,
 		Destructive: destructive,
 		OnConfirm:   fn,
 	}
-	a.confirmOpen.Set(true)
+	a.dialogs.confirm.open.Set(true)
 }

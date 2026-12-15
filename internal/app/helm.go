@@ -1,8 +1,78 @@
 package app
 
 import (
+	"sync"
+	"sync/atomic"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/skyline75489/kubenaut/internal/helm"
 )
+
+type helmUIState struct {
+	// Release list
+	releases    *ui.Signal[*[]helm.ReleaseItem]
+	listLoading *ui.Signal[bool]
+	err         *ui.Signal[string]
+	refreshMu   sync.Mutex
+	fetching    bool
+
+	// Release inspector & diff
+	detailSeq   atomic.Uint64
+	detail      *ui.Signal[*helm.ReleaseDetail]
+	loading     *ui.Signal[bool]
+	histLoading *ui.Signal[bool]
+	histSeq     atomic.Uint64
+	histLoaded  string
+	inspTab     *ui.Signal[int]
+	diffRev     *ui.Signal[int]
+	diffMode    *ui.Signal[int]
+	diffLayout  *ui.Signal[int] // 0 = Split, 1 = Unified
+	diffExpand  *ui.Signal[bool]
+	diffHunkIdx *ui.Signal[int]
+	editor      *editor.State
+	diffEditor  *editor.DiffState
+
+	// Chart repositories & browser
+	repos       *ui.Signal[*[]helm.RepoItem]
+	charts      *ui.Signal[*[]helm.ChartItem]
+	repoFilter  *ui.Signal[string]
+	chartQuery  *ui.Signal[string]
+	newRepoName *ui.Signal[string]
+	newRepoURL  *ui.Signal[string]
+	repoLoading *ui.Signal[bool]
+}
+
+func newHelmUIState() helmUIState {
+	emptyRels := []helm.ReleaseItem{}
+	emptyRepos := []helm.RepoItem{}
+	emptyCharts := []helm.ChartItem{}
+	return helmUIState{
+		releases:    ui.NewSignal(&emptyRels),
+		listLoading: ui.NewSignal(false),
+		err:         ui.NewSignal(""),
+
+		detail:      ui.NewSignal[*helm.ReleaseDetail](nil),
+		loading:     ui.NewSignal(false),
+		histLoading: ui.NewSignal(false),
+		inspTab:     ui.NewSignal(0),
+		diffRev:     ui.NewSignal(0),
+		diffMode:    ui.NewSignal(0),
+		diffLayout:  ui.NewSignal(0),
+		diffExpand:  ui.NewSignal(false),
+		diffHunkIdx: ui.NewSignal(0),
+		editor:      newReadOnlyCodeEditor(langYAML, false),
+		diffEditor:  newYAMLDiffState(),
+
+		repos:       ui.NewSignal(&emptyRepos),
+		charts:      ui.NewSignal(&emptyCharts),
+		repoFilter:  ui.NewSignal("All Repositories"),
+		chartQuery:  ui.NewSignal(""),
+		newRepoName: ui.NewSignal(""),
+		newRepoURL:  ui.NewSignal(""),
+		repoLoading: ui.NewSignal(false),
+	}
+}
 
 func (a *App) refreshHelmAsync() {
 	if a.helm == nil || a.client == nil {
@@ -10,38 +80,38 @@ func (a *App) refreshHelmAsync() {
 	}
 	gen := a.contextGen.Load()
 	hc := a.helm
-	a.helmRefreshMu.Lock()
-	if a.helmFetching {
-		a.helmRefreshMu.Unlock()
+	a.helmUI.refreshMu.Lock()
+	if a.helmUI.fetching {
+		a.helmUI.refreshMu.Unlock()
 		return
 	}
-	a.helmFetching = true
-	a.helmRefreshMu.Unlock()
+	a.helmUI.fetching = true
+	a.helmUI.refreshMu.Unlock()
 
 	a.postUI(func() {
 		if a.contextGen.Load() == gen {
-			a.helmListLoading.Set(true)
+			a.helmUI.listLoading.Set(true)
 		}
 	})
 
 	go func() {
 		defer func() {
-			a.helmRefreshMu.Lock()
-			a.helmFetching = false
-			a.helmRefreshMu.Unlock()
+			a.helmUI.refreshMu.Lock()
+			a.helmUI.fetching = false
+			a.helmUI.refreshMu.Unlock()
 		}()
 		rels, err := hc.ListReleases("")
 		a.postUI(func() {
 			if a.contextGen.Load() != gen {
 				return
 			}
-			a.helmListLoading.Set(false)
+			a.helmUI.listLoading.Set(false)
 			if err != nil {
-				a.helmErr.Set(err.Error())
+				a.helmUI.err.Set(err.Error())
 				return
 			}
-			a.helmErr.Set("")
-			a.helmReleases.Set(&rels)
+			a.helmUI.err.Set("")
+			a.helmUI.releases.Set(&rels)
 		})
 	}()
 }
@@ -50,16 +120,16 @@ func (a *App) reloadHelmRepos() {
 	if a.helm == nil {
 		return
 	}
-	repoFilter := a.helmRepoFilter.Peek()
+	repoFilter := a.helmUI.repoFilter.Peek()
 	if isAllRepos(repoFilter) {
 		repoFilter = allReposCanonical
 	}
-	query := a.helmChartQuery.Peek()
+	query := a.helmUI.chartQuery.Peek()
 	go func() {
 		repos, charts, _ := a.helm.ListReposAndSearchCharts(repoFilter, query, 400)
 		a.postUI(func() {
-			a.helmRepos.Set(&repos)
-			a.helmCharts.Set(&charts)
+			a.helmUI.repos.Set(&repos)
+			a.helmUI.charts.Set(&charts)
 		})
 	}()
 }
@@ -69,22 +139,22 @@ func (a *App) loadHelmDetail(ns, name string) {
 		return
 	}
 	gen := a.contextGen.Load()
-	seq := a.helmDetailSeq.Add(1)
-	a.helmHistSeq.Add(1)
-	a.helmHistLoaded = ""
-	a.helmHistLoading.Set(false)
+	seq := a.helmUI.detailSeq.Add(1)
+	a.helmUI.histSeq.Add(1)
+	a.helmUI.histLoaded = ""
+	a.helmUI.histLoading.Set(false)
 	hc := a.helm
-	a.helmLoading.Set(true)
-	a.helmDetail.Set(nil)
+	a.helmUI.loading.Set(true)
+	a.helmUI.detail.Set(nil)
 	go func() {
 		detail, err := hc.GetReleaseLatestDetail(ns, name)
 		a.postUI(func() {
-			if a.contextGen.Load() != gen || a.helmDetailSeq.Load() != seq {
+			if a.contextGen.Load() != gen || a.helmUI.detailSeq.Load() != seq {
 				return
 			}
-			a.helmLoading.Set(false)
+			a.helmUI.loading.Set(false)
 			if err != nil {
-				a.helmDetail.Set(&helm.ReleaseDetail{
+				a.helmUI.detail.Set(&helm.ReleaseDetail{
 					Name:      name,
 					Namespace: ns,
 					Status:    "error",
@@ -92,9 +162,9 @@ func (a *App) loadHelmDetail(ns, name string) {
 				})
 				return
 			}
-			a.helmDiffRev.Set(0)
-			a.helmDetail.Set(detail)
-			if a.helmInspTab.Peek() == 4 {
+			a.helmUI.diffRev.Set(0)
+			a.helmUI.detail.Set(detail)
+			if a.helmUI.inspTab.Peek() == 4 {
 				a.loadHelmHistory()
 			}
 		})
@@ -108,34 +178,34 @@ func (a *App) loadHelmHistory() {
 		return
 	}
 	ins := a.inspector.Peek()
-	det := a.helmDetail.Peek()
+	det := a.helmUI.detail.Peek()
 	if !ins.Open || ins.Kind != "HelmRelease" || det == nil || det.Status == "error" || len(det.History) > 0 {
 		return
 	}
 	key := det.Namespace + "/" + det.Name
-	if a.helmHistLoaded == key {
+	if a.helmUI.histLoaded == key {
 		return
 	}
-	a.helmHistLoaded = key
+	a.helmUI.histLoaded = key
 	gen := a.contextGen.Load()
-	detSeq := a.helmDetailSeq.Load()
-	seq := a.helmHistSeq.Add(1)
+	detSeq := a.helmUI.detailSeq.Load()
+	seq := a.helmUI.histSeq.Add(1)
 	hc := a.helm
 	ns, name := det.Namespace, det.Name
 
-	a.helmHistLoading.Set(true)
+	a.helmUI.histLoading.Set(true)
 
 	go func() {
 		revs, err := hc.GetReleaseHistory(ns, name, 20)
 		a.postUI(func() {
-			if a.contextGen.Load() != gen || a.helmDetailSeq.Load() != detSeq || a.helmHistSeq.Load() != seq {
+			if a.contextGen.Load() != gen || a.helmUI.detailSeq.Load() != detSeq || a.helmUI.histSeq.Load() != seq {
 				return
 			}
-			a.helmHistLoading.Set(false)
+			a.helmUI.histLoading.Set(false)
 			if err != nil || len(revs) == 0 {
 				return
 			}
-			cur := a.helmDetail.Peek()
+			cur := a.helmUI.detail.Peek()
 			if cur == nil || cur.Namespace != ns || cur.Name != name {
 				return
 			}
@@ -151,8 +221,8 @@ func (a *App) loadHelmHistory() {
 			if diffRev == 0 {
 				diffRev = revs[0].Revision
 			}
-			a.helmDiffRev.Set(diffRev)
-			a.helmDetail.Set(&upd)
+			a.helmUI.diffRev.Set(diffRev)
+			a.helmUI.detail.Set(&upd)
 		})
 	}()
 }

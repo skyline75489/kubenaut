@@ -15,6 +15,22 @@ import (
 	"github.com/egoist/mygo/plugins/preferences"
 )
 
+type prefPersistence struct {
+	mu      sync.Mutex
+	store   PrefStore
+	loading bool
+	timer   *time.Timer
+}
+
+func (p *prefPersistence) location() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.store == nil {
+		return ""
+	}
+	return p.store.Location()
+}
+
 const (
 	prefStorageKey = brand.PrefStorageKey
 
@@ -251,10 +267,10 @@ func (a *App) BindPreferences(store PrefStore) {
 	if store == nil {
 		return
 	}
-	a.prefMu.Lock()
-	a.prefStore = store
-	a.prefLoading = true
-	a.prefMu.Unlock()
+	a.pref.mu.Lock()
+	a.pref.store = store
+	a.pref.loading = true
+	a.pref.mu.Unlock()
 
 	p, ok := store.Load()
 	if !ok {
@@ -263,9 +279,9 @@ func (a *App) BindPreferences(store PrefStore) {
 	p = p.Normalize()
 	a.applyPreferencesToSignals(p, true)
 
-	a.prefMu.Lock()
-	a.prefLoading = false
-	a.prefMu.Unlock()
+	a.pref.mu.Lock()
+	a.pref.loading = false
+	a.pref.mu.Unlock()
 }
 
 func (a *App) applyPreferencesToSignals(p UserPreferences, restoreCluster bool) {
@@ -286,12 +302,12 @@ func (a *App) applyPreferencesToSignals(p UserPreferences, restoreCluster bool) 
 	a.externalEditor.Set(p.ExternalEditor)
 	a.customEditorCmd.Set(p.CustomEditorCmd)
 	a.externalEditorLabel.Set(a.editorLabelForID(p.ExternalEditor))
-	a.inspWrap.Set(p.SoftWrapDefault)
-	a.yamlEditWrap.Set(p.SoftWrapDefault)
-	a.helmModalWrap.Set(p.SoftWrapDefault)
-	a.inspClean.Set(p.HideManaged)
-	a.helmDiffLayout.Set(p.HelmDiffLayout)
-	a.helmDiffExpand.Set(p.HelmDiffExpand)
+	a.insp.wrap.Set(p.SoftWrapDefault)
+	a.dialogs.yamlEdit.wrap.Set(p.SoftWrapDefault)
+	a.dialogs.helmModal.wrap.Set(p.SoftWrapDefault)
+	a.insp.clean.Set(p.HideManaged)
+	a.helmUI.diffLayout.Set(p.HelmDiffLayout)
+	a.helmUI.diffExpand.Set(p.HelmDiffExpand)
 	a.exec.shell.Set(p.DefaultShell)
 
 	a.autoRefresh.Set(p.WatchEnabled)
@@ -334,8 +350,8 @@ func (a *App) applyPreferencesToSignals(p UserPreferences, restoreCluster bool) 
 	} else if isAllNamespaces(a.namespace.Peek()) {
 		a.namespace.Set(a.t("ns.all"))
 	}
-	if isAllRepos(a.helmRepoFilter.Peek()) {
-		a.helmRepoFilter.Set(a.t("helm.repos.all"))
+	if isAllRepos(a.helmUI.repoFilter.Peek()) {
+		a.helmUI.repoFilter.Set(a.t("helm.repos.all"))
 	}
 
 	a.applyEditorFontSize(float32(p.EditorFontSize))
@@ -360,10 +376,10 @@ func (a *App) SnapshotPreferences() UserPreferences {
 		TerminalFontSize:   a.termFontSize.Peek(),
 		ExternalEditor:     a.externalEditor.Peek(),
 		CustomEditorCmd:    a.customEditorCmd.Peek(),
-		SoftWrapDefault:    a.inspWrap.Peek(),
-		HideManaged:        a.inspClean.Peek(),
-		HelmDiffLayout:     a.helmDiffLayout.Peek(),
-		HelmDiffExpand:     a.helmDiffExpand.Peek(),
+		SoftWrapDefault:    a.insp.wrap.Peek(),
+		HideManaged:        a.insp.clean.Peek(),
+		HelmDiffLayout:     a.helmUI.diffLayout.Peek(),
+		HelmDiffExpand:     a.helmUI.diffExpand.Peek(),
 		DefaultShell:       a.exec.shell.Peek(),
 		KubeconfigPaths:    append([]string(nil), (*a.kubeconfigPaths.Peek())...),
 		WatchEnabled:       a.autoRefresh.Peek(),
@@ -379,32 +395,32 @@ func (a *App) SnapshotPreferences() UserPreferences {
 }
 
 func (a *App) scheduleSavePreferences() {
-	a.prefMu.Lock()
-	if a.prefStore == nil || a.prefLoading {
-		a.prefMu.Unlock()
+	a.pref.mu.Lock()
+	if a.pref.store == nil || a.pref.loading {
+		a.pref.mu.Unlock()
 		return
 	}
 	snap := a.SnapshotPreferences()
-	if a.prefTimer != nil {
-		a.prefTimer.Stop()
+	if a.pref.timer != nil {
+		a.pref.timer.Stop()
 	}
-	store := a.prefStore
-	a.prefTimer = time.AfterFunc(200*time.Millisecond, func() {
+	store := a.pref.store
+	a.pref.timer = time.AfterFunc(200*time.Millisecond, func() {
 		_ = store.Save(snap)
 	})
-	a.prefMu.Unlock()
+	a.pref.mu.Unlock()
 }
 
 // FlushPreferences immediately persists any pending preference edits.
 func (a *App) FlushPreferences() {
-	a.prefMu.Lock()
-	if a.prefTimer != nil {
-		a.prefTimer.Stop()
-		a.prefTimer = nil
+	a.pref.mu.Lock()
+	if a.pref.timer != nil {
+		a.pref.timer.Stop()
+		a.pref.timer = nil
 	}
-	store := a.prefStore
-	loading := a.prefLoading
-	a.prefMu.Unlock()
+	store := a.pref.store
+	loading := a.pref.loading
+	a.pref.mu.Unlock()
 
 	if store != nil && !loading {
 		_ = store.Save(a.SnapshotPreferences())
@@ -413,21 +429,21 @@ func (a *App) FlushPreferences() {
 
 // ResetPreferences restores default preferences and clears saved overrides.
 func (a *App) ResetPreferences() {
-	a.prefMu.Lock()
-	store := a.prefStore
-	a.prefLoading = true
-	if a.prefTimer != nil {
-		a.prefTimer.Stop()
-		a.prefTimer = nil
+	a.pref.mu.Lock()
+	store := a.pref.store
+	a.pref.loading = true
+	if a.pref.timer != nil {
+		a.pref.timer.Stop()
+		a.pref.timer = nil
 	}
-	a.prefMu.Unlock()
+	a.pref.mu.Unlock()
 
 	def := DefaultPreferences()
 	a.applyPreferencesToSignals(def, false)
 
-	a.prefMu.Lock()
-	a.prefLoading = false
-	a.prefMu.Unlock()
+	a.pref.mu.Lock()
+	a.pref.loading = false
+	a.pref.mu.Unlock()
 
 	if store != nil {
 		_ = store.Reset()

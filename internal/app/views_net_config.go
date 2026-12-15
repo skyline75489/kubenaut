@@ -1177,8 +1177,8 @@ func (a *App) secretsView() {
 					RawJSON:    sec.RawJSON,
 					SecretType: sec.Type,
 				})
-				a.inspTab.Set(dataTabIndex)
-				a.secretReveal.Set(true)
+				a.insp.tab.Set(dataTabIndex)
+				a.insp.secretReveal.Set(true)
 			})
 			if sec.Type == "kubernetes.io/tls" {
 				m.Item(a.t("menu.inspectTLSCert")).OnClick(func() {
@@ -1189,7 +1189,7 @@ func (a *App) secretsView() {
 						RawJSON:    sec.RawJSON,
 						SecretType: sec.Type,
 					})
-					a.inspTab.Set(tlsCertTabIndex)
+					a.insp.tab.Set(tlsCertTabIndex)
 				})
 			}
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Secret", sec.Namespace, sec.Name, sec.RawJSON) })

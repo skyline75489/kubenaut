@@ -187,7 +187,7 @@ func TestGenerateReadmeScreenshots(t *testing.T) {
 		a.activeServer.Set("https://k8s.prod.example.com:6443")
 		a.contextsList.Set(&ctxs)
 		a.snapshot.Set(snap)
-		a.helmReleases.Set(&rels)
+		a.helmUI.releases.Set(&rels)
 		a.pf.items.Set(&pfs)
 		return a
 	}
@@ -219,7 +219,7 @@ func TestGenerateReadmeScreenshots(t *testing.T) {
 		tt.SetScale(1.5)
 		tt.SetTitleBar(ui.TitleBar{Height: EmbeddedTitleBarHeight})
 		a.openInspector("Pod", "production", "api-gateway-7c9f8b4d6-x4k2m", apiPodRaw, []string{"gateway", "envoy-sidecar"}, 0)
-		a.inspTab.Set(inspTabYAML) // YAML syntax-highlighted view
+		a.insp.tab.Set(inspTabYAML) // YAML syntax-highlighted view
 		saveShot("pods-inspector-dark.png", tt)
 		tt.Close()
 	}
@@ -244,9 +244,9 @@ func TestGenerateReadmeScreenshots(t *testing.T) {
 		tt.SetScale(1.5)
 		tt.SetTitleBar(ui.TitleBar{Height: EmbeddedTitleBarHeight})
 		a.openInspector("HelmRelease", "production", "api-gateway", "", nil, 0)
-		a.helmLoading.Set(false)
-		a.helmDiffRev.Set(4)
-		a.helmDetail.Set(&helm.ReleaseDetail{
+		a.helmUI.loading.Set(false)
+		a.helmUI.diffRev.Set(4)
+		a.helmUI.detail.Set(&helm.ReleaseDetail{
 			Name:         "api-gateway",
 			Namespace:    "production",
 			Revision:     5,
@@ -263,9 +263,9 @@ func TestGenerateReadmeScreenshots(t *testing.T) {
 				{Revision: 3, Status: "superseded", Chart: "api-gateway-2.12.0", Description: "Enable TLS 1.3", UserValuesYAML: "replicaCount: 2\n"},
 			},
 		})
-		a.helmInspTab.Set(4)    // History & Diff
-		a.helmDiffLayout.Set(0) // Split DiffView
-		a.helmDiffExpand.Set(true)
+		a.helmUI.inspTab.Set(4)    // History & Diff
+		a.helmUI.diffLayout.Set(0) // Split DiffView
+		a.helmUI.diffExpand.Set(true)
 		saveShot("helm-diff-light.png", tt)
 		tt.Close()
 	}

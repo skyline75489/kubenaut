@@ -61,7 +61,7 @@ func (a *App) hasClusterOrMockData() bool {
 	if a.hasClient.Get() {
 		return true
 	}
-	if len(*a.helmReleases.Get()) > 0 || len(*a.pf.items.Get()) > 0 {
+	if len(*a.helmUI.releases.Get()) > 0 || len(*a.pf.items.Get()) > 0 {
 		return true
 	}
 	return snapshotHasAnyData(a.snapshot.Get())
@@ -102,8 +102,8 @@ func (a *App) SwitchToContext(ctxName string) {
 	a.filterCache = nil
 	a.snapshot.Set(emptySnap)
 	a.metrics.Set(&kube.MetricsSnapshot{})
-	a.helmReleases.Set(&emptyRels)
-	a.helmErr.Set("")
+	a.helmUI.releases.Set(&emptyRels)
+	a.helmUI.err.Set("")
 	a.clearActiveCRD()
 	a.drillReturn.Set(nil)
 	a.gwRouteKind.Set(a.t("gw.routes.all"))
@@ -173,8 +173,8 @@ func (a *App) reloadKubeconfigSources(extraPaths []string, preferredCtx string, 
 	a.filterCache = nil
 	a.snapshot.Set(emptySnap)
 	a.metrics.Set(&kube.MetricsSnapshot{})
-	a.helmReleases.Set(&emptyRels)
-	a.helmErr.Set("")
+	a.helmUI.releases.Set(&emptyRels)
+	a.helmUI.err.Set("")
 	a.clearActiveCRD()
 	a.drillReturn.Set(nil)
 	a.gwRouteKind.Set(a.t("gw.routes.all"))
@@ -282,9 +282,7 @@ func (a *App) RescanKubeconfigs() {
 
 func (a *App) OpenKubeconfigFileDialog() {
 	a.ctxPickerOpen.Set(false)
-	a.trayMu.Lock()
-	win := a.mainWin
-	a.trayMu.Unlock()
+	win := a.sysTray.window()
 
 	defaultDir := ""
 	if home, err := os.UserHomeDir(); err == nil {
@@ -318,12 +316,12 @@ func (a *App) OpenKubeconfigFileDialog() {
 
 func (a *App) openPasteKubeconfigModal() {
 	a.ctxPickerOpen.Set(false)
-	a.kcPasteName.Set("imported-cluster")
-	a.kcPasteErr.Set("")
-	a.kubeconfigPasteEditor.Buffer.Reset("apiVersion: v1\nkind: Config\nclusters:\n  - name: my-cluster\n    cluster:\n      server: https://127.0.0.1:6443\ncontexts:\n  - name: my-context\n    context:\n      cluster: my-cluster\n      user: my-user\ncurrent-context: my-context\nusers:\n  - name: my-user\n    user:\n      token: \"\"\n")
-	a.kubeconfigPasteEditor.ScrollTo(0)
-	a.kubeconfigPasteEditor.Refresh()
-	a.kcPasteOpen.Set(true)
+	a.dialogs.kcPaste.name.Set("imported-cluster")
+	a.dialogs.kcPaste.err.Set("")
+	a.dialogs.kcPaste.editor.Buffer.Reset("apiVersion: v1\nkind: Config\nclusters:\n  - name: my-cluster\n    cluster:\n      server: https://127.0.0.1:6443\ncontexts:\n  - name: my-context\n    context:\n      cluster: my-cluster\n      user: my-user\ncurrent-context: my-context\nusers:\n  - name: my-user\n    user:\n      token: \"\"\n")
+	a.dialogs.kcPaste.editor.ScrollTo(0)
+	a.dialogs.kcPaste.editor.Refresh()
+	a.dialogs.kcPaste.open.Set(true)
 }
 
 func sanitizeConfigFilename(name string) string {
@@ -736,12 +734,12 @@ func (a *App) clusterConnectingView() {
 
 // pasteKubeconfigDialogView renders a modal allowing users to paste a kubeconfig YAML directly into the application.
 func (a *App) pasteKubeconfigDialogView() {
-	ui.Watch(a.kcPasteOpen.Get, func(open, wasOpen bool) {
+	ui.Watch(a.dialogs.kcPaste.open.Get, func(open, wasOpen bool) {
 		if wasOpen && !open {
-			clearEditorBuffer(a.kubeconfigPasteEditor, langYAML)
+			clearEditorBuffer(a.dialogs.kcPaste.editor, langYAML)
 		}
 	})
-	ui.Dialog(a.kcPasteOpen, func(panel ui.Element) {
+	ui.Dialog(a.dialogs.kcPaste.open, func(panel ui.Element) {
 		panel.Style(stModal, s.Width(680))
 		ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Grow(1), s.MinHeight(0)).Children(func() {
 			titleEl := ui.Text(a.t("dlg.kc.title")).Role(ui.RoleHeading).Level(1).Style(s.FontSize(16), s.FontWeight(s.Bold))
@@ -750,26 +748,26 @@ func (a *App) pasteKubeconfigDialogView() {
 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
 				nameLbl := ui.Text(a.t("dlg.kc.fileName")).Style(s.FontSize(12), s.FontWeight(s.Semibold))
-				ui.TextInput(a.kcPasteName).Placeholder(a.t("dlg.kc.fileNamePh")).LabelledBy(nameLbl).Style(s.Grow(1))
+				ui.TextInput(a.dialogs.kcPaste.name).Placeholder(a.t("dlg.kc.fileNamePh")).LabelledBy(nameLbl).Style(s.Grow(1))
 			})
 
-			editor.View(a.kubeconfigPasteEditor).Style(stEditorBox, s.Basis(300), s.MinHeight(110), s.Grow(1), s.Shrink(1))
+			editor.View(a.dialogs.kcPaste.editor).Style(stEditorBox, s.Basis(300), s.MinHeight(110), s.Grow(1), s.Shrink(1))
 
-			ui.Show(func() bool { return a.kcPasteErr.Get() != "" }, func() {
-				ui.Text(a.kcPasteErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+			ui.Show(func() bool { return a.dialogs.kcPaste.err.Get() != "" }, func() {
+				ui.Text(a.dialogs.kcPaste.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 			})
 
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-				ui.Button(a.t("common.cancel")).OnClick(func() { a.kcPasteOpen.Set(false) })
+				ui.Button(a.t("common.cancel")).OnClick(func() { a.dialogs.kcPaste.open.Set(false) })
 				ui.PrimaryButton(a.t("dlg.kc.importConnect")).OnClick(func() {
-					raw := a.kubeconfigPasteEditor.Buffer.String()
-					name := a.kcPasteName.Peek()
+					raw := a.dialogs.kcPaste.editor.Buffer.String()
+					name := a.dialogs.kcPaste.name.Peek()
 					if err := a.ImportKubeconfigYAML(name, raw); err != nil {
-						a.kcPasteErr.Set(err.Error())
+						a.dialogs.kcPaste.err.Set(err.Error())
 						return
 					}
-					a.kcPasteErr.Set("")
-					a.kcPasteOpen.Set(false)
+					a.dialogs.kcPaste.err.Set("")
+					a.dialogs.kcPaste.open.Set(false)
 				})
 			})
 		})
@@ -865,7 +863,7 @@ func (a *App) Refresh() {
 
 func (a *App) allNamespaces() []string {
 	sn := a.snapshot.Get()
-	rels := *a.helmReleases.Get()
+	rels := *a.helmUI.releases.Get()
 	allLbl := a.t("ns.all")
 	seen := make(map[string]bool, len(sn.Namespaces))
 	for _, n := range sn.Namespaces {

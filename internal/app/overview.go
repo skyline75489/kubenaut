@@ -46,7 +46,7 @@ func (a *App) overviewView() {
 		sn := a.snapshot.Get()
 		selNS := a.namespace.Get()
 		allNS := isAllNamespaces(selNS)
-		rels := *a.helmReleases.Get()
+		rels := *a.helmUI.releases.Get()
 
 		matchNS := func(ns string) bool {
 			return allNS || ns == "" || ns == selNS

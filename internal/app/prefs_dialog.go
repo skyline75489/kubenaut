@@ -194,12 +194,10 @@ func (a *App) prefsGeneralTab() {
 	ui.Column().Style(stPanelCard).Children(func() {
 		ui.Text(a.t("prefs.storageHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			loc := "(persistence disabled)"
-			a.prefMu.Lock()
-			if a.prefStore != nil {
-				loc = a.prefStore.Location()
+			loc := a.pref.location()
+			if loc == "" {
+				loc = "(persistence disabled)"
 			}
-			a.prefMu.Unlock()
 			ui.Text(loc).Style(stSmallMute, stMono, s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
 			ui.Button(a.t("common.copyPath")).Style(s.NoShrink(true)).OnClick(func() {
 				a.copyText(loc, "preferences path")
@@ -575,22 +573,22 @@ func (a *App) prefsEditorTab() {
 	ui.Column().Style(stPanelCard).Children(func() {
 		ui.Text(a.t("prefs.yamlDefaultsHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 
-		ui.Checkbox(a.inspWrap, a.t("prefs.softWrap")).OnChange(func() {
-			w := a.inspWrap.Peek()
-			a.yamlEditWrap.Set(w)
-			a.helmModalWrap.Set(w)
-			a.yamlEditor.SoftWrap = w
-			a.yamlEditor.Refresh()
-			a.helmValuesEditor.SoftWrap = w
-			a.helmValuesEditor.Refresh()
+		ui.Checkbox(a.insp.wrap, a.t("prefs.softWrap")).OnChange(func() {
+			w := a.insp.wrap.Peek()
+			a.dialogs.yamlEdit.wrap.Set(w)
+			a.dialogs.helmModal.wrap.Set(w)
+			a.dialogs.yamlEdit.editor.SoftWrap = w
+			a.dialogs.yamlEdit.editor.Refresh()
+			a.dialogs.helmModal.valuesEditor.SoftWrap = w
+			a.dialogs.helmModal.valuesEditor.Refresh()
 		})
 
-		ui.Checkbox(a.inspClean, a.t("prefs.hideManaged"))
-		ui.Checkbox(a.helmDiffExpand, a.t("prefs.expandDiff"))
+		ui.Checkbox(a.insp.clean, a.t("prefs.hideManaged"))
+		ui.Checkbox(a.helmUI.diffExpand, a.t("prefs.expandDiff"))
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			diffLbl := ui.Text(a.t("prefs.diffLayout")).Style(s.FontSize(13), s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0))
-			ui.Segmented(a.helmDiffLayout, a.t("prefs.diffSplit"), a.t("prefs.diffUnified")).LabelledBy(diffLbl).Style(s.NoShrink(true))
+			ui.Segmented(a.helmUI.diffLayout, a.t("prefs.diffSplit"), a.t("prefs.diffUnified")).LabelledBy(diffLbl).Style(s.NoShrink(true))
 		})
 	})
 

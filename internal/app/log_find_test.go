@@ -13,7 +13,7 @@ func TestPodLogsFindEnterAndShiftEnter(t *testing.T) {
 
 	tester := ui.NewTester(a.View, 1280, 800)
 	a.openInspector("Pod", "prod", "web-0", `{"kind":"Pod","metadata":{"name":"web-0","namespace":"prod"}}`, []string{"web"}, 0)
-	a.inspTab.Set(podTabLogs)
+	a.insp.tab.Set(podTabLogs)
 	a.logs.find.Set("error")
 	tester.Frame()
 
@@ -50,7 +50,7 @@ func TestCtrlFFocusesPodLogsFindWhenViewingLogs(t *testing.T) {
 
 	tester := ui.NewTester(a.View, 1280, 800)
 	a.openInspector("Pod", "prod", "web-0", `{"kind":"Pod","metadata":{"name":"web-0","namespace":"prod"}}`, []string{"web"}, 0)
-	a.inspTab.Set(podTabLogs)
+	a.insp.tab.Set(podTabLogs)
 	tester.Frame()
 
 	// Ctrl+F while on Pod Logs tab should focus the Pod Logs Find field.
@@ -68,7 +68,7 @@ func TestCtrlFFocusesPodLogsFindWhenViewingLogs(t *testing.T) {
 	}
 
 	// Switching away from Logs tab: Ctrl+F should focus the top resource filter bar.
-	a.inspTab.Set(inspTabYAML)
+	a.insp.tab.Set(inspTabYAML)
 	tester.Frame()
 	tester.Key(ui.Cmd, ui.KeyF)
 	tester.Frame()

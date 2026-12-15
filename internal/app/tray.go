@@ -3,12 +3,34 @@ package app
 import (
 	"fmt"
 	"runtime"
+	"sync"
+	"sync/atomic"
 
 	"github.com/skyline75489/kubenaut/internal/brand"
 	"github.com/skyline75489/kubenaut/internal/kube"
 
 	"github.com/egoist/mygo"
 )
+
+type trayState struct {
+	mu       sync.Mutex
+	tray     *mygo.Tray
+	mainWin  *mygo.Window
+	attached atomic.Bool
+	quitting atomic.Bool
+}
+
+func (t *trayState) window() *mygo.Window {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.mainWin
+}
+
+func (t *trayState) currentTray() *mygo.Tray {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.tray
+}
 
 // AttachTray creates a native OS system tray / menu-bar icon wired to the main window,
 // showing cluster context status and quick access to active local TCP port-forwards.
@@ -23,9 +45,9 @@ func (a *App) AttachTray(win *mygo.Window) {
 	}
 	iconBytes := TrayIconPNG(iconSize, isTemplate)
 
-	a.trayMu.Lock()
-	a.mainWin = win
-	a.trayMu.Unlock()
+	a.sysTray.mu.Lock()
+	a.sysTray.mainWin = win
+	a.sysTray.mu.Unlock()
 
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID:             brand.TrayID,
@@ -42,33 +64,33 @@ func (a *App) AttachTray(win *mygo.Window) {
 		a.BringWindowToFront()
 	})
 
-	a.trayMu.Lock()
-	a.tray = tray
-	a.trayMu.Unlock()
-	a.trayAttached.Store(true)
+	a.sysTray.mu.Lock()
+	a.sysTray.tray = tray
+	a.sysTray.mu.Unlock()
+	a.sysTray.attached.Store(true)
 }
 
 func (a *App) DestroyTray() {
-	a.trayAttached.Store(false)
-	a.trayMu.Lock()
-	tray := a.tray
-	a.tray = nil
-	a.trayMu.Unlock()
+	a.sysTray.attached.Store(false)
+	a.sysTray.mu.Lock()
+	tray := a.sysTray.tray
+	a.sysTray.tray = nil
+	a.sysTray.mu.Unlock()
 	if tray != nil {
 		tray.Destroy()
 	}
 }
 
-func (a *App) MarkQuitting()  { a.quitting.Store(true) }
-func (a *App) ClearQuitting() { a.quitting.Store(false) }
+func (a *App) MarkQuitting()  { a.sysTray.quitting.Store(true) }
+func (a *App) ClearQuitting() { a.sysTray.quitting.Store(false) }
 
 // ShouldHideOnClose reports whether closing the main window should hide it to the
 // system tray instead of quitting the application (opt-in, defaults to false).
 func (a *App) ShouldHideOnClose() bool {
-	if a.quitting.Load() {
+	if a.sysTray.quitting.Load() {
 		return false
 	}
-	return a.minimizeToTray.Peek() && a.trayAttached.Load()
+	return a.minimizeToTray.Peek() && a.sysTray.attached.Load()
 }
 
 func (a *App) BringWindowToFront() {
@@ -76,10 +98,7 @@ func (a *App) BringWindowToFront() {
 }
 
 func (a *App) bringWindowToFront() {
-	a.trayMu.Lock()
-	win := a.mainWin
-	a.trayMu.Unlock()
-	if win != nil {
+	if win := a.sysTray.window(); win != nil {
 		win.Show()
 		win.Restore()
 		win.Focus()
@@ -87,9 +106,7 @@ func (a *App) bringWindowToFront() {
 }
 
 func (a *App) refreshTray() {
-	a.trayMu.Lock()
-	tray := a.tray
-	a.trayMu.Unlock()
+	tray := a.sysTray.currentTray()
 	if tray == nil {
 		return
 	}
