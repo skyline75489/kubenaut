@@ -174,6 +174,50 @@ func FormatMemoryBytes(b int64) string {
 	}
 }
 
+// FormatCPUMilliCompact formats millicores concisely for dense C/R/L cells
+// (e.g. 42m, 500m, 1, 1.5, 2.25).
+func FormatCPUMilliCompact(milli int64) string {
+	if milli <= 0 {
+		return "0m"
+	}
+	if milli < 1000 {
+		return fmt.Sprintf("%dm", milli)
+	}
+	if milli%1000 == 0 {
+		return fmt.Sprintf("%d", milli/1000)
+	}
+	s := fmt.Sprintf("%.2f", float64(milli)/1000.0)
+	s = strings.TrimRight(s, "0")
+	return strings.TrimRight(s, ".")
+}
+
+// FormatMemoryBytesCompact formats bytes into compact binary units without a space
+// (e.g. 128Mi, 1.5Gi, 512Ki) for dense C/R/L cells.
+func FormatMemoryBytesCompact(b int64) string {
+	if b <= 0 {
+		return "0Mi"
+	}
+	const (
+		ki = 1024.0
+		mi = 1024.0 * 1024.0
+		gi = 1024.0 * 1024.0 * 1024.0
+		ti = 1024.0 * 1024.0 * 1024.0 * 1024.0
+	)
+	fb := float64(b)
+	switch {
+	case fb >= ti:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", fb/ti), ".0") + "Ti"
+	case fb >= gi:
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", fb/gi), ".0") + "Gi"
+	case fb >= mi:
+		return fmt.Sprintf("%.0fMi", fb/mi)
+	case fb >= ki:
+		return fmt.Sprintf("%.0fKi", fb/ki)
+	default:
+		return fmt.Sprintf("%dB", b)
+	}
+}
+
 func isMetricsUnsupportedErr(err error) bool {
 	if err == nil {
 		return false

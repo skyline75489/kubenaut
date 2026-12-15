@@ -1002,6 +1002,16 @@ func decodePodItem(dec *json.Decoder, intern stringInterner) (PodItem, bool, err
 		Ports []struct {
 			ContainerPort int `json:"containerPort"`
 		} `json:"ports"`
+		Resources struct {
+			Requests struct {
+				CPU    string `json:"cpu"`
+				Memory string `json:"memory"`
+			} `json:"requests"`
+			Limits struct {
+				CPU    string `json:"cpu"`
+				Memory string `json:"memory"`
+			} `json:"limits"`
+		} `json:"resources"`
 		EnvFrom []struct {
 			ConfigMapRef *struct {
 				Name string `json:"name"`
@@ -1173,11 +1183,28 @@ func decodePodItem(dec *json.Decoder, intern stringInterner) (PodItem, bool, err
 	}
 
 	containers := make([]string, 0, len(p.Spec.Containers)+len(p.Spec.InitContainers))
+	var cpuReq, cpuLim, memReq, memLim int64
 	for _, ctr := range p.Spec.Containers {
 		containers = append(containers, ctr.Name)
+		cpuReq += ParseCPUQuantity(ctr.Resources.Requests.CPU)
+		cpuLim += ParseCPUQuantity(ctr.Resources.Limits.CPU)
+		memReq += ParseMemoryQuantity(ctr.Resources.Requests.Memory)
+		memLim += ParseMemoryQuantity(ctr.Resources.Limits.Memory)
 	}
 	for _, ic := range p.Spec.InitContainers {
 		containers = append(containers, ic.Name)
+		if v := ParseCPUQuantity(ic.Resources.Requests.CPU); v > cpuReq {
+			cpuReq = v
+		}
+		if v := ParseCPUQuantity(ic.Resources.Limits.CPU); v > cpuLim {
+			cpuLim = v
+		}
+		if v := ParseMemoryQuantity(ic.Resources.Requests.Memory); v > memReq {
+			memReq = v
+		}
+		if v := ParseMemoryQuantity(ic.Resources.Limits.Memory); v > memLim {
+			memLim = v
+		}
 	}
 	ownerKind, ownerName := primaryOwner(p.Metadata.OwnerReferences)
 	totalCount := len(p.Spec.Containers)
@@ -1202,6 +1229,10 @@ func decodePodItem(dec *json.Decoder, intern stringInterner) (PodItem, bool, err
 		ConfigMapsCSV:  intern.get(sortedUniqueCSV(cmSet)),
 		SecretsCSV:     intern.get(sortedUniqueCSV(secSet)),
 		PVCsCSV:        intern.get(sortedUniqueCSV(pvcSet)),
+		CPUReqMillis:   cpuReq,
+		CPULimMillis:   cpuLim,
+		MemReqBytes:    memReq,
+		MemLimBytes:    memLim,
 	}, true, nil
 }
 

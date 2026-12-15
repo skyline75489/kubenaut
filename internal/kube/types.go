@@ -52,6 +52,10 @@ type PodItem struct {
 	ConfigMapsCSV  string
 	SecretsCSV     string
 	PVCsCSV        string
+	CPUReqMillis   int64
+	CPULimMillis   int64
+	MemReqBytes    int64
+	MemLimBytes    int64
 	RawJSON        string
 }
 

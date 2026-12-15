@@ -3009,7 +3009,7 @@ func TestMetricsViewsExtraResourcesAndSaveLogs(t *testing.T) {
 	a.selectSection(sectionPods)
 	a.podSort.Set(ui.SortOrder{Column: "cpu", Descending: true})
 	tester.Frame()
-	if !hasText("250m") || !hasText("256 Mi") {
+	if !hasText("250m") || !hasText("256Mi") {
 		t.Fatalf("expected Pods table to display live CPU & Memory metrics")
 	}
 
@@ -3235,6 +3235,57 @@ func TestConfigMapDataKeySelectorSyntaxAndCerts(t *testing.T) {
 
 	a.closeInspector()
 	tester.Frame()
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}
+
+func TestPodResourceCRLDisplay(t *testing.T) {
+	a := New(nil, nil)
+	const mi = int64(1024 * 1024)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "prod"},
+		Pods: []kube.PodItem{
+			{
+				Name: "api-0", Namespace: "prod", Status: "Running", Ready: "1/1",
+				CPUReqMillis: 100, CPULimMillis: 500, MemReqBytes: 256 * mi, MemLimBytes: 512 * mi,
+			},
+			{
+				Name: "bare-0", Namespace: "prod", Status: "Running", Ready: "1/1",
+			},
+		},
+	})
+	a.section.Set(sectionPods)
+
+	tester := ui.NewTester(a.View, 1440, 800)
+
+	// 1. Without live metrics: shows -/R/L when configured
+	tester.Frame()
+	if !tester.HasText("-/100m/500m") || !tester.HasText("-/256Mi/512Mi") {
+		t.Fatalf("expected -/R/L fallback when metrics-server is unavailable")
+	}
+
+	// 2. With live metrics: shows C/R/L for configured pod and plain C for unconfigured pod
+	a.metrics.Set(&kube.MetricsSnapshot{
+		Available: true,
+		Pods: map[string]kube.PodMetric{
+			"prod/api-0":  {CPUMilli: 42, CPUDisplay: "42m", MemBytes: 128 * mi, MemDisplay: "128 Mi"},
+			"prod/bare-0": {CPUMilli: 15, CPUDisplay: "15m", MemBytes: 64 * mi, MemDisplay: "64 Mi"},
+		},
+	})
+	tester.Frame()
+	if !tester.HasText("42m/100m/500m") || !tester.HasText("128Mi/256Mi/512Mi") {
+		t.Fatalf("expected C/R/L formatting for pod with metrics + requests/limits")
+	}
+	if !tester.HasText("15m") || !tester.HasText("64Mi") {
+		t.Fatalf("expected concise C-only formatting for pod without requests/limits")
+	}
+
+	tip := a.formatPodResourceTooltip(a.t("pod.res.cpuTitle"), 42, 100, 500, true, kube.FormatCPUMilli)
+	if !strings.Contains(tip, "42m (8% of limit)") || !strings.Contains(tip, "100m") || !strings.Contains(tip, "500m") {
+		t.Fatalf("unexpected CPU resource tooltip: %q", tip)
+	}
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {
 		t.Fatalf("untracked signal reads: %v", untracked)

@@ -1389,3 +1389,38 @@ func TestExtraResourcesDecodeAndWatch(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodePodResourcesAggregation(t *testing.T) {
+	raw := json.RawMessage(`{
+		"metadata": {"name": "api-0", "namespace": "prod"},
+		"spec": {
+			"initContainers": [
+				{"name": "init-db", "resources": {"requests": {"cpu": "400m", "memory": "128Mi"}, "limits": {"cpu": "1", "memory": "256Mi"}}}
+			],
+			"containers": [
+				{"name": "app", "resources": {"requests": {"cpu": "150m", "memory": "256Mi"}, "limits": {"cpu": "500m", "memory": "512Mi"}}},
+				{"name": "sidecar", "resources": {"requests": {"cpu": "100m", "memory": "128Mi"}, "limits": {"cpu": "250m", "memory": "256Mi"}}}
+			]
+		},
+		"status": {"phase": "Running"}
+	}`)
+	pod, ok := parsePodItem(raw)
+	if !ok {
+		t.Fatalf("expected parsePodItem to succeed")
+	}
+	// Containers sum: cpuReq=250m, cpuLim=750m, memReq=384Mi, memLim=768Mi
+	// InitContainer max raises cpuReq to 400m and cpuLim to 1000m; memory stays at 384Mi / 768Mi.
+	if pod.CPUReqMillis != 400 || pod.CPULimMillis != 1000 {
+		t.Fatalf("unexpected CPU req/lim: %d / %d", pod.CPUReqMillis, pod.CPULimMillis)
+	}
+	const mi = int64(1024 * 1024)
+	if pod.MemReqBytes != 384*mi || pod.MemLimBytes != 768*mi {
+		t.Fatalf("unexpected Mem req/lim: %d / %d", pod.MemReqBytes, pod.MemLimBytes)
+	}
+	if got := FormatCPUMilliCompact(1000); got != "1" {
+		t.Fatalf("FormatCPUMilliCompact(1000) = %q", got)
+	}
+	if got := FormatMemoryBytesCompact(512 * mi); got != "512Mi" {
+		t.Fatalf("FormatMemoryBytesCompact(512Mi) = %q", got)
+	}
+}

@@ -173,6 +173,68 @@ func (a *App) nodesView() {
 	})
 }
 
+func formatPodResourceCRL(cur, req, lim int64, hasCur bool, fmtVal func(int64) string) string {
+	if !hasCur && req <= 0 && lim <= 0 {
+		return "-"
+	}
+	if hasCur && req <= 0 && lim <= 0 {
+		return fmtVal(cur)
+	}
+	cStr := "-"
+	if hasCur {
+		cStr = fmtVal(cur)
+	}
+	rStr := "-"
+	if req > 0 {
+		rStr = fmtVal(req)
+	}
+	lStr := "-"
+	if lim > 0 {
+		lStr = fmtVal(lim)
+	}
+	return cStr + "/" + rStr + "/" + lStr
+}
+
+func podResourceThresholdColor(cur, lim int64, hasCur bool) (s.Color, bool) {
+	if !hasCur || lim <= 0 || cur <= 0 {
+		return s.Color{}, false
+	}
+	pct := (cur * 100) / lim
+	switch {
+	case pct >= 95:
+		return s.Palette.Danger, true
+	case pct >= 80:
+		return s.Palette.Warning, true
+	default:
+		return s.Color{}, false
+	}
+}
+
+func (a *App) formatPodResourceTooltip(title string, cur, req, lim int64, hasCur bool, fmtVal func(int64) string) string {
+	curStr := a.t("pod.res.unset")
+	if hasCur {
+		curStr = fmtVal(cur)
+		if lim > 0 {
+			pct := (cur * 100) / lim
+			curStr += " " + a.tf("pod.res.ofLimit", pct)
+		}
+	}
+	reqStr := a.t("pod.res.unset")
+	if req > 0 {
+		reqStr = fmtVal(req)
+	}
+	limStr := a.t("pod.res.unset")
+	if lim > 0 {
+		limStr = fmtVal(lim)
+	}
+	return fmt.Sprintf("%s\n%s: %s\n%s: %s\n%s: %s",
+		title,
+		a.t("pod.res.current"), curStr,
+		a.t("pod.res.request"), reqStr,
+		a.t("pod.res.limit"), limStr,
+	)
+}
+
 func (a *App) podsView() {
 	cols := []ui.TableColumn{
 		{Title: a.t("col.namespace"), ID: "ns", Width: 125, MinWidth: 80, Sortable: true},
@@ -180,8 +242,8 @@ func (a *App) podsView() {
 		{Title: a.t("col.status"), ID: "status", Width: 145, MinWidth: 95, Sortable: true},
 		{Title: a.t("col.ready"), ID: "ready", Width: 65, MinWidth: 52, Align: s.Center, Sortable: true},
 		{Title: a.t("col.restarts"), ID: "restarts", Width: 75, MinWidth: 60, Align: s.End, Sortable: true},
-		{Title: a.t("col.cpu"), ID: "cpu", Width: 72, MinWidth: 54, Align: s.End, Sortable: true},
-		{Title: a.t("col.memory"), ID: "mem", Width: 82, MinWidth: 64, Align: s.End, Sortable: true},
+		{Title: a.t("col.cpu"), ID: "cpu", Width: 112, MinWidth: 72, Align: s.End, Sortable: true},
+		{Title: a.t("col.memory"), ID: "mem", Width: 128, MinWidth: 80, Align: s.End, Sortable: true},
 		{Title: a.t("col.node"), ID: "node", Width: 125, MinWidth: 80, Sortable: true},
 		{Title: a.t("col.podIP"), ID: "ip", Width: 115, MinWidth: 85, Sortable: true},
 		{Title: a.t("col.age"), ID: "age", Width: 65, MinWidth: 50, Align: s.End, Sortable: true},
@@ -236,9 +298,21 @@ func (a *App) podsView() {
 					if ms != nil && ms.Available {
 						c = cmp.Compare(ms.Pods[x.Namespace+"/"+x.Name].CPUMilli, ms.Pods[y.Namespace+"/"+y.Name].CPUMilli)
 					}
+					if c == 0 {
+						c = cmp.Compare(x.CPULimMillis, y.CPULimMillis)
+					}
+					if c == 0 {
+						c = cmp.Compare(x.CPUReqMillis, y.CPUReqMillis)
+					}
 				case "mem":
 					if ms != nil && ms.Available {
 						c = cmp.Compare(ms.Pods[x.Namespace+"/"+x.Name].MemBytes, ms.Pods[y.Namespace+"/"+y.Name].MemBytes)
+					}
+					if c == 0 {
+						c = cmp.Compare(x.MemLimBytes, y.MemLimBytes)
+					}
+					if c == 0 {
+						c = cmp.Compare(x.MemReqBytes, y.MemReqBytes)
 					}
 				case "node":
 					c = cmp.Compare(x.NodeName, y.NodeName)
@@ -294,24 +368,52 @@ func (a *App) podsView() {
 				cellText(fmt.Sprintf("%d", p.Restarts), stMono)
 			case 5:
 				podKey := p.Namespace + "/" + p.Name
-				cellTextDyn(func() string {
+				cpuReq, cpuLim := p.CPUReqMillis, p.CPULimMillis
+				curCPU := func() (int64, bool) {
 					if m := a.metrics.Get(); m != nil && m.Available {
 						if pm, ok := m.Pods[podKey]; ok {
-							return pm.CPUDisplay
+							return pm.CPUMilli, true
 						}
 					}
-					return "-"
-				}, stMono)
+					return 0, false
+				}
+				ui.Text(func() string {
+					cur, hasCur := curCPU()
+					return formatPodResourceCRL(cur, cpuReq, cpuLim, hasCur, kube.FormatCPUMilliCompact)
+				}).Style(s.SingleLine(true), stMono, s.Dynamic(func() s.Attr {
+					cur, hasCur := curCPU()
+					if col, ok := podResourceThresholdColor(cur, cpuLim, hasCur); ok {
+						return s.TextColor(col)
+					}
+					return s.Of()
+				})).Tooltip(func() string {
+					cur, hasCur := curCPU()
+					return a.formatPodResourceTooltip(a.t("pod.res.cpuTitle"), cur, cpuReq, cpuLim, hasCur, kube.FormatCPUMilli)
+				})
 			case 6:
 				podKey := p.Namespace + "/" + p.Name
-				cellTextDyn(func() string {
+				memReq, memLim := p.MemReqBytes, p.MemLimBytes
+				curMem := func() (int64, bool) {
 					if m := a.metrics.Get(); m != nil && m.Available {
 						if pm, ok := m.Pods[podKey]; ok {
-							return pm.MemDisplay
+							return pm.MemBytes, true
 						}
 					}
-					return "-"
-				}, stMono)
+					return 0, false
+				}
+				ui.Text(func() string {
+					cur, hasCur := curMem()
+					return formatPodResourceCRL(cur, memReq, memLim, hasCur, kube.FormatMemoryBytesCompact)
+				}).Style(s.SingleLine(true), stMono, s.Dynamic(func() s.Attr {
+					cur, hasCur := curMem()
+					if col, ok := podResourceThresholdColor(cur, memLim, hasCur); ok {
+						return s.TextColor(col)
+					}
+					return s.Of()
+				})).Tooltip(func() string {
+					cur, hasCur := curMem()
+					return a.formatPodResourceTooltip(a.t("pod.res.memTitle"), cur, memReq, memLim, hasCur, kube.FormatMemoryBytes)
+				})
 			case 7:
 				cellText(p.NodeName, stMuted)
 			case 8:
