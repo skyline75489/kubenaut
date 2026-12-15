@@ -174,6 +174,13 @@ func (a *App) resetLogTerminal() *terminal.Terminal {
 				a.toast("Copied log selection")
 			}
 		},
+		OnKey: func(mods ui.Modifiers, key ui.Key) bool {
+			if mods == ui.Cmd && key == ui.KeyF && a.podLogFindEl.Valid() {
+				a.podLogFindEl.Focus()
+				return true
+			}
+			return false
+		},
 		OnSearch: func(st terminal.SearchStatus) {
 			a.postUI(func() {
 				a.logTermMu.Lock()

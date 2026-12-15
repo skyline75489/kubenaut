@@ -149,7 +149,7 @@ func (a *App) View() {
 	// Keyboard shortcuts
 	ui.Shortcut(ui.Cmd, ui.KeyR, a.Refresh)
 	ui.Shortcut(0, ui.KeyF5, a.Refresh)
-	ui.Shortcut(ui.Cmd, ui.KeyF, func() { a.searchEl.Focus() })
+	ui.Shortcut(ui.Cmd, ui.KeyF, a.focusFind)
 	ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.searchEl.Focus() })
 	ui.Shortcut(ui.Cmd, ui.KeyComma, func() { a.prefsOpen.Set(true) })
 	ui.Shortcut(ui.Cmd, ui.KeyEqual, a.zoomIn)
@@ -1042,4 +1042,13 @@ func (a *App) mainSectionHost() {
 			})
 		})
 	})
+}
+
+func (a *App) focusFind() {
+	ins := a.inspector.Peek()
+	if ins.Open && ins.Kind == "Pod" && a.inspTab.Peek() == podTabLogs && a.podLogFindEl.Valid() {
+		a.podLogFindEl.Focus()
+		return
+	}
+	a.searchEl.Focus()
 }

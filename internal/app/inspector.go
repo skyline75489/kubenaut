@@ -739,6 +739,8 @@ func (a *App) kubeInspectorBody() {
 				ui.Badge(a.t("insp.live"))
 			})
 			a.searchField(a.podLogFind, a.t("insp.findLogsPh"), a.t("insp.findLogsPh"), s.Width(185)).
+				KeyShortcuts(ui.Cmd, ui.KeyF).
+				Ref(&a.podLogFindEl).
 				OnKey(func(e ui.KeyEvent) bool {
 					if e.Key != ui.KeyEnter || a.podLogFind.Peek() == "" {
 						return false

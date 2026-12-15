@@ -89,6 +89,7 @@ type App struct {
 	prefsOpen           *ui.Signal[bool]
 	prefsTab            *ui.Signal[int]
 	searchEl            ui.Element
+	podLogFindEl        ui.Element
 	topBarEl            ui.Element
 	ctxSwitcherEl       ui.Element
 	sidebarEl           ui.Element
