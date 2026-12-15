@@ -738,7 +738,21 @@ func (a *App) kubeInspectorBody() {
 			ui.Show(a.podStreamLive.Get, func() {
 				ui.Badge(a.t("insp.live"))
 			})
-			a.searchField(a.podLogFind, a.t("insp.findLogsPh"), a.t("insp.findLogsPh"), s.Width(185))
+			a.searchField(a.podLogFind, a.t("insp.findLogsPh"), a.t("insp.findLogsPh"), s.Width(185)).
+				OnKey(func(e ui.KeyEvent) bool {
+					if e.Key != ui.KeyEnter || a.podLogFind.Peek() == "" {
+						return false
+					}
+					if e.Mods == ui.Shift {
+						a.searchPodLogsPrev()
+						return true
+					}
+					if e.Mods == 0 {
+						a.searchPodLogsNext()
+						return true
+					}
+					return false
+				})
 			ui.Show(func() bool { return a.podLogFind.Get() != "" }, func() {
 				ui.Badge(func() string {
 					st := a.podLogFindStatus.Get()
