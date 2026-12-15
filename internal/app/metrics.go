@@ -67,16 +67,3 @@ func (a *App) runMetricsPoller(ctx context.Context, gen uint64) {
 		}
 	}
 }
-
-func (a *App) stopWatchers() {
-	a.watchMu.Lock()
-	cancel := a.watchCancel
-	a.watchCancel = nil
-	a.watchHub = nil
-	a.watchMu.Unlock()
-
-	if cancel != nil {
-		cancel()
-		a.postUI(func() { a.watchConnecting.Set(false) })
-	}
-}

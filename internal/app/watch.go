@@ -74,34 +74,24 @@ func (a *App) startWatchers() {
 	go a.runMetricsPoller(ctx, gen)
 }
 
-func (a *App) cancelPendingRefresh() {
-	a.refreshMu.Lock()
-	cancel := a.refreshCancel
-	a.refreshCancel = nil
-	a.refreshMu.Unlock()
+func (a *App) stopWatchers() {
+	a.watchMu.Lock()
+	cancel := a.watchCancel
+	a.watchCancel = nil
+	a.watchHub = nil
+	a.watchMu.Unlock()
+
 	if cancel != nil {
 		cancel()
+		a.postUI(func() { a.watchConnecting.Set(false) })
 	}
 }
 
-func (a *App) stopLogStream() {
-	a.logStreamMu.Lock()
-	cancel := a.logStreamCancel
-	a.logStreamCancel = nil
-	a.logStreamSeq++
-	stopSeq := a.logStreamSeq
-	a.logStreamMu.Unlock()
-
-	if cancel != nil {
-		cancel()
-		a.postUI(func() {
-			a.logStreamMu.Lock()
-			same := a.logStreamSeq == stopSeq
-			a.logStreamMu.Unlock()
-			if same {
-				a.podStreamLive.Set(false)
-				a.podLogsLoading.Set(false)
-			}
-		})
+func (a *App) syncWatchInspectedTarget(kind, ns, name string) {
+	a.watchMu.Lock()
+	hub := a.watchHub
+	a.watchMu.Unlock()
+	if hub != nil {
+		hub.SetInspectedTarget(kind, ns, name)
 	}
 }

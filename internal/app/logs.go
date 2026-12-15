@@ -9,6 +9,28 @@ import (
 	"github.com/skyline75489/kubenaut/internal/kube"
 )
 
+func (a *App) stopLogStream() {
+	a.logStreamMu.Lock()
+	cancel := a.logStreamCancel
+	a.logStreamCancel = nil
+	a.logStreamSeq++
+	stopSeq := a.logStreamSeq
+	a.logStreamMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+		a.postUI(func() {
+			a.logStreamMu.Lock()
+			same := a.logStreamSeq == stopSeq
+			a.logStreamMu.Unlock()
+			if same {
+				a.podStreamLive.Set(false)
+				a.podLogsLoading.Set(false)
+			}
+		})
+	}
+}
+
 func (a *App) loadPodLogs() {
 	a.stopLogStream()
 	if a.client == nil {

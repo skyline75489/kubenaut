@@ -36,15 +36,6 @@ func (a *App) loadCRDInstances(crd kube.CRDItem) {
 	}()
 }
 
-func (a *App) syncWatchInspectedTarget(kind, ns, name string) {
-	a.watchMu.Lock()
-	hub := a.watchHub
-	a.watchMu.Unlock()
-	if hub != nil {
-		hub.SetInspectedTarget(kind, ns, name)
-	}
-}
-
 func (a *App) clearActiveCRD() {
 	a.crdInstSeq.Add(1)
 	a.activeCRD.Set(nil)

@@ -1765,3 +1765,19 @@ func (a *App) activeFilterBannerView() {
 			})
 	})
 }
+
+func (a *App) matches(ns string, fields ...string) bool {
+	if !a.matchesNS(ns) {
+		return false
+	}
+	q := parseSmartQuery(a.search.Get())
+	if q.HasScope() {
+		return matchesTerms(append([]string{strings.ToLower(q.ScopeValue)}, q.Terms...), fields...)
+	}
+	return matchesTerms(q.Terms, fields...)
+}
+
+func (a *App) matchesNS(ns string) bool {
+	selNS := a.namespace.Get()
+	return isAllNamespaces(selNS) || ns == "" || ns == selNS
+}
