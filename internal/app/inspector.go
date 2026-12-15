@@ -23,6 +23,7 @@ const (
 	tabKindYAML
 	tabKindLogs
 	tabKindShell
+	tabKindContainers
 	tabKindData
 	tabKindCert
 	tabKindEvents
@@ -32,9 +33,10 @@ const (
 	// Universal YAML tab index across all Kubernetes resources.
 	inspTabYAML = 0
 
-	// Pod-specific tabs: YAML · Logs · Shell · Events
-	podTabLogs  = 1
-	podTabShell = 2
+	// Pod-specific tabs: YAML · Logs · Shell · Containers · Events
+	podTabLogs       = 1
+	podTabShell      = 2
+	podTabContainers = 3
 
 	// Secret / ConfigMap-specific tabs:
 	// - Regular Secret / ConfigMap: YAML · Data · Events
@@ -55,7 +57,7 @@ func inspectorTabs(ins *inspectorState) []inspectorTabKind {
 	}
 	switch ins.Kind {
 	case "Pod":
-		return []inspectorTabKind{tabKindYAML, tabKindLogs, tabKindShell, tabKindEvents}
+		return []inspectorTabKind{tabKindYAML, tabKindLogs, tabKindShell, tabKindContainers, tabKindEvents}
 	case "Secret":
 		if isTLSSecretInspector(ins) {
 			return []inspectorTabKind{tabKindYAML, tabKindData, tabKindCert, tabKindEvents}
@@ -425,7 +427,7 @@ func (a *App) kubeInspectorBody() {
 			TooltipTruncated()
 
 		ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" }, func() {
-			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.logs"), a.t("insp.tab.shell"), a.t("insp.tab.events")).
+			ui.Segmented(a.inspTab, a.t("insp.tab.yaml"), a.t("insp.tab.logs"), a.t("insp.tab.shell"), a.t("insp.tab.containers"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
@@ -548,6 +550,16 @@ func (a *App) kubeInspectorBody() {
 				case tabKindCert:
 					certs, _ := kube.ParseTLSSecretCertificates(ins.RawJSON, time.Now())
 					a.copyText(formatTLSCertsForCopy(certs), "TLS Certificate")
+				case tabKindContainers:
+					ctrs := kube.ParsePodContainers(ins.RawJSON)
+					var pm kube.PodMetric
+					hasM := false
+					if m := a.metrics.Peek(); m != nil && m.Available {
+						if p, ok := m.Pods[ins.Namespace+"/"+ins.Name]; ok {
+							pm, hasM = p, true
+						}
+					}
+					a.copyText(formatContainersForCopy(ctrs, pm, hasM), "Containers")
 				case tabKindData:
 					if ui.Untrack(cm.isCertCardView) {
 						certs := ui.Untrack(func() []kube.TLSCertInfo { return cm.certsMemo.Get().certs })
@@ -842,9 +854,12 @@ func (a *App) kubeInspectorBody() {
 	ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.inspTab.Get()) == tabKindEvents }, func() {
 		a.inspectorEventsTab(resourceEventsAll, filteredResourceEvents)
 	}, func() {
-		ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.inspTab.Get()) == tabKindCert }, func() {
-			a.inspectorTLSCertTab()
+		ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.inspTab.Get()) == tabKindContainers }, func() {
+			a.inspectorPodContainersTab()
 		}, func() {
+			ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.inspTab.Get()) == tabKindCert }, func() {
+				a.inspectorTLSCertTab()
+			}, func() {
 			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell }, func() {
 			ui.DynamicOn(a.execSessionID.Get, func(sid int) {
 				a.execMu.Lock()
@@ -911,6 +926,7 @@ func (a *App) kubeInspectorBody() {
 				})
 			})
 		})
+	})
 	})
 	})
 }

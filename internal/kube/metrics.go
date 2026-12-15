@@ -19,12 +19,20 @@ type NodeMetric struct {
 	MemDisplay string // e.g. "2.1 Gi"
 }
 
-// PodMetric holds aggregated live CPU and Memory usage across all containers of a Pod.
+// ContainerMetric holds live CPU and Memory usage for one container in a Pod.
+type ContainerMetric struct {
+	CPUMilli int64
+	MemBytes int64
+}
+
+// PodMetric holds aggregated live CPU and Memory usage across all containers of a Pod,
+// plus per-container usage for the Pod Inspector's Containers tab.
 type PodMetric struct {
 	CPUMilli   int64  // millicores
 	MemBytes   int64  // bytes
 	CPUDisplay string // e.g. "12m" or "1.05"
 	MemDisplay string // e.g. "64 Mi"
+	Containers map[string]ContainerMetric
 }
 
 // MetricsSnapshot is intentionally decoupled from ClusterSnapshot so 15s metrics
@@ -294,6 +302,7 @@ func (c *Client) fetchMetricsVersion(ctx context.Context, apiVer string) (Metric
 					Namespace string `json:"namespace"`
 				} `json:"metadata"`
 				Containers []struct {
+					Name  string `json:"name"`
 					Usage struct {
 						CPU    string `json:"cpu"`
 						Memory string `json:"memory"`
@@ -307,15 +316,25 @@ func (c *Client) fetchMetricsVersion(ctx context.Context, apiVer string) (Metric
 				return nil
 			}
 			var cpu, mem int64
+			var ctrMap map[string]ContainerMetric
+			if len(obj.Containers) > 0 {
+				ctrMap = make(map[string]ContainerMetric, len(obj.Containers))
+			}
 			for _, ctr := range obj.Containers {
-				cpu += ParseCPUQuantity(ctr.Usage.CPU)
-				mem += ParseMemoryQuantity(ctr.Usage.Memory)
+				cCPU := ParseCPUQuantity(ctr.Usage.CPU)
+				cMem := ParseMemoryQuantity(ctr.Usage.Memory)
+				cpu += cCPU
+				mem += cMem
+				if ctr.Name != "" {
+					ctrMap[ctr.Name] = ContainerMetric{CPUMilli: cCPU, MemBytes: cMem}
+				}
 			}
 			pods[obj.Metadata.Namespace+"/"+obj.Metadata.Name] = PodMetric{
 				CPUMilli:   cpu,
 				MemBytes:   mem,
 				CPUDisplay: FormatCPUMilli(cpu),
 				MemDisplay: FormatMemoryBytes(mem),
+				Containers: ctrMap,
 			}
 			return nil
 		})
