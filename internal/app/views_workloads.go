@@ -639,7 +639,7 @@ func (a *App) deploymentsView() {
 				a.openEditYAMLForResource("", "Deployment", d.Namespace, d.Name, d.RawJSON)
 			})
 			m.Separator()
-			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(d.Name, "Deployment") })
+			a.copyNameMenuItem(m, "Deployment", d.Name)
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Deployment", d.Namespace, d.Name, d.RawJSON) })
 			m.Item(a.t("menu.deleteDeploy")).Danger().OnClick(func() {
 				a.confirmDeleteResource("Deployment", d.Namespace, d.Name)
@@ -747,7 +747,7 @@ func (a *App) statefulSetsView() {
 				a.openEditYAMLForResource("", "StatefulSet", st.Namespace, st.Name, st.RawJSON)
 			})
 			m.Separator()
-			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(st.Name, "StatefulSet") })
+			a.copyNameMenuItem(m, "StatefulSet", st.Name)
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "StatefulSet", st.Namespace, st.Name, st.RawJSON) })
 			m.Item(a.t("menu.deleteSTS")).Danger().OnClick(func() {
 				a.confirmDeleteResource("StatefulSet", st.Namespace, st.Name)
@@ -865,7 +865,7 @@ func (a *App) daemonSetsView() {
 			})
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "DaemonSet", ds.Namespace, ds.Name, ds.RawJSON) })
 			m.Separator()
-			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(ds.Name, "DaemonSet") })
+			a.copyNameMenuItem(m, "DaemonSet", ds.Name)
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "DaemonSet", ds.Namespace, ds.Name, ds.RawJSON) })
 			m.Item(a.t("menu.deleteDS")).Danger().OnClick(func() {
 				a.confirmDeleteResource("DaemonSet", ds.Namespace, ds.Name)
@@ -1100,7 +1100,7 @@ func (a *App) cronJobsView() {
 			}
 			m.Separator()
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "CronJob", cj.Namespace, cj.Name, cj.RawJSON) })
-			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(cj.Name, "CronJob") })
+			a.copyNameMenuItem(m, "CronJob", cj.Name)
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "CronJob", cj.Namespace, cj.Name, cj.RawJSON) })
 			m.Separator()
 			m.Item(a.t("menu.deleteCJ")).Danger().OnClick(func() {

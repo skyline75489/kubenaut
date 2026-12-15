@@ -1054,7 +1054,7 @@ func (a *App) configMapsView() {
 			m.Separator()
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "ConfigMap", cm.Namespace, cm.Name, cm.RawJSON) })
 			m.Separator()
-			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(cm.Name, "ConfigMap") })
+			a.copyNameMenuItem(m, "ConfigMap", cm.Name)
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "ConfigMap", cm.Namespace, cm.Name, cm.RawJSON) })
 			m.Item(a.t("menu.deleteCM")).Danger().OnClick(func() {
 				a.confirmDeleteResource("ConfigMap", cm.Namespace, cm.Name)
@@ -1502,7 +1502,7 @@ func (a *App) crdInstancesView() {
 		}).RoundRows().Sort(a.crdInstSort).Select(a.crdInstSel).CellMenu(func(m *ui.Menu, it kube.CRInstanceItem, _ int) {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForCRInstance(it) })
 			m.Separator()
-			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(it.Name, it.Kind) })
+			a.copyNameMenuItem(m, it.Kind, it.Name)
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyCRInstanceJSON(it) })
 			m.Item(a.tf("menu.deleteKind", it.Kind)).Danger().OnClick(func() {
 				a.confirmDeleteCRDInstance(it)
