@@ -521,6 +521,9 @@ func (a *App) podsView() {
 			})
 			m.Separator()
 			m.Item(a.t("menu.copyPodName")).OnClick(func() { a.copyText(p.Name, "Pod") })
+			if p.NodeName != "" {
+				m.Item(a.t("menu.copyNodeName")).OnClick(func() { a.copyText(p.NodeName, "Node") })
+			}
 			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("", "Pod", p.Namespace, p.Name, p.RawJSON) })
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Pod", p.Namespace, p.Name, p.RawJSON) })
 			m.Separator()
