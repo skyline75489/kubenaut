@@ -3199,11 +3199,14 @@ func TestConfigMapDataKeySelectorSyntaxAndCerts(t *testing.T) {
 		t.Fatalf("expected silent fallback to raw editor for non-cert .pem key")
 	}
 
-	// 5. Switch to "All keys (4)" -> shows combined formatted ConfigMap data
-	a.cmSelectedKey.Set("All keys (4)")
+	// 5. Switch to "All keys" sentinel -> shows combined formatted ConfigMap data and survives language switch
+	a.cmSelectedKey.Set(cmAllKeysSentinel)
 	tester.Frame()
 	if !strings.Contains(a.inspEditor.Buffer.String(), "app.json") || !strings.Contains(a.inspEditor.Buffer.String(), "config.yaml") {
 		t.Fatalf("expected All keys view to include multiple keys")
+	}
+	if !tester.HasText("All keys (4)") {
+		t.Fatalf("expected localized All keys (4) label on picker trigger")
 	}
 
 	// 6. Large 120-key ConfigMap -> searchable, bounded-height popover filters cleanly

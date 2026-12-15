@@ -196,98 +196,7 @@ func (a *App) kubeInspectorBody() {
 		a.searchPodLogs(q)
 	})
 
-	type cmEntriesSnap struct {
-		raw     string
-		entries []kube.ConfigMapEntry
-	}
-	cmEntriesMemo := ui.NewMemoFunc(func() *cmEntriesSnap {
-		ins := a.inspector.Get()
-		if !ins.Open || ins.Kind != "ConfigMap" || ins.RawJSON == "" {
-			return &cmEntriesSnap{}
-		}
-		return &cmEntriesSnap{
-			raw:     ins.RawJSON,
-			entries: kube.ExtractConfigMapEntries(ins.RawJSON),
-		}
-	}, func(x, y *cmEntriesSnap) bool {
-		return x != nil && y != nil && x.raw == y.raw && len(x.entries) == len(y.entries)
-	})
-
-	cmAllKeysLabel := func(entries []kube.ConfigMapEntry) string {
-		return a.tf("insp.cm.allKeys", len(entries))
-	}
-
-	// Keep cmSelectedKey aligned to a valid key whenever a ConfigMap's data loads or changes.
-	ui.Effect(func() {
-		entries := cmEntriesMemo.Get().entries
-		if len(entries) == 0 {
-			if a.cmSelectedKey.Peek() != "" {
-				a.cmSelectedKey.Set("")
-			}
-			return
-		}
-		cur := a.cmSelectedKey.Peek()
-		allLbl := cmAllKeysLabel(entries)
-		if cur == allLbl && len(entries) > 1 {
-			return
-		}
-		for _, e := range entries {
-			if e.Key == cur {
-				return
-			}
-		}
-		a.cmSelectedKey.Set(entries[0].Key)
-		a.cmCertViewMode.Set(0)
-	})
-
-	activeCMEntry := func() *kube.ConfigMapEntry {
-		entries := cmEntriesMemo.Get().entries
-		if len(entries) == 0 {
-			return nil
-		}
-		sel := a.cmSelectedKey.Get()
-		if len(entries) > 1 && sel == cmAllKeysLabel(entries) {
-			return nil
-		}
-		for i := range entries {
-			if entries[i].Key == sel {
-				return &entries[i]
-			}
-		}
-		return &entries[0]
-	}
-
-	type cmCertSnap struct {
-		key   string
-		val   string
-		certs []kube.TLSCertInfo
-	}
-	cmCertsMemo := ui.NewMemoFunc(func() *cmCertSnap {
-		ins := a.inspector.Get()
-		if !ins.Open || ins.Kind != "ConfigMap" || activeInspectorTabKind(ins, a.inspTab.Get()) != tabKindData {
-			return &cmCertSnap{}
-		}
-		entry := activeCMEntry()
-		if entry == nil || entry.Binary || !kube.IsCertificateKeyName(entry.Key) {
-			return &cmCertSnap{}
-		}
-		// Best-effort X.509 parsing: silently returns empty on non-cert PEMs (keys/CSRs/invalid).
-		certs, err := kube.ParsePEMCertificates(entry.Key, []byte(entry.Value), time.Now())
-		if err != nil || len(certs) == 0 {
-			return &cmCertSnap{key: entry.Key, val: entry.Value}
-		}
-		return &cmCertSnap{key: entry.Key, val: entry.Value, certs: certs}
-	}, func(x, y *cmCertSnap) bool {
-		return x != nil && y != nil && x.key == y.key && x.val == y.val && len(x.certs) == len(y.certs)
-	})
-
-	isCMCertCardView := func() bool {
-		ins := a.inspector.Get()
-		if !ins.Open || ins.Kind != "ConfigMap" || activeInspectorTabKind(ins, a.inspTab.Get()) != tabKindData {
-			return false
-		}
-		return len(cmCertsMemo.Get().certs) > 0 && a.cmCertViewMode.Get() == 0
-	}
+	cm := a.newCMInspectorState()
 
 	type inspFmtKey struct {
 		kind    string
@@ -310,7 +219,7 @@ func (a *App) kubeInspectorBody() {
 		wrap := a.inspWrap.Get()
 		cmKey := ""
 		if ins.Kind == "ConfigMap" && activeInspectorTabKind(ins, tab) == tabKindData {
-			if e := activeCMEntry(); e != nil {
+			if e := cm.activeEntry(); e != nil {
 				cmKey = e.Key
 			}
 		}
@@ -618,7 +527,7 @@ func (a *App) kubeInspectorBody() {
 		})
 
 		ui.Show(func() bool {
-			return isCodeEditorTab(a.inspector.Get(), a.inspTab.Get()) && !isCMCertCardView()
+			return isCodeEditorTab(a.inspector.Get(), a.inspTab.Get()) && !cm.isCertCardView()
 		}, func() {
 			inspIconButton(iconSearch, a.t("common.find"), a.t("insp.findTip"), func() {
 				a.inspEditor.Run(editor.Find)
@@ -640,8 +549,8 @@ func (a *App) kubeInspectorBody() {
 					certs, _ := kube.ParseTLSSecretCertificates(ins.RawJSON, time.Now())
 					a.copyText(formatTLSCertsForCopy(certs), "TLS Certificate")
 				case tabKindData:
-					if ui.Untrack(isCMCertCardView) {
-						certs := ui.Untrack(func() []kube.TLSCertInfo { return cmCertsMemo.Get().certs })
+					if ui.Untrack(cm.isCertCardView) {
+						certs := ui.Untrack(func() []kube.TLSCertInfo { return cm.certsMemo.Get().certs })
 						a.copyText(formatTLSCertsForCopy(certs), "Certificate")
 					} else {
 						a.copyText(a.inspEditor.Buffer.String(), "Data")
@@ -920,195 +829,12 @@ func (a *App) kubeInspectorBody() {
 	})
 
 	// Contextual slim sub-bar for ConfigMap Data key selector
-	ui.Show(func() bool {
-		ins := a.inspector.Get()
-		return ins.Kind == "ConfigMap" && activeInspectorTabKind(ins, a.inspTab.Get()) == tabKindData && len(cmEntriesMemo.Get().entries) > 0
-	}, func() {
-		ui.Row().Style(stInspSubBar).Children(func() {
-			ui.Text(a.t("insp.cm.key")).Style(stSmallMute, s.NoShrink(true))
-
-			selectCMKey := func(k string) {
-				a.cmSelectedKey.Set(k)
-				a.cmCertViewMode.Set(0)
-				a.cmKeyPickerOpen.Set(false)
-				a.inspEditor.ScrollTo(0)
-			}
-
-			keyAnchor := ui.Button("").
-				Label(func() string {
-					return a.t("a11y.cmKeySelect") + ": " + a.cmSelectedKey.Get()
-				}).
-				HasPopup(ui.PopupListBox).
-				Expanded(a.cmKeyPickerOpen).
-				Style(s.MinWidth(140), s.MaxWidth(320), s.Shrink(1)).
-				OnClick(func() {
-					next := !a.cmKeyPickerOpen.Peek()
-					if next {
-						a.cmKeySearch.Set("")
-					}
-					a.cmKeyPickerOpen.Set(next)
-				}).
-				Children(func() {
-					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
-						ui.Text(a.cmSelectedKey).Style(s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).TooltipTruncated()
-						ui.Show(func() bool { return len(cmEntriesMemo.Get().entries) > 1 }, func() {
-							ui.Badge(func() string { return fmt.Sprintf("%d", len(cmEntriesMemo.Get().entries)) })
-						})
-						ui.Icon(iconChevronDown).AccessHidden(true).Style(s.Size(12, 12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-					})
-				})
-
-			ui.Popover(keyAnchor, a.cmKeyPickerOpen, func(panel ui.Element) {
-				panel.Label(a.t("a11y.cmKeySelect")).Style(
-					s.Width(340),
-					s.MaxWidth(s.Percent(90)),
-					s.Padding(8),
-					s.Gap(6),
-					s.Radius(10),
-					s.Background(s.Palette.Surface),
-					s.BorderWidth(1),
-					s.BorderColor(s.Palette.Border),
-				)
-
-				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-					// Search box when ConfigMap has many keys (> 8)
-					ui.Show(func() bool { return len(cmEntriesMemo.Get().entries) > 8 }, func() {
-						a.searchField(a.cmKeySearch, a.t("insp.cm.filterPh"), a.t("a11y.cmKeySelect"), s.Width(s.Fill))
-					})
-
-					filteredEntries := func() []kube.ConfigMapEntry {
-						all := cmEntriesMemo.Get().entries
-						q := strings.ToLower(strings.TrimSpace(a.cmKeySearch.Get()))
-						if q == "" {
-							return all
-						}
-						out := make([]kube.ConfigMapEntry, 0, min(len(all), 32))
-						for _, e := range all {
-							if strings.Contains(strings.ToLower(e.Key), q) {
-								out = append(out, e)
-							}
-						}
-						return out
-					}
-
-					// Pinned "All keys (N)" option when >1 key and search is empty
-					ui.Show(func() bool {
-						return len(cmEntriesMemo.Get().entries) > 1 && strings.TrimSpace(a.cmKeySearch.Get()) == ""
-					}, func() {
-						allLbl := func() string { return cmAllKeysLabel(cmEntriesMemo.Get().entries) }
-						isAll := func() bool { return a.cmSelectedKey.Get() == allLbl() }
-						chooseAll := func() { selectCMKey(allLbl()) }
-						ui.Row().
-							Role(ui.RoleOption).
-							Focusable().
-							AccessSelected(isAll).
-							Style(s.Dynamic(func() s.Attr {
-								if isAll() {
-									return s.Of(stNavAct, s.Padding(6, 8))
-								}
-								return s.Of(stNavItem, s.Padding(6, 8))
-							})).
-							OnClick(chooseAll).
-							OnKey(onActivateKey(chooseAll)).
-							Children(func() {
-								ui.Text(allLbl).Style(s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true), s.Grow(1))
-								ui.Show(isAll, func() {
-									ui.Icon(iconCheck).AccessHidden(true).Style(s.Size(14, 14), s.TextColor(s.Palette.AccentText), s.NoShrink(true))
-								})
-							})
-					})
-
-					ui.Show(func() bool { return len(filteredEntries()) > 0 }, func() {
-						ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(280)).Children(func() {
-							ui.Column().
-								Role(ui.RoleListBox).
-								Label(a.t("a11y.cmKeySelect")).
-								FocusGroup(ui.Vertical).
-								Style(s.Width(s.Fill), s.Gap(2)).
-								Children(func() {
-									ui.For(filteredEntries, func(e kube.ConfigMapEntry) string { return e.Key }, func(e kube.ConfigMapEntry) {
-										keyName := e.Key
-										isSel := func() bool { return a.cmSelectedKey.Get() == keyName }
-										choose := func() { selectCMKey(keyName) }
-										hint := formatByteSize(e.Size)
-										if e.Binary {
-											hint = "bin · " + hint
-										} else if kube.IsCertificateKeyName(e.Key) {
-											hint = "PEM · " + hint
-										} else if _, lbl := detectDataLanguage(e.Key, ""); lbl != "" {
-											hint = lbl + " · " + hint
-										}
-										ui.Row().
-											Role(ui.RoleOption).
-											Focusable().
-											AccessSelected(isSel).
-											Style(s.Dynamic(func() s.Attr {
-												if isSel() {
-													return s.Of(stNavAct, s.Padding(6, 8))
-												}
-												return s.Of(stNavItem, s.Padding(6, 8))
-											})).
-											OnClick(choose).
-											OnKey(onActivateKey(choose)).
-											Children(func() {
-												ui.Text(keyName).Style(s.FontSize(12), s.SingleLine(true), s.MinWidth(0), s.Grow(1)).TooltipTruncated()
-												ui.Text(hint).Style(s.FontSize(10), s.SingleLine(true), s.NoShrink(true), s.Dynamic(func() s.Attr {
-													if isSel() {
-														return s.TextColor(s.Palette.AccentText)
-													}
-													return s.TextColor(s.Palette.TextMuted)
-												}))
-												ui.Show(isSel, func() {
-													ui.Icon(iconCheck).AccessHidden(true).Style(s.Size(14, 14), s.TextColor(s.Palette.AccentText), s.NoShrink(true))
-												})
-											})
-									})
-								})
-						})
-					}, func() {
-						ui.Column().Style(s.Width(s.Fill), s.Padding(12, 8), s.Align(s.Center)).Children(func() {
-							ui.Text(a.t("insp.cm.noMatch")).Style(stMuted)
-						})
-					})
-				})
-			})
-
-			// Subtle detected format / size tip
-			metaTip := func() string {
-				e := activeCMEntry()
-				if e == nil {
-					return ""
-				}
-				if certs := cmCertsMemo.Get().certs; len(certs) > 0 {
-					return a.tf("insp.cm.certCount", len(certs))
-				}
-				if e.Binary {
-					return a.tf("insp.cm.binaryNote", formatByteSize(e.Size))
-				}
-				_, langLabel := detectDataLanguage(e.Key, e.Value)
-				sz := formatByteSize(e.Size)
-				if langLabel != "" {
-					return langLabel + " · " + sz
-				}
-				return sz
-			}
-			ui.Show(func() bool { return metaTip() != "" }, func() {
-				providerTipPill(metaTip, nil)
-			})
-
-			ui.Spacer()
-
-			// Best-effort Certificate / Raw PEM toggle when a .pem/.crt key parses as X.509
-			ui.Show(func() bool { return len(cmCertsMemo.Get().certs) > 0 }, func() {
-				ui.Segmented(a.cmCertViewMode, a.t("insp.cm.viewCert"), a.t("insp.cm.viewRaw"))
-			})
-		})
-	})
+	a.inspectorConfigMapBar(cm)
 
 	// Optional line-filter bar on code editor tabs (only visible when toggled on)
 	ui.Show(func() bool {
 		return isCodeEditorTab(a.inspector.Get(), a.inspTab.Get()) &&
-			!isCMCertCardView() &&
+			!cm.isCertCardView() &&
 			(a.inspFilterOpen.Get() || strings.TrimSpace(a.inspFilter.Get()) != "")
 	}, a.inspectorFilterBar)
 
@@ -1171,8 +897,8 @@ func (a *App) kubeInspectorBody() {
 					})
 				})
 			}, func() {
-				ui.Show(isCMCertCardView, func() {
-					a.renderTLSCertCards(func() []kube.TLSCertInfo { return cmCertsMemo.Get().certs })
+				ui.Show(cm.isCertCardView, func() {
+					a.renderTLSCertCards(func() []kube.TLSCertInfo { return cm.certsMemo.Get().certs })
 				}, func() {
 					ui.Show(func() bool { return a.inspFormatting.Get() || a.inspRawLoading.Get() }, func() {
 						ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
@@ -1186,152 +912,6 @@ func (a *App) kubeInspectorBody() {
 			})
 		})
 	})
-	})
-}
-
-func formatTLSCertsForCopy(certs []kube.TLSCertInfo) string {
-	if len(certs) == 0 {
-		return "(no certificates)"
-	}
-	var sb strings.Builder
-	for i, c := range certs {
-		if i > 0 {
-			sb.WriteString("\n")
-		}
-		fmt.Fprintf(&sb, "[%s #%d] %s (%s)\n", c.SourceKey, c.ChainIndex+1, c.Subject, c.Status)
-		fmt.Fprintf(&sb, "Issuer:      %s\n", c.Issuer)
-		if len(c.DNSNames) > 0 || len(c.IPAddresses) > 0 {
-			sans := append(append([]string(nil), c.DNSNames...), c.IPAddresses...)
-			fmt.Fprintf(&sb, "SANs:        %s\n", strings.Join(sans, ", "))
-		}
-		fmt.Fprintf(&sb, "Validity:    %s -> %s (%dd)\n", c.NotBefore.Format("2006-01-02 15:04 UTC"), c.NotAfter.Format("2006-01-02 15:04 UTC"), c.DaysRemaining)
-		fmt.Fprintf(&sb, "Key:         %s (%s)\n", c.KeyAlgorithm, c.SignatureAlg)
-		fmt.Fprintf(&sb, "Serial:      %s\n", c.SerialNumber)
-		fmt.Fprintf(&sb, "SHA-256:     %s\n", c.FingerprintSHA256)
-	}
-	return sb.String()
-}
-
-func (a *App) inspectorTLSCertTab() {
-	type certParseResult struct {
-		raw   string
-		certs []kube.TLSCertInfo
-		err   string
-	}
-	parsed := ui.NewMemoFunc(func() *certParseResult {
-		raw := a.inspector.Get().RawJSON
-		if strings.TrimSpace(raw) == "" {
-			return &certParseResult{}
-		}
-		certs, err := kube.ParseTLSSecretCertificates(raw, time.Now())
-		res := &certParseResult{raw: raw, certs: certs}
-		if err != nil {
-			res.err = err.Error()
-		}
-		return res
-	}, func(a, b *certParseResult) bool {
-		return a != nil && b != nil && a.raw == b.raw && a.err == b.err && len(a.certs) == len(b.certs)
-	})
-
-	ui.Show(func() bool { return a.inspRawLoading.Get() && a.inspector.Get().RawJSON == "" }, func() {
-		ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-			ui.Spinner().Label(a.t("loading.formatting")).Style(s.Size(20, 20))
-			ui.Text(a.t("loading.formatting")).Style(stMuted)
-		})
-	}, func() {
-		ui.Show(func() bool { return parsed.Get().err != "" }, func() {
-			ui.Column().Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-				ui.Icon(iconWarning).AccessHidden(true).Style(s.Size(20, 20), s.TextColor(s.Palette.Danger))
-				ui.Text(func() string { return a.tf("insp.cert.parseErr", parsed.Get().err) }).
-					Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
-			})
-		}, func() {
-			ui.Show(func() bool { return len(parsed.Get().certs) > 0 }, func() {
-				a.renderTLSCertCards(func() []kube.TLSCertInfo { return parsed.Get().certs })
-			}, func() {
-				ui.Column().Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-					ui.Icon(iconSecrets).AccessHidden(true).Style(s.Size(22, 22), s.TextColor(s.Palette.TextMuted))
-					ui.Text(a.t("insp.cert.empty")).Style(stMuted)
-				})
-			})
-		})
-	})
-}
-
-func (a *App) renderTLSCertCards(certsFn func() []kube.TLSCertInfo) {
-	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(2, 0)).Children(func() {
-			ui.For(certsFn,
-				func(c kube.TLSCertInfo) string { return fmt.Sprintf("%s:%d:%s", c.SourceKey, c.ChainIndex, c.FingerprintSHA256) },
-				func(c kube.TLSCertInfo) {
-					statusCol := s.Palette.Success
-					statusLabel := a.tf("insp.cert.validDays", c.DaysRemaining)
-					switch c.Status {
-					case "Expired":
-						statusCol = s.Palette.Danger
-						ago := -c.DaysRemaining
-						if ago < 0 {
-							ago = 0
-						}
-						statusLabel = a.tf("insp.cert.expiredDays", ago)
-					case "Expiring Soon":
-						statusCol = s.Palette.Warning
-						statusLabel = a.tf("insp.cert.expiringDays", c.DaysRemaining)
-					case "Not Yet Valid":
-						statusCol = s.Palette.Warning
-						statusLabel = a.t("insp.cert.notYetValid")
-					}
-
-					roleLabel := a.t("insp.cert.roleLeaf")
-					if c.IsCA {
-						if c.SelfSigned {
-							roleLabel = a.t("insp.cert.roleRootCA")
-						} else {
-							roleLabel = a.t("insp.cert.roleIntermediate")
-						}
-					} else if c.ChainIndex > 0 {
-						roleLabel = a.t("insp.cert.roleIntermediate")
-					}
-
-					metaRow := func(label, val string) {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(10)).Children(func() {
-							ui.Text(label).Style(stSmallMute, s.Width(108), s.NoShrink(true))
-							ui.Text(val).Selectable().Style(stMono, s.FontSize(11.5), s.Grow(1))
-						})
-					}
-
-					ui.Column().Style(stPanelCard, s.Gap(6)).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-							ui.Badge(fmt.Sprintf("%s · %s", roleLabel, c.SourceKey))
-							ui.Text(c.Subject).Selectable().Style(s.FontSize(13), s.FontWeight(s.Semibold), s.SingleLine(true), s.Grow(1)).TooltipTruncated()
-							statusPill(statusLabel, statusCol)
-							fp := c.FingerprintSHA256
-							inspIconButton(iconCopy, a.t("insp.cert.copyFingerprint"), a.t("insp.cert.copyFingerprint"), func() {
-								a.copyText(fp, "SHA-256 Fingerprint")
-							})
-						})
-
-						issuerVal := c.Issuer
-						if c.SelfSigned {
-							issuerVal += " (" + a.t("insp.cert.selfSigned") + ")"
-						}
-						metaRow(a.t("insp.cert.issuer"), issuerVal)
-
-						sans := append(append([]string(nil), c.DNSNames...), c.IPAddresses...)
-						if len(sans) > 0 {
-							metaRow(a.t("insp.cert.sans"), strings.Join(sans, ", "))
-						}
-						metaRow(a.t("insp.cert.validity"), fmt.Sprintf("%s  →  %s",
-							c.NotBefore.Format("2006-01-02 15:04 UTC"),
-							c.NotAfter.Format("2006-01-02 15:04 UTC"),
-						))
-						metaRow(a.t("insp.cert.keyAlg"), fmt.Sprintf("%s · %s", c.KeyAlgorithm, c.SignatureAlg))
-						metaRow(a.t("insp.cert.serial"), c.SerialNumber)
-						metaRow(a.t("insp.cert.sha256"), c.FingerprintSHA256)
-					})
-				},
-			)
-		})
 	})
 }
 

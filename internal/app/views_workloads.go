@@ -125,28 +125,14 @@ func (a *App) nodesView() {
 				cols = gpuCols
 			}
 			tb := ui.Table(itemsFn, keyFn, cols, func(n kube.NodeItem, col int) {
-				if showGPU && col == 5 {
-					if n.GPUCount > 0 {
-						el := ui.Text(fmt.Sprintf("%d", n.GPUCount)).Style(s.SingleLine(true), stMono)
-						if n.GPUDetail != "" {
-							el.Tooltip(n.GPUDetail)
-						}
-					} else {
-						cellText("-", stMuted)
-					}
-					return
-				}
-				if showGPU && col > 5 {
-					col--
-				}
-				switch col {
-				case 0:
+				switch cols[col].ID {
+				case "name":
 					cellText(n.Name, s.FontWeight(s.Medium))
-				case 1:
+				case "status":
 					statusCell(n.Status)
-				case 2:
+				case "roles":
 					cellText(n.Roles, stMuted)
-				case 3:
+				case "cpu":
 					nodeName := n.Name
 					nodeCap := n.CPU
 					cellTextDyn(func() string {
@@ -157,7 +143,7 @@ func (a *App) nodesView() {
 						}
 						return nodeCap
 					}, stMono)
-				case 4:
+				case "mem":
 					nodeName := n.Name
 					nodeMem := n.Memory
 					cellTextDyn(func() string {
@@ -168,13 +154,22 @@ func (a *App) nodesView() {
 						}
 						return nodeMem
 					}, stMono)
-				case 5:
+				case "gpu":
+					if n.GPUCount > 0 {
+						el := ui.Text(fmt.Sprintf("%d", n.GPUCount)).Style(s.SingleLine(true), stMono)
+						if n.GPUDetail != "" {
+							el.Tooltip(n.GPUDetail)
+						}
+					} else {
+						cellText("-", stMuted)
+					}
+				case "version":
 					cellText(n.Version, stMuted)
-				case 6:
+				case "ip":
 					cellText(n.InternalIP, stMono)
-				case 7:
+				case "os":
 					cellText(n.OSImage, stMuted)
-				case 8:
+				case "age":
 					cellText(n.Age, stMuted)
 				}
 			}).Label(a.t("sec.nodes")).RowLabel(func(n kube.NodeItem) string {
@@ -418,7 +413,66 @@ func (a *App) podsView() {
 				cols = gpuCols
 			}
 			tb := ui.Table(itemsFn, keyFn, cols, func(p kube.PodItem, col int) {
-				if showGPU && col == 7 {
+				switch cols[col].ID {
+				case "ns":
+					cellText(p.Namespace, stMuted)
+				case "name":
+					cellText(p.Name, s.FontWeight(s.Medium))
+				case "status":
+					statusCell(p.Status)
+				case "ready":
+					cellText(p.Ready, stMono)
+				case "restarts":
+					cellText(fmt.Sprintf("%d", p.Restarts), stMono)
+				case "cpu":
+					podKey := p.Namespace + "/" + p.Name
+					cpuReq, cpuLim := p.CPUReqMillis, p.CPULimMillis
+					curCPU := func() (int64, bool) {
+						if m := a.metrics.Get(); m != nil && m.Available {
+							if pm, ok := m.Pods[podKey]; ok {
+								return pm.CPUMilli, true
+							}
+						}
+						return 0, false
+					}
+					ui.Text(func() string {
+						cur, hasCur := curCPU()
+						return formatPodResourceCRL(cur, cpuReq, cpuLim, hasCur, kube.FormatCPUMilliCompact)
+					}).Style(s.SingleLine(true), stMono, s.Dynamic(func() s.Attr {
+						cur, hasCur := curCPU()
+						if col, ok := podResourceThresholdColor(cur, cpuLim, hasCur); ok {
+							return s.TextColor(col)
+						}
+						return s.Of()
+					})).Tooltip(func() string {
+						cur, hasCur := curCPU()
+						return a.formatPodResourceTooltip(a.t("pod.res.cpuTitle"), cur, cpuReq, cpuLim, hasCur, kube.FormatCPUMilli)
+					})
+				case "mem":
+					podKey := p.Namespace + "/" + p.Name
+					memReq, memLim := p.MemReqBytes, p.MemLimBytes
+					curMem := func() (int64, bool) {
+						if m := a.metrics.Get(); m != nil && m.Available {
+							if pm, ok := m.Pods[podKey]; ok {
+								return pm.MemBytes, true
+							}
+						}
+						return 0, false
+					}
+					ui.Text(func() string {
+						cur, hasCur := curMem()
+						return formatPodResourceCRL(cur, memReq, memLim, hasCur, kube.FormatMemoryBytesCompact)
+					}).Style(s.SingleLine(true), stMono, s.Dynamic(func() s.Attr {
+						cur, hasCur := curMem()
+						if col, ok := podResourceThresholdColor(cur, memLim, hasCur); ok {
+							return s.TextColor(col)
+						}
+						return s.Of()
+					})).Tooltip(func() string {
+						cur, hasCur := curMem()
+						return a.formatPodResourceTooltip(a.t("pod.res.memTitle"), cur, memReq, memLim, hasCur, kube.FormatMemoryBytes)
+					})
+				case "gpu":
 					if p.GPUDisplay != "" {
 						el := ui.Text(p.GPUDisplay).Style(s.SingleLine(true), stMono)
 						if p.GPUDetail != "" {
@@ -427,78 +481,14 @@ func (a *App) podsView() {
 					} else {
 						cellText("-", stMuted)
 					}
-					return
+				case "node":
+					cellText(p.NodeName, stMuted)
+				case "ip":
+					cellText(p.PodIP, stMono)
+				case "age":
+					cellText(p.Age, stMuted)
 				}
-				if showGPU && col > 7 {
-					col--
-				}
-				switch col {
-				case 0:
-					cellText(p.Namespace, stMuted)
-			case 1:
-				cellText(p.Name, s.FontWeight(s.Medium))
-			case 2:
-				statusCell(p.Status)
-			case 3:
-				cellText(p.Ready, stMono)
-			case 4:
-				cellText(fmt.Sprintf("%d", p.Restarts), stMono)
-			case 5:
-				podKey := p.Namespace + "/" + p.Name
-				cpuReq, cpuLim := p.CPUReqMillis, p.CPULimMillis
-				curCPU := func() (int64, bool) {
-					if m := a.metrics.Get(); m != nil && m.Available {
-						if pm, ok := m.Pods[podKey]; ok {
-							return pm.CPUMilli, true
-						}
-					}
-					return 0, false
-				}
-				ui.Text(func() string {
-					cur, hasCur := curCPU()
-					return formatPodResourceCRL(cur, cpuReq, cpuLim, hasCur, kube.FormatCPUMilliCompact)
-				}).Style(s.SingleLine(true), stMono, s.Dynamic(func() s.Attr {
-					cur, hasCur := curCPU()
-					if col, ok := podResourceThresholdColor(cur, cpuLim, hasCur); ok {
-						return s.TextColor(col)
-					}
-					return s.Of()
-				})).Tooltip(func() string {
-					cur, hasCur := curCPU()
-					return a.formatPodResourceTooltip(a.t("pod.res.cpuTitle"), cur, cpuReq, cpuLim, hasCur, kube.FormatCPUMilli)
-				})
-			case 6:
-				podKey := p.Namespace + "/" + p.Name
-				memReq, memLim := p.MemReqBytes, p.MemLimBytes
-				curMem := func() (int64, bool) {
-					if m := a.metrics.Get(); m != nil && m.Available {
-						if pm, ok := m.Pods[podKey]; ok {
-							return pm.MemBytes, true
-						}
-					}
-					return 0, false
-				}
-				ui.Text(func() string {
-					cur, hasCur := curMem()
-					return formatPodResourceCRL(cur, memReq, memLim, hasCur, kube.FormatMemoryBytesCompact)
-				}).Style(s.SingleLine(true), stMono, s.Dynamic(func() s.Attr {
-					cur, hasCur := curMem()
-					if col, ok := podResourceThresholdColor(cur, memLim, hasCur); ok {
-						return s.TextColor(col)
-					}
-					return s.Of()
-				})).Tooltip(func() string {
-					cur, hasCur := curMem()
-					return a.formatPodResourceTooltip(a.t("pod.res.memTitle"), cur, memReq, memLim, hasCur, kube.FormatMemoryBytes)
-				})
-			case 7:
-				cellText(p.NodeName, stMuted)
-			case 8:
-				cellText(p.PodIP, stMono)
-			case 9:
-				cellText(p.Age, stMuted)
-			}
-		}).Label(a.t("sec.pods")).RowLabel(func(p kube.PodItem) string {
+			}).Label(a.t("sec.pods")).RowLabel(func(p kube.PodItem) string {
 			return fmt.Sprintf("%s/%s, %s, %s", p.Namespace, p.Name, p.Status, p.Ready)
 		}).RoundRows().Sort(a.podSort).Select(a.podSel).CellMenu(func(m *ui.Menu, p kube.PodItem, _ int) {
 			m.Item(a.t("menu.viewLogs")).OnClick(func() {

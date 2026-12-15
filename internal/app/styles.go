@@ -237,6 +237,25 @@ func statusCell(status string) {
 	statusPill(status, statusColor(status))
 }
 
+// subtlePill renders a quiet, low-contrast metadata pill (used for auto-detected
+// cluster provider hints, ConfigMap format/size badges, etc.).
+func subtlePill(labelFn func() string, invertedFn func() bool) {
+	ui.Text(labelFn).Style(s.Dynamic(func() s.Attr {
+		base := s.Of(
+			s.Padding(1, 6),
+			s.Radius(999),
+			s.FontSize(10),
+			s.FontWeight(s.Medium),
+			s.SingleLine(true),
+			s.NoShrink(true),
+		)
+		if invertedFn != nil && invertedFn() {
+			return s.Of(base, s.TextColor(s.Palette.AccentText), s.BorderWidth(1), s.BorderColor(s.Palette.AccentText))
+		}
+		return s.Of(base, s.TextColor(s.Palette.TextMuted), s.Background(s.Palette.SurfaceHover), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+	}))
+}
+
 func sectionHeader(sec int, title string, shownFn, totalFn func() int, right ...func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Grow(1), s.MinWidth(140)).Children(func() {
