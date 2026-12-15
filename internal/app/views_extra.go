@@ -113,6 +113,7 @@ func (a *App) replicaSetsView() {
 			m.Item(a.t("menu.scale")).OnClick(func() { a.openScaleModal("ReplicaSet", rs.Namespace, rs.Name, rs.DesiredReplicas) })
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("apps/v1", "ReplicaSet", rs.Namespace, rs.Name, rs.RawJSON) })
 			m.Separator()
+			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(rs.Name, "ReplicaSet") })
 			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("apps/v1", "ReplicaSet", rs.Namespace, rs.Name, rs.RawJSON) })
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("apps/v1", "ReplicaSet", rs.Namespace, rs.Name, rs.RawJSON) })
 			m.Separator()
@@ -250,6 +251,7 @@ func (a *App) hpasView() {
 		}).RoundRows().Sort(a.hpaSort).Select(a.hpaSel).CellMenu(func(m *ui.Menu, h kube.HPAItem, _ int) {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name, h.RawJSON) })
 			m.Separator()
+			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(h.Name, "HPA") })
 			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name, h.RawJSON) })
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name, h.RawJSON) })
 			m.Separator()
@@ -376,6 +378,7 @@ func (a *App) pdbsView() {
 		}).RoundRows().Sort(a.pdbSort).Select(a.pdbSel).CellMenu(func(m *ui.Menu, p kube.PDBItem, _ int) {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("policy/v1", "PodDisruptionBudget", p.Namespace, p.Name, p.RawJSON) })
 			m.Separator()
+			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(p.Name, "PDB") })
 			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("policy/v1", "PodDisruptionBudget", p.Namespace, p.Name, p.RawJSON) })
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("policy/v1", "PodDisruptionBudget", p.Namespace, p.Name, p.RawJSON) })
 			m.Separator()
@@ -484,6 +487,7 @@ func (a *App) pvsView() {
 		}).RoundRows().Sort(a.pvSort).Select(a.pvSel).CellMenu(func(m *ui.Menu, pv kube.PVItem, _ int) {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("v1", "PersistentVolume", "", pv.Name, pv.RawJSON) })
 			m.Separator()
+			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(pv.Name, "PersistentVolume") })
 			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("v1", "PersistentVolume", "", pv.Name, pv.RawJSON) })
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("v1", "PersistentVolume", "", pv.Name, pv.RawJSON) })
 			m.Separator()
@@ -607,6 +611,7 @@ func (a *App) storageClassesView() {
 		}).RoundRows().Sort(a.scSort).Select(a.scSel).CellMenu(func(m *ui.Menu, sc kube.StorageClassItem, _ int) {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("storage.k8s.io/v1", "StorageClass", "", sc.Name, sc.RawJSON) })
 			m.Separator()
+			m.Item(a.t("common.copyName")).OnClick(func() { a.copyText(sc.Name, "StorageClass") })
 			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("storage.k8s.io/v1", "StorageClass", "", sc.Name, sc.RawJSON) })
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("storage.k8s.io/v1", "StorageClass", "", sc.Name, sc.RawJSON) })
 			m.Separator()
