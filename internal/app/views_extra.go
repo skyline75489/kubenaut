@@ -124,13 +124,41 @@ func (a *App) replicaSetsView() {
 	})
 }
 
+func (a *App) hpaReplicaStatus(h kube.HPAItem) (label string, col s.Color, tip string) {
+	desired := h.DesiredReplicas
+	if desired == 0 && h.Replicas > 0 && h.ScalingError == "" {
+		desired = h.Replicas
+	}
+	progressing := desired > 0 && h.Replicas != desired
+	maxed := h.ScalingLimited || (h.MaxReplicas > 0 && (h.Replicas >= h.MaxReplicas || desired >= h.MaxReplicas))
+
+	if progressing {
+		label = fmt.Sprintf("%d → %d", h.Replicas, desired)
+	} else {
+		label = fmt.Sprintf("%d", h.Replicas)
+	}
+
+	switch {
+	case h.ScalingError != "":
+		return label, s.Palette.Danger, a.tf("hpa.status.error", h.ScalingError)
+	case h.Replicas == 0 && desired > 0:
+		return label, s.Palette.Danger, a.tf("hpa.status.scaling", h.Replicas, desired, h.MinReplicas, h.MaxReplicas)
+	case maxed:
+		return label, s.Palette.Warning, a.tf("hpa.status.maxed", h.Replicas, h.MaxReplicas)
+	case progressing:
+		return label, s.Palette.Accent, a.tf("hpa.status.scaling", h.Replicas, desired, h.MinReplicas, h.MaxReplicas)
+	default:
+		return label, s.Palette.Success, a.tf("hpa.status.ready", h.Replicas, h.MinReplicas, h.MaxReplicas)
+	}
+}
+
 func (a *App) hpasView() {
 	cols := []ui.TableColumn{
 		{Title: a.t("col.namespace"), ID: "ns", Width: 125, MinWidth: 80, Sortable: true},
 		{Title: a.t("col.name"), ID: "name", Width: 175, MinWidth: 110, Sortable: true},
 		{Title: a.t("col.target"), ID: "target", Width: 180, MinWidth: 110, Sortable: true},
 		{Title: a.t("col.minMax"), ID: "minmax", Width: 85, MinWidth: 68, Align: s.Center, Sortable: true},
-		{Title: a.t("col.replicas"), ID: "replicas", Width: 75, MinWidth: 60, Align: s.End, Sortable: true},
+		{Title: a.t("col.replicas"), ID: "replicas", Width: 96, MinWidth: 72, Align: s.Center, Sortable: true},
 		{Title: a.t("col.metrics"), ID: "targets", Width: 0, MinWidth: 140, Sortable: true},
 		{Title: a.t("col.age"), ID: "age", Width: 65, MinWidth: 50, Align: s.End, Sortable: true},
 	}
@@ -198,24 +226,23 @@ func (a *App) hpasView() {
 	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
 		keyFn := func(h kube.HPAItem) string { return h.Namespace + "/" + h.Name }
 		tb := ui.Table(itemsFn, keyFn, cols, func(h kube.HPAItem, col int) {
-			switch col {
-			case 0:
+			switch cols[col].ID {
+			case "ns":
 				cellText(h.Namespace, stMuted)
-			case 1:
+			case "name":
 				cellText(h.Name, s.FontWeight(s.Medium))
-			case 2:
+			case "target":
 				cellText(h.Target, stMono)
-			case 3:
+			case "minmax":
 				cellText(fmt.Sprintf("%d / %d", h.MinReplicas, h.MaxReplicas), stMono)
-			case 4:
-				if h.MaxReplicas > 0 && h.Replicas >= h.MaxReplicas {
-					statusPill(fmt.Sprintf("%d", h.Replicas), s.Palette.Warning)
-				} else {
-					cellText(fmt.Sprintf("%d", h.Replicas), stMono)
-				}
-			case 5:
+			case "replicas":
+				label, colVal, tip := a.hpaReplicaStatus(h)
+				ui.Box().Tooltip(tip).Children(func() {
+					statusPill(label, colVal)
+				})
+			case "targets":
 				cellText(h.Targets, stMono)
-			case 6:
+			case "age":
 				cellText(h.Age, stMuted)
 			}
 		}).Label(a.t("sec.hpas")).RowLabel(func(h kube.HPAItem) string {

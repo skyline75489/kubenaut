@@ -94,7 +94,14 @@ func decodeHPAItem(dec *json.Decoder, intern stringInterner) (HPAItem, bool, err
 		} `json:"spec"`
 		Status struct {
 			CurrentReplicas int `json:"currentReplicas"`
-			CurrentMetrics  []struct {
+			DesiredReplicas int `json:"desiredReplicas"`
+			Conditions      []struct {
+				Type    string `json:"type"`
+				Status  string `json:"status"`
+				Reason  string `json:"reason"`
+				Message string `json:"message"`
+			} `json:"conditions"`
+			CurrentMetrics []struct {
 				Type     string `json:"type"`
 				Resource *struct {
 					Name    string `json:"name"`
@@ -164,19 +171,41 @@ func decodeHPAItem(dec *json.Decoder, intern stringInterner) (HPAItem, bool, err
 		targets = "-"
 	}
 
+	var scalingLimited bool
+	var scalingErr string
+	for _, cond := range obj.Status.Conditions {
+		switch cond.Type {
+		case "ScalingLimited":
+			if cond.Status == "True" && strings.EqualFold(cond.Reason, "TooManyReplicas") {
+				scalingLimited = true
+			}
+		case "AbleToScale", "ScalingActive":
+			if cond.Status == "False" && scalingErr == "" && cond.Reason != "ScalingDisabled" {
+				if cond.Message != "" {
+					scalingErr = cond.Reason + ": " + cond.Message
+				} else if cond.Reason != "" {
+					scalingErr = cond.Reason
+				}
+			}
+		}
+	}
+
 	return HPAItem{
-		Name:        obj.Metadata.Name,
-		Namespace:   intern.get(obj.Metadata.Namespace),
-		Target:      target,
-		TargetKind:  intern.get(obj.Spec.ScaleTargetRef.Kind),
-		TargetName:  obj.Spec.ScaleTargetRef.Name,
-		MinReplicas: minRep,
-		MaxReplicas: obj.Spec.MaxReplicas,
-		Replicas:    obj.Status.CurrentReplicas,
-		Targets:     targets,
-		HelmRelease: intern.get(extractHelmRelease(obj.Metadata.Labels, obj.Metadata.Annotations)),
-		CreatedAt:   obj.Metadata.CreationTimestamp,
-		Age:         FormatAge(obj.Metadata.CreationTimestamp),
+		Name:            obj.Metadata.Name,
+		Namespace:       intern.get(obj.Metadata.Namespace),
+		Target:          target,
+		TargetKind:      intern.get(obj.Spec.ScaleTargetRef.Kind),
+		TargetName:      obj.Spec.ScaleTargetRef.Name,
+		MinReplicas:     minRep,
+		MaxReplicas:     obj.Spec.MaxReplicas,
+		Replicas:        obj.Status.CurrentReplicas,
+		DesiredReplicas: obj.Status.DesiredReplicas,
+		ScalingLimited:  scalingLimited,
+		ScalingError:    scalingErr,
+		Targets:         targets,
+		HelmRelease:     intern.get(extractHelmRelease(obj.Metadata.Labels, obj.Metadata.Annotations)),
+		CreatedAt:       obj.Metadata.CreationTimestamp,
+		Age:             FormatAge(obj.Metadata.CreationTimestamp),
 	}, true, nil
 }
 

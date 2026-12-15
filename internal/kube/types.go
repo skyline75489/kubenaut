@@ -264,10 +264,13 @@ type HPAItem struct {
 	Target      string // e.g. "Deployment/web"
 	TargetKind  string
 	TargetName  string
-	MinReplicas int
-	MaxReplicas int
-	Replicas    int
-	Targets     string // e.g. "cpu: 45%/80%"
+	MinReplicas     int
+	MaxReplicas     int
+	Replicas        int
+	DesiredReplicas int
+	ScalingLimited  bool
+	ScalingError    string
+	Targets         string // e.g. "cpu: 45%/80%"
 	HelmRelease string
 	CreatedAt   time.Time
 	Age         string
