@@ -44,6 +44,7 @@ func TestLiveK3sCluster(t *testing.T) {
 		len(snap.Secrets), len(snap.CRDs))
 
 	helmClient := helm.NewClient(client.KubeconfigEnvValue(), ctxName)
+	helmClient.SetRestConfigProvider(client.RestConfig)
 	rels, err := helmClient.ListReleases("")
 	if err != nil {
 		t.Errorf("helmClient.ListReleases failed: %v", err)

@@ -28,6 +28,7 @@ import (
 	"helm.sh/helm/v3/pkg/registry"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
+	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/rest"
 )
 
@@ -38,6 +39,7 @@ type Client struct {
 	helmDriver     string
 	repoConfigPath string
 	repoCacheDir   string
+	restConfigFn   func() (*rest.Config, error)
 
 	restMu      sync.Mutex
 	restKey     string
@@ -86,9 +88,40 @@ func (h *Client) SetContext(kubeconfigPath, kubeContext string) {
 	h.restMu.Unlock()
 }
 
+// SetRestConfigProvider lets callers share a Kubernetes *rest.Config builder
+// (e.g. kube.Client.RestConfig) so Helm reuses the same auth/exec-plugin cache
+// and Windows CREATE_NO_WINDOW behavior without coupling internal/helm to internal/kube.
+func (h *Client) SetRestConfigProvider(fn func() (*rest.Config, error)) {
+	h.mu.Lock()
+	h.restConfigFn = fn
+	h.mu.Unlock()
+
+	h.restMu.Lock()
+	if h.restHTTP != nil {
+		h.restHTTP.CloseIdleConnections()
+	}
+	h.restHTTP = nil
+	h.restBaseURL = ""
+	h.restKey = ""
+	h.restMu.Unlock()
+}
+
+type overrideRESTClientGetter struct {
+	genericclioptions.RESTClientGetter
+	fn func() (*rest.Config, error)
+}
+
+func (g overrideRESTClientGetter) ToRESTConfig() (*rest.Config, error) {
+	if g.fn != nil {
+		return g.fn()
+	}
+	return g.RESTClientGetter.ToRESTConfig()
+}
+
 func (h *Client) kubeHTTPClient() (string, *http.Client, error) {
 	h.mu.RLock()
 	key := h.kubeconfigPath + "\x00" + h.kubeContext
+	rcFn := h.restConfigFn
 	h.mu.RUnlock()
 
 	h.restMu.Lock()
@@ -97,11 +130,20 @@ func (h *Client) kubeHTTPClient() (string, *http.Client, error) {
 		return h.restBaseURL, h.restHTTP, nil
 	}
 
-	settings := h.newSettings("")
-	restCfg, err := settings.RESTClientGetter().ToRESTConfig()
+	var (
+		restCfg *rest.Config
+		err     error
+	)
+	if rcFn != nil {
+		restCfg, err = rcFn()
+	} else {
+		settings := h.newSettings("")
+		restCfg, err = settings.RESTClientGetter().ToRESTConfig()
+	}
 	if err != nil {
 		return "", nil, err
 	}
+	restCfg = rest.CopyConfig(restCfg)
 	restCfg.Timeout = 30 * time.Second
 	hc, err := rest.HTTPClientFor(restCfg)
 	if err != nil {
@@ -157,9 +199,14 @@ func (h *Client) newActionConfig(namespace string) (*action.Configuration, *cli.
 	cfg := new(action.Configuration)
 	h.mu.RLock()
 	drv := h.helmDriver
+	rcFn := h.restConfigFn
 	h.mu.RUnlock()
 
-	if err := cfg.Init(settings.RESTClientGetter(), namespace, drv, func(string, ...interface{}) {}); err != nil {
+	getter := settings.RESTClientGetter()
+	if rcFn != nil {
+		getter = overrideRESTClientGetter{RESTClientGetter: getter, fn: rcFn}
+	}
+	if err := cfg.Init(getter, namespace, drv, func(string, ...interface{}) {}); err != nil {
 		return nil, settings, err
 	}
 	if regClient, err := registry.NewClient(

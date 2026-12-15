@@ -90,6 +90,7 @@ func (a *App) SwitchToContext(ctxName string) {
 	} else {
 		a.helm = helm.NewClient(a.client.KubeconfigEnvValue(), ctxName)
 	}
+	a.helm.SetRestConfigProvider(a.client.RestConfig)
 	if a.pfManager != nil {
 		a.pfManager.StopAll()
 	}
@@ -166,6 +167,7 @@ func (a *App) reloadKubeconfigSources(extraPaths []string, preferredCtx string, 
 	} else {
 		a.helm = helm.NewClient(newClient.KubeconfigEnvValue(), activeCtx)
 	}
+	a.helm.SetRestConfigProvider(newClient.RestConfig)
 
 	emptySnap := &kube.ClusterSnapshot{Namespaces: []string{allNamespacesCanonical}}
 	emptyRels := []helm.ReleaseItem{}

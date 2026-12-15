@@ -341,6 +341,9 @@ type App struct {
 }
 
 func New(client *kube.Client, helmClient *helm.Client) *App {
+	if client != nil && helmClient != nil {
+		helmClient.SetRestConfigProvider(client.RestConfig)
+	}
 	emptyRels := []helm.ReleaseItem{}
 	emptyRepos := []helm.RepoItem{}
 	emptyCharts := []helm.ChartItem{}
