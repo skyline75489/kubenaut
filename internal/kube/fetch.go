@@ -776,11 +776,9 @@ func decodeNodeItem(dec *json.Decoder, intern stringInterner) (NodeItem, bool, e
 			ProviderID    string `json:"providerID"`
 		} `json:"spec"`
 		Status struct {
-			Capacity struct {
-				CPU    string `json:"cpu"`
-				Memory string `json:"memory"`
-			} `json:"capacity"`
-			Conditions []struct {
+			Capacity    map[string]string `json:"capacity"`
+			Allocatable map[string]string `json:"allocatable"`
+			Conditions  []struct {
 				Type   string `json:"type"`
 				Status string `json:"status"`
 			} `json:"conditions"`
@@ -830,6 +828,7 @@ func decodeNodeItem(dec *json.Decoder, intern stringInterner) (NodeItem, bool, e
 			break
 		}
 	}
+	gpuCount, gpuDetail := summarizeNodeGPU(n.Status.Capacity, n.Status.Allocatable)
 	return NodeItem{
 		Name:          n.Metadata.Name,
 		Status:        intern.get(status),
@@ -838,8 +837,10 @@ func decodeNodeItem(dec *json.Decoder, intern stringInterner) (NodeItem, bool, e
 		Version:       intern.get(n.Status.NodeInfo.KubeletVersion),
 		ProviderID:    intern.get(n.Spec.ProviderID),
 		InternalIP:    ip,
-		CPU:           intern.get(n.Status.Capacity.CPU),
-		Memory:        intern.get(formatKubeMemory(n.Status.Capacity.Memory)),
+		CPU:           intern.get(n.Status.Capacity["cpu"]),
+		Memory:        intern.get(formatKubeMemory(n.Status.Capacity["memory"])),
+		GPUCount:      gpuCount,
+		GPUDetail:     intern.get(gpuDetail),
 		OSImage:       intern.get(n.Status.NodeInfo.OSImage),
 		CreatedAt:     n.Metadata.CreationTimestamp,
 		Age:           intern.get(FormatAge(n.Metadata.CreationTimestamp)),
@@ -1003,14 +1004,8 @@ func decodePodItem(dec *json.Decoder, intern stringInterner) (PodItem, bool, err
 			ContainerPort int `json:"containerPort"`
 		} `json:"ports"`
 		Resources struct {
-			Requests struct {
-				CPU    string `json:"cpu"`
-				Memory string `json:"memory"`
-			} `json:"requests"`
-			Limits struct {
-				CPU    string `json:"cpu"`
-				Memory string `json:"memory"`
-			} `json:"limits"`
+			Requests map[string]string `json:"requests"`
+			Limits   map[string]string `json:"limits"`
 		} `json:"resources"`
 		EnvFrom []struct {
 			ConfigMapRef *struct {
@@ -1042,9 +1037,10 @@ func decodePodItem(dec *json.Decoder, intern stringInterner) (PodItem, bool, err
 			DeletionTimestamp *time.Time        `json:"deletionTimestamp"`
 		} `json:"metadata"`
 		Spec struct {
-			NodeName         string         `json:"nodeName"`
-			InitContainers   []containerRef `json:"initContainers"`
-			Containers       []containerRef `json:"containers"`
+			NodeName         string           `json:"nodeName"`
+			InitContainers   []containerRef   `json:"initContainers"`
+			Containers       []containerRef   `json:"containers"`
+			ResourceClaims   []podDRAClaimRef `json:"resourceClaims"`
 			ImagePullSecrets []struct {
 				Name string `json:"name"`
 			} `json:"imagePullSecrets"`
@@ -1184,28 +1180,70 @@ func decodePodItem(dec *json.Decoder, intern stringInterner) (PodItem, bool, err
 
 	containers := make([]string, 0, len(p.Spec.Containers)+len(p.Spec.InitContainers))
 	var cpuReq, cpuLim, memReq, memLim int64
+	var gpuReqMap, gpuLimMap map[string]int64
 	for _, ctr := range p.Spec.Containers {
 		containers = append(containers, ctr.Name)
-		cpuReq += ParseCPUQuantity(ctr.Resources.Requests.CPU)
-		cpuLim += ParseCPUQuantity(ctr.Resources.Limits.CPU)
-		memReq += ParseMemoryQuantity(ctr.Resources.Requests.Memory)
-		memLim += ParseMemoryQuantity(ctr.Resources.Limits.Memory)
+		cpuReq += ParseCPUQuantity(ctr.Resources.Requests["cpu"])
+		cpuLim += ParseCPUQuantity(ctr.Resources.Limits["cpu"])
+		memReq += ParseMemoryQuantity(ctr.Resources.Requests["memory"])
+		memLim += ParseMemoryQuantity(ctr.Resources.Limits["memory"])
+		for k, v := range ctr.Resources.Requests {
+			if IsGPUResourceName(k) {
+				if n := ParseIntQuantity(v); n > 0 {
+					if gpuReqMap == nil {
+						gpuReqMap = make(map[string]int64, 2)
+					}
+					gpuReqMap[k] += n
+				}
+			}
+		}
+		for k, v := range ctr.Resources.Limits {
+			if IsGPUResourceName(k) {
+				if n := ParseIntQuantity(v); n > 0 {
+					if gpuLimMap == nil {
+						gpuLimMap = make(map[string]int64, 2)
+					}
+					gpuLimMap[k] += n
+				}
+			}
+		}
 	}
 	for _, ic := range p.Spec.InitContainers {
 		containers = append(containers, ic.Name)
-		if v := ParseCPUQuantity(ic.Resources.Requests.CPU); v > cpuReq {
+		if v := ParseCPUQuantity(ic.Resources.Requests["cpu"]); v > cpuReq {
 			cpuReq = v
 		}
-		if v := ParseCPUQuantity(ic.Resources.Limits.CPU); v > cpuLim {
+		if v := ParseCPUQuantity(ic.Resources.Limits["cpu"]); v > cpuLim {
 			cpuLim = v
 		}
-		if v := ParseMemoryQuantity(ic.Resources.Requests.Memory); v > memReq {
+		if v := ParseMemoryQuantity(ic.Resources.Requests["memory"]); v > memReq {
 			memReq = v
 		}
-		if v := ParseMemoryQuantity(ic.Resources.Limits.Memory); v > memLim {
+		if v := ParseMemoryQuantity(ic.Resources.Limits["memory"]); v > memLim {
 			memLim = v
 		}
+		for k, v := range ic.Resources.Requests {
+			if IsGPUResourceName(k) {
+				if n := ParseIntQuantity(v); n > gpuReqMap[k] {
+					if gpuReqMap == nil {
+						gpuReqMap = make(map[string]int64, 2)
+					}
+					gpuReqMap[k] = n
+				}
+			}
+		}
+		for k, v := range ic.Resources.Limits {
+			if IsGPUResourceName(k) {
+				if n := ParseIntQuantity(v); n > gpuLimMap[k] {
+					if gpuLimMap == nil {
+						gpuLimMap = make(map[string]int64, 2)
+					}
+					gpuLimMap[k] = n
+				}
+			}
+		}
 	}
+	gpuCount, gpuDisplay, gpuDetail := summarizePodGPU(gpuReqMap, gpuLimMap, p.Spec.ResourceClaims)
 	ownerKind, ownerName := primaryOwner(p.Metadata.OwnerReferences)
 	totalCount := len(p.Spec.Containers)
 	return PodItem{
@@ -1233,6 +1271,10 @@ func decodePodItem(dec *json.Decoder, intern stringInterner) (PodItem, bool, err
 		CPULimMillis:   cpuLim,
 		MemReqBytes:    memReq,
 		MemLimBytes:    memLim,
+		GPUCount:       gpuCount,
+		DRAClaimCount:  len(p.Spec.ResourceClaims),
+		GPUDisplay:     intern.get(gpuDisplay),
+		GPUDetail:      intern.get(gpuDetail),
 	}, true, nil
 }
 

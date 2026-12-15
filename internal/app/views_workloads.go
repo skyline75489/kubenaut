@@ -13,7 +13,7 @@ import (
 )
 
 func (a *App) nodesView() {
-	cols := []ui.TableColumn{
+	baseCols := []ui.TableColumn{
 		{Title: a.t("col.name"), ID: "name", Width: 170, MinWidth: 100, Sortable: true},
 		{Title: a.t("col.status"), ID: "status", Width: 130, MinWidth: 95, Sortable: true},
 		{Title: a.t("col.roles"), ID: "roles", Width: 145, MinWidth: 90, Sortable: true},
@@ -24,6 +24,19 @@ func (a *App) nodesView() {
 		{Title: a.t("col.osImage"), ID: "os", Width: 0, MinWidth: 120, Sortable: true},
 		{Title: a.t("col.age"), ID: "age", Width: 65, MinWidth: 50, Align: s.End, Sortable: true},
 	}
+	gpuCols := []ui.TableColumn{
+		baseCols[0], baseCols[1], baseCols[2], baseCols[3], baseCols[4],
+		{Title: a.t("col.gpu"), ID: "gpu", Width: 68, MinWidth: 50, Align: s.End, Sortable: true},
+		baseCols[5], baseCols[6], baseCols[7], baseCols[8],
+	}
+	hasGPU := ui.NewMemo(func() bool {
+		for _, n := range a.snapshot.Get().Nodes {
+			if n.GPUCount > 0 {
+				return true
+			}
+		}
+		return false
+	})
 
 	type nodeViewKey struct {
 		base    resourceViewKey
@@ -63,6 +76,8 @@ func (a *App) nodesView() {
 					} else {
 						c = cmp.Compare(kube.ParseMemoryQuantity(x.Memory), kube.ParseMemoryQuantity(y.Memory))
 					}
+				case "gpu":
+					c = cmp.Compare(x.GPUCount, y.GPUCount)
 				case "version":
 					c = cmp.Compare(x.Version, y.Version)
 				case "ip":
@@ -104,70 +119,90 @@ func (a *App) nodesView() {
 
 	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
 		keyFn := func(n kube.NodeItem) string { return n.Name }
-		tb := ui.Table(itemsFn, keyFn, cols, func(n kube.NodeItem, col int) {
-			switch col {
-			case 0:
-				cellText(n.Name, s.FontWeight(s.Medium))
-			case 1:
-				statusCell(n.Status)
-			case 2:
-				cellText(n.Roles, stMuted)
-			case 3:
-				nodeName := n.Name
-				nodeCap := n.CPU
-				cellTextDyn(func() string {
-					if m := a.metrics.Get(); m != nil && m.Available {
-						if nm, ok := m.Nodes[nodeName]; ok {
-							return nm.CPUDisplay + " / " + nodeCap
-						}
-					}
-					return nodeCap
-				}, stMono)
-			case 4:
-				nodeName := n.Name
-				nodeMem := n.Memory
-				cellTextDyn(func() string {
-					if m := a.metrics.Get(); m != nil && m.Available {
-						if nm, ok := m.Nodes[nodeName]; ok {
-							return nm.MemDisplay + " / " + nodeMem
-						}
-					}
-					return nodeMem
-				}, stMono)
-			case 5:
-				cellText(n.Version, stMuted)
-			case 6:
-				cellText(n.InternalIP, stMono)
-			case 7:
-				cellText(n.OSImage, stMuted)
-			case 8:
-				cellText(n.Age, stMuted)
+		ui.DynamicOn(hasGPU.Get, func(showGPU bool) {
+			cols := baseCols
+			if showGPU {
+				cols = gpuCols
 			}
-		}).Label(a.t("sec.nodes")).RowLabel(func(n kube.NodeItem) string {
-			return fmt.Sprintf("%s, %s, %s", n.Name, n.Status, n.Roles)
-		}).RoundRows().Sort(a.nodeSort).Select(a.nodeSel).OnActivate(func(n kube.NodeItem) {
-			a.drillDownFilter("node", "", n.Name, sectionPods)
-		}).CellMenu(func(m *ui.Menu, n kube.NodeItem, _ int) {
-			m.Item(a.t("menu.showNodeResources")).OnClick(func() {
+			tb := ui.Table(itemsFn, keyFn, cols, func(n kube.NodeItem, col int) {
+				if showGPU && col == 5 {
+					if n.GPUCount > 0 {
+						el := ui.Text(fmt.Sprintf("%d", n.GPUCount)).Style(s.SingleLine(true), stMono)
+						if n.GPUDetail != "" {
+							el.Tooltip(n.GPUDetail)
+						}
+					} else {
+						cellText("-", stMuted)
+					}
+					return
+				}
+				if showGPU && col > 5 {
+					col--
+				}
+				switch col {
+				case 0:
+					cellText(n.Name, s.FontWeight(s.Medium))
+				case 1:
+					statusCell(n.Status)
+				case 2:
+					cellText(n.Roles, stMuted)
+				case 3:
+					nodeName := n.Name
+					nodeCap := n.CPU
+					cellTextDyn(func() string {
+						if m := a.metrics.Get(); m != nil && m.Available {
+							if nm, ok := m.Nodes[nodeName]; ok {
+								return nm.CPUDisplay + " / " + nodeCap
+							}
+						}
+						return nodeCap
+					}, stMono)
+				case 4:
+					nodeName := n.Name
+					nodeMem := n.Memory
+					cellTextDyn(func() string {
+						if m := a.metrics.Get(); m != nil && m.Available {
+							if nm, ok := m.Nodes[nodeName]; ok {
+								return nm.MemDisplay + " / " + nodeMem
+							}
+						}
+						return nodeMem
+					}, stMono)
+				case 5:
+					cellText(n.Version, stMuted)
+				case 6:
+					cellText(n.InternalIP, stMono)
+				case 7:
+					cellText(n.OSImage, stMuted)
+				case 8:
+					cellText(n.Age, stMuted)
+				}
+			}).Label(a.t("sec.nodes")).RowLabel(func(n kube.NodeItem) string {
+				return fmt.Sprintf("%s, %s, %s", n.Name, n.Status, n.Roles)
+			}).RoundRows().Sort(a.nodeSort).Select(a.nodeSel).OnActivate(func(n kube.NodeItem) {
 				a.drillDownFilter("node", "", n.Name, sectionPods)
-			})
-			m.Separator()
-			if n.Unschedulable {
-				m.Item(a.t("menu.uncordonNode")).OnClick(func() {
-					a.confirmUncordonNode(n.Name)
+			}).CellMenu(func(m *ui.Menu, n kube.NodeItem, _ int) {
+				m.Item(a.t("menu.showNodeResources")).OnClick(func() {
+					a.drillDownFilter("node", "", n.Name, sectionPods)
 				})
-			} else {
-				m.Item(a.t("menu.cordonNode")).OnClick(func() {
-					a.confirmCordonNode(n.Name)
-				})
-			}
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Node", "", n.Name, n.RawJSON) })
-			m.Separator()
-			m.Item(a.t("menu.copyNodeName")).OnClick(func() { a.copyText(n.Name, "Node") })
-			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("", "Node", "", n.Name, n.RawJSON) })
-			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Node", "", n.Name, n.RawJSON) })
-		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.nodeSel)
+				m.Separator()
+				if n.Unschedulable {
+					m.Item(a.t("menu.uncordonNode")).OnClick(func() {
+						a.confirmUncordonNode(n.Name)
+					})
+				} else {
+					m.Item(a.t("menu.cordonNode")).OnClick(func() {
+						a.confirmCordonNode(n.Name)
+					})
+				}
+				m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("", "Node", "", n.Name, n.RawJSON) })
+				m.Separator()
+				m.Item(a.t("menu.copyNodeName")).OnClick(func() { a.copyText(n.Name, "Node") })
+				m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("", "Node", "", n.Name, n.RawJSON) })
+				m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Node", "", n.Name, n.RawJSON) })
+			}).Style(s.Width(s.Fill), s.Grow(1))
+			keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.nodeSel)
+		})
 	}, func() {
 		a.emptyStateView(iconNodes, a.t("sec.nodes"), a.t("empty.nodes"), true, a.t("common.refresh"), a.Refresh)
 	})
@@ -236,7 +271,7 @@ func (a *App) formatPodResourceTooltip(title string, cur, req, lim int64, hasCur
 }
 
 func (a *App) podsView() {
-	cols := []ui.TableColumn{
+	baseCols := []ui.TableColumn{
 		{Title: a.t("col.namespace"), ID: "ns", Width: 125, MinWidth: 80, Sortable: true},
 		{Title: a.t("col.name"), ID: "name", Width: 0, MinWidth: 150, Sortable: true},
 		{Title: a.t("col.status"), ID: "status", Width: 145, MinWidth: 95, Sortable: true},
@@ -248,6 +283,25 @@ func (a *App) podsView() {
 		{Title: a.t("col.podIP"), ID: "ip", Width: 115, MinWidth: 85, Sortable: true},
 		{Title: a.t("col.age"), ID: "age", Width: 65, MinWidth: 50, Align: s.End, Sortable: true},
 	}
+	gpuCols := []ui.TableColumn{
+		baseCols[0], baseCols[1], baseCols[2], baseCols[3], baseCols[4], baseCols[5], baseCols[6],
+		{Title: a.t("col.gpu"), ID: "gpu", Width: 72, MinWidth: 52, Align: s.End, Sortable: true},
+		baseCols[7], baseCols[8], baseCols[9],
+	}
+	hasGPU := ui.NewMemo(func() bool {
+		sn := a.snapshot.Get()
+		for _, n := range sn.Nodes {
+			if n.GPUCount > 0 {
+				return true
+			}
+		}
+		for _, p := range sn.Pods {
+			if p.GPUCount > 0 || p.DRAClaimCount > 0 {
+				return true
+			}
+		}
+		return false
+	})
 
 	type podViewKey struct {
 		base    resourceViewKey
@@ -314,6 +368,10 @@ func (a *App) podsView() {
 					if c == 0 {
 						c = cmp.Compare(x.MemReqBytes, y.MemReqBytes)
 					}
+				case "gpu":
+					if c = cmp.Compare(x.GPUCount, y.GPUCount); c == 0 {
+						c = cmp.Compare(x.DRAClaimCount, y.DRAClaimCount)
+					}
 				case "node":
 					c = cmp.Compare(x.NodeName, y.NodeName)
 				case "ip":
@@ -354,10 +412,29 @@ func (a *App) podsView() {
 
 	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
 		keyFn := func(p kube.PodItem) string { return p.Namespace + "/" + p.Name }
-		tb := ui.Table(itemsFn, keyFn, cols, func(p kube.PodItem, col int) {
-			switch col {
-			case 0:
-				cellText(p.Namespace, stMuted)
+		ui.DynamicOn(hasGPU.Get, func(showGPU bool) {
+			cols := baseCols
+			if showGPU {
+				cols = gpuCols
+			}
+			tb := ui.Table(itemsFn, keyFn, cols, func(p kube.PodItem, col int) {
+				if showGPU && col == 7 {
+					if p.GPUDisplay != "" {
+						el := ui.Text(p.GPUDisplay).Style(s.SingleLine(true), stMono)
+						if p.GPUDetail != "" {
+							el.Tooltip(p.GPUDetail)
+						}
+					} else {
+						cellText("-", stMuted)
+					}
+					return
+				}
+				if showGPU && col > 7 {
+					col--
+				}
+				switch col {
+				case 0:
+					cellText(p.Namespace, stMuted)
 			case 1:
 				cellText(p.Name, s.FontWeight(s.Medium))
 			case 2:
@@ -461,7 +538,8 @@ func (a *App) podsView() {
 				a.confirmDeleteResource("Pod", p.Namespace, p.Name)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.podSel)
+			keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.podSel)
+		})
 	}, func() {
 		a.emptyStateView(iconPods, a.t("sec.pods"), a.t("empty.pods"), false, "", nil)
 	})

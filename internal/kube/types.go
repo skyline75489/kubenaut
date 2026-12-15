@@ -25,6 +25,8 @@ type NodeItem struct {
 	InternalIP    string
 	CPU           string
 	Memory        string
+	GPUCount      int64
+	GPUDetail     string
 	OSImage       string
 	CreatedAt     time.Time
 	Age           string
@@ -56,6 +58,10 @@ type PodItem struct {
 	CPULimMillis   int64
 	MemReqBytes    int64
 	MemLimBytes    int64
+	GPUCount       int64
+	DRAClaimCount  int
+	GPUDisplay     string
+	GPUDetail      string
 	RawJSON        string
 }
 

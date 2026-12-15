@@ -3291,3 +3291,51 @@ func TestPodResourceCRLDisplay(t *testing.T) {
 		t.Fatalf("untracked signal reads: %v", untracked)
 	}
 }
+
+func TestConditionalGPUColumn(t *testing.T) {
+	a := New(nil, nil)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "ml"},
+		Nodes:      []kube.NodeItem{{Name: "cpu-node", Status: "Ready", CPU: "8", Memory: "16 Gi"}},
+		Pods:       []kube.PodItem{{Name: "web-0", Namespace: "ml", Status: "Running", Ready: "1/1"}},
+	})
+	tester := ui.NewTester(a.View, 1440, 800)
+
+	// 1. CPU-only cluster: no GPU column on Nodes or Pods
+	a.section.Set(sectionNodes)
+	tester.Frame()
+	if tester.HasText("GPU") {
+		t.Fatalf("expected no GPU column on CPU-only Nodes view")
+	}
+	a.section.Set(sectionPods)
+	tester.Frame()
+	if tester.HasText("GPU") {
+		t.Fatalf("expected no GPU column on CPU-only Pods view")
+	}
+
+	// 2. GPU cluster: GPU column appears dynamically on both Nodes and Pods
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "ml"},
+		Nodes: []kube.NodeItem{
+			{Name: "gpu-node", Status: "Ready", CPU: "32", Memory: "128 Gi", GPUCount: 8, GPUDetail: "nvidia.com/gpu: 8 allocatable / 8 capacity"},
+		},
+		Pods: []kube.PodItem{
+			{Name: "train-0", Namespace: "ml", Status: "Running", Ready: "1/1", GPUCount: 2, GPUDisplay: "2", GPUDetail: "nvidia.com/gpu: 2"},
+			{Name: "dra-0", Namespace: "ml", Status: "Running", Ready: "1/1", DRAClaimCount: 1, GPUDisplay: "1 DRA", GPUDetail: "DRA claim gpu (template: single-gpu)"},
+		},
+	})
+	a.section.Set(sectionNodes)
+	tester.Frame()
+	if !tester.HasText("GPU") || !tester.HasText("8") {
+		t.Fatalf("expected conditional GPU column on Nodes view")
+	}
+	a.section.Set(sectionPods)
+	tester.Frame()
+	if !tester.HasText("GPU") || !tester.HasText("1 DRA") {
+		t.Fatalf("expected conditional GPU column on Pods view")
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}

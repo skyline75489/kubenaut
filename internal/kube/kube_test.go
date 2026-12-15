@@ -1424,3 +1424,52 @@ func TestDecodePodResourcesAggregation(t *testing.T) {
 		t.Fatalf("FormatMemoryBytesCompact(512Mi) = %q", got)
 	}
 }
+
+func TestGPUAndDRAClaimDecoding(t *testing.T) {
+	nodeRaw := json.RawMessage(`{
+		"metadata": {"name": "gpu-node-1"},
+		"status": {
+			"capacity": {"cpu": "32", "memory": "128Gi", "nvidia.com/gpu": "8"},
+			"allocatable": {"cpu": "31", "memory": "120Gi", "nvidia.com/gpu": "8"},
+			"conditions": [{"type": "Ready", "status": "True"}]
+		}
+	}`)
+	node, ok := parseNodeItem(nodeRaw)
+	if !ok || node.GPUCount != 8 || !strings.Contains(node.GPUDetail, "nvidia.com/gpu: 8 allocatable / 8 capacity") {
+		t.Fatalf("unexpected GPU node decode: %+v", node)
+	}
+
+	podRaw := json.RawMessage(`{
+		"metadata": {"name": "train-0", "namespace": "ml"},
+		"spec": {
+			"containers": [
+				{"name": "trainer", "resources": {"limits": {"nvidia.com/gpu": "2"}}}
+			],
+			"resourceClaims": [
+				{"name": "gpu", "resourceClaimTemplateName": "h100-template"}
+			]
+		},
+		"status": {"phase": "Running"}
+	}`)
+	pod, ok := parsePodItem(podRaw)
+	if !ok || pod.GPUCount != 2 || pod.DRAClaimCount != 1 || pod.GPUDisplay != "2+1DRA" {
+		t.Fatalf("unexpected GPU+DRA pod decode: %+v", pod)
+	}
+	if !strings.Contains(pod.GPUDetail, "nvidia.com/gpu: 2") || !strings.Contains(pod.GPUDetail, "h100-template") {
+		t.Fatalf("unexpected GPUDetail: %q", pod.GPUDetail)
+	}
+
+	migPodRaw := json.RawMessage(`{
+		"metadata": {"name": "infer-0", "namespace": "ml"},
+		"spec": {
+			"containers": [
+				{"name": "serve", "resources": {"limits": {"nvidia.com/mig-1g.5gb": "1"}}}
+			]
+		},
+		"status": {"phase": "Running"}
+	}`)
+	migPod, ok := parsePodItem(migPodRaw)
+	if !ok || migPod.GPUCount != 1 || migPod.GPUDisplay != "1 MIG" {
+		t.Fatalf("unexpected MIG pod decode: %+v", migPod)
+	}
+}
