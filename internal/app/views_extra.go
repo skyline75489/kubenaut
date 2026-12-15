@@ -261,6 +261,20 @@ func (a *App) hpasView() {
 	})
 }
 
+func (a *App) pdbHealthyStatus(p kube.PDBItem) (label string, col s.Color, hasPill bool, tip string) {
+	label = fmt.Sprintf("%d / %d", p.CurrentHealthy, p.DesiredHealthy)
+	switch {
+	case p.ExpectedPods == 0 && p.DesiredHealthy == 0:
+		return label, s.Palette.TextMuted, false, a.t("pdb.status.noPods")
+	case p.CurrentHealthy < p.DesiredHealthy:
+		return label, s.Palette.Danger, true, a.tf("pdb.status.unhealthy", p.CurrentHealthy, p.DesiredHealthy, p.ExpectedPods)
+	case p.AllowedDisruptions == 0:
+		return label, s.Palette.Warning, true, a.tf("pdb.status.atLimit", p.CurrentHealthy, p.DesiredHealthy, p.ExpectedPods)
+	default:
+		return label, s.Palette.Success, true, a.tf("pdb.status.healthy", p.CurrentHealthy, p.DesiredHealthy, p.AllowedDisruptions)
+	}
+}
+
 func (a *App) pdbsView() {
 	cols := []ui.TableColumn{
 		{Title: a.t("col.namespace"), ID: "ns", Width: 125, MinWidth: 80, Sortable: true},
@@ -334,24 +348,27 @@ func (a *App) pdbsView() {
 	ui.Show(func() bool { return len(itemsFn()) > 0 }, func() {
 		keyFn := func(p kube.PDBItem) string { return p.Namespace + "/" + p.Name }
 		tb := ui.Table(itemsFn, keyFn, cols, func(p kube.PDBItem, col int) {
-			switch col {
-			case 0:
+			switch cols[col].ID {
+			case "ns":
 				cellText(p.Namespace, stMuted)
-			case 1:
+			case "name":
 				cellText(p.Name, s.FontWeight(s.Medium))
-			case 2:
+			case "minavail":
 				cellText(p.MinAvailable, stMono)
-			case 3:
+			case "maxunavail":
 				cellText(p.MaxUnavailable, stMono)
-			case 4:
-				if p.ExpectedPods > 0 && p.AllowedDisruptions == 0 {
-					statusPill("0", s.Palette.Warning)
+			case "allowed":
+				cellText(fmt.Sprintf("%d", p.AllowedDisruptions), stMono)
+			case "healthy":
+				label, colVal, hasPill, tip := a.pdbHealthyStatus(p)
+				if hasPill {
+					ui.Box().Tooltip(tip).Children(func() {
+						statusPill(label, colVal)
+					})
 				} else {
-					cellText(fmt.Sprintf("%d", p.AllowedDisruptions), stMono)
+					ui.Text(label).Style(s.SingleLine(true), stMono, s.TextColor(s.Palette.TextMuted)).Tooltip(tip)
 				}
-			case 5:
-				cellText(fmt.Sprintf("%d / %d", p.CurrentHealthy, p.DesiredHealthy), stMono)
-			case 6:
+			case "age":
 				cellText(p.Age, stMuted)
 			}
 		}).Label(a.t("sec.pdbs")).RowLabel(func(p kube.PDBItem) string {
