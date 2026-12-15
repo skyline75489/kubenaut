@@ -266,6 +266,7 @@ func (a *App) topBarView() {
 				a.t("a11y.searchResources"),
 				s.Width(195), s.MinWidth(95), s.Shrink(1),
 			).
+				Tooltip(a.t("topbar.searchTip")).
 				KeyShortcuts(ui.Cmd, ui.KeyK).
 				KeyShortcuts(ui.Cmd, ui.KeyF).
 				Ref(&a.searchEl)
