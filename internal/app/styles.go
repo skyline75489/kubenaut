@@ -499,6 +499,14 @@ func bindTableVimKeys[T any, K comparable](
 			onSlash()
 			return true
 		}
+
+		// Suppress mygo/ui's built-in table type-ahead on plain letters/digits so unbound
+		// keys (e.g. a, o, d) don't unexpectedly jump selection while Vim navigation is active.
+		// All navigation keys (arrows, Home/End, PageUp/Down, Enter, Tab, Escape) and
+		// Cmd/Ctrl/Alt shortcuts still pass through untouched.
+		if e.Mods&^ui.Shift == 0 && ((e.Key >= ui.KeyA && e.Key <= ui.KeyZ) || (e.Key >= ui.Key0 && e.Key <= ui.Key9)) {
+			return true
+		}
 		return false
 	})
 }
