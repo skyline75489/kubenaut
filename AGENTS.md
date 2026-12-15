@@ -21,14 +21,21 @@ kubenaut/
     │   └── brand.go              # Name, Slug, FieldManager, PrefStorageKey, TrayID, TempFilePrefix, KubeconfigDir
     ├── kube/                     # Kubernetes API, Kubeconfig, Watch, Exec & Port-Forwarding (zero Helm/UI deps)
     │   ├── types.go              # Comparable resource models & ClusterSnapshot
-    │   ├── config.go             # Multi-file $KUBECONFIG loader, SwitchContext, auth & client-go RestConfig
+    │   ├── config.go             # Multi-file $KUBECONFIG loader, SwitchContext, auth, RestConfig & Windows kubelogin coalescing
     │   ├── fetch.go              # Concurrent FetchSnapshot, shared LIST/WATCH parsers, CRD instance listing
+    │   ├── extra_resources.go    # ReplicaSet, HPA, PDB, PV & StorageClass parsers & fetchers
     │   ├── gateway.go            # Gateway API discovery (v1/v1beta1/v1alpha2), parsers & fetchers (Gateway, Routes, GatewayClass)
+    │   ├── metrics.go            # Live Node & Pod CPU/Memory metrics-server fetcher & C/R/L formatters
+    │   ├── containers.go         # Pod container status/probe/resource parsers
+    │   ├── gpu.go                # GPU & DRA resource claim parsers
+    │   ├── certs.go              # X.509 PEM TLS certificate chain parser
+    │   ├── provider.go           # Cluster cloud/distro provider detection (EKS/GKE/AKS/k3s/kind/etc.)
     │   ├── actions.go            # Pod logs & StreamPodLogs, Scale, Restart, CronJob trigger/suspend, ApplyYAML, Delete, Secret/CM decoders
     │   ├── watch.go              # WatchHub (?watch=true informers, 410 recovery, rolling log ring buffer)
     │   ├── exec.go               # PodExecConn & TerminalSizeQueue (WebSocket v5 + SPDY fallback)
     │   ├── portforward.go        # PortForwardManager & Service-to-Pod/targetPort resolver
-    │   └── kube_test.go          # Unit & streaming tests
+    │   ├── proc_windows.go / proc_other.go # Windows CREATE_NO_WINDOW exec-plugin helper
+    │   └── *_test.go             # Unit, parser, streaming & provider tests
     ├── helm/                     # Official Helm v3 SDK & Diff Engine (zero Kube/UI deps)
     │   ├── types.go              # Release, Revision, Repo, Chart & Install/Upgrade models
     │   ├── client.go             # Release lifecycle (List, GetDetail, Install, Upgrade, Rollback, Uninstall, ShowValues)
@@ -36,29 +43,43 @@ kubenaut/
     │   ├── diff.go               # Pure-Go LCS unified diff for revision comparisons
     │   └── helm_test.go          # Repo index, search & diff unit tests
     └── app/                      # Native mygo/ui Desktop Application
-        ├── app.go                # App state, signals, Watch/Log/Exec/PortForward orchestration
+        ├── app.go                # Core App struct (composed of domain sub-structs), New(), setters & postUI/toast/askConfirm
+        ├── tables.go             # tableState & tableStates (all 26 table sort/selection pairs + clearSelections)
+        ├── watch.go              # watchState, WatchHub lifecycle & inspected-target sync
+        ├── metrics.go            # Live CPU/Memory metrics poller & async refresh
+        ├── logs.go / log_terminal.go # podLogState, streaming/one-shot Pod logs & Ghostty VT log viewer/search/save
+        ├── exec.go               # execState & interactive Pod shell lifecycle
+        ├── portforward.go        # portForwardState & PortForwardManager lifecycle
+        ├── crd.go                # crdState, CRD instance browser & Gateway route drill-down
+        ├── helm.go               # helmUIState, Helm release list/detail/history & repo loading
+        ├── clipboard.go          # Clipboard copy helpers (Copy Name, YAML, JSON, Event, CR, Inspector)
+        ├── appearance.go         # Live theme application, editor/terminal font sync & UI scale/zoom
+        ├── themes.go             # 10 Light+Dark theme families (UI, editor syntax, Ghostty terminal) + accents & density
+        ├── filter.go             # Smart filter parser, drill-down scopes & namespace/term matching
         ├── a11y.go               # Accessibility helpers (keyboard activation, F6 landmark cycling, screen-reader announcements)
         ├── styles.go             # Shared mygo/style tokens, single-line cellText, statusCell, sectionHeader, empty states
         ├── icons.go              # Pure-Go vector SVG icon set, brand emblem & PNG rasterizer
-        ├── themes.go             # 10 Light+Dark theme families (UI, editor syntax, Ghostty terminal) + accents & density
-        ├── preferences.go        # Persisted UserPreferences (mygo/plugins/preferences) + MemoryPrefStore for tests
+        ├── preferences.go        # prefPersistence, UserPreferences (mygo/plugins/preferences) & MemoryPrefStore
         ├── prefs_dialog.go       # 3-tab Preferences modal (Language, Appearance, Editor & Terminal, Cluster & Logs)
         ├── i18n.go               # Live zero-restart i18n (Auto/en/zh-CN following official K8s zh-cn terminology)
         ├── editor.go             # Syntax-highlighted mygo/ui/editor & DiffView builders and scroll-preserving sync
-        ├── external_editor.go    # Auto-detected external YAML editors (VS Code, Zed, Cursor, Notepad, TextEdit, custom)
-        ├── proc_windows.go       # Windows CREATE_NO_WINDOW helper for CLI editor shims
-        ├── proc_other.go         # Non-Windows external editor process hook
-        ├── tray.go               # Dynamic OS System Tray / Menu Bar (context switcher & active port-forwards)
-        ├── clusters.go           # No-kubeconfig onboarding, multi-context switcher popover, kubeconfig file/YAML import & connecting states
+        ├── external_editor.go    # extEditState & auto-detected external YAML editors (VS Code, Zed, Cursor, Notepad, TextEdit, custom)
+        ├── proc_windows.go / proc_other.go # Windows CREATE_NO_WINDOW helper for CLI editor shims
+        ├── tray.go               # trayState & dynamic OS System Tray / Menu Bar (context switcher & active port-forwards)
+        ├── clusters.go           # Onboarding, multi-context switcher, kubeconfig import, Refresh & namespace aggregation
         ├── layout.go             # Root view, cross-platform embedded titlebar, sidebar, split workspace
         ├── overview.go           # Cluster Overview dashboard cards & unhealthy/warning feeds
         ├── views_workloads.go    # Nodes (with Cordon/Uncordon), Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, Events
-        ├── views_net_config.go   # Services, Ingresses, Gateways (Gateway/Routes/GatewayClass), Port Forwards, PVCs, ConfigMaps, Secrets, CRDs & Instance Browser
+        ├── views_net_config.go   # Services, Ingresses, Gateways, Port Forwards, PVCs, ConfigMaps, Secrets, CRDs & Instance Browser
+        ├── views_extra.go        # ReplicaSets, HPAs, PDBs, PVs & StorageClasses views
         ├── views_helm.go         # Helm Releases & Chart Repositories views
-        ├── inspector.go          # Compact Bottom Inspector drawer (single-row header + Actions/Options menus, Logs, Shell, Data, YAML/JSON, Helm DiffView)
-        ├── dialogs.go            # Confirmations, Scale, Server-Side Apply YAML, External Editor session, Helm Install/Upgrade, Port-Forward modals
-        ├── app_test.go           # Headless ui.NewTester tests (views, editors, themes, prefs, icons, external editors, i18n)
-        └── live_k3s_test.go      # Optional live cluster integration test (KUBENAUT_LIVE_TEST=1)
+        ├── inspector.go          # Compact Bottom Inspector drawer (header, Actions/Options menus, Logs, Shell, Data, YAML/JSON, Helm DiffView)
+        ├── inspector_state.go    # inspectorState, inspectorUIState, raw JSON & resource event loading
+        ├── inspector_containers.go # Pod Inspector Containers tab (per-container live C/R/L & status)
+        ├── inspector_configmap.go # ConfigMap Data tab with searchable bounded-height key picker
+        ├── inspector_certs.go    # TLS Secret & ConfigMap X.509 certificate chain inspector
+        ├── dialogs.go            # dialogStates & modals (Confirm, Scale, Apply YAML, External Editor, Helm Install/Upgrade, Port-Forward)
+        └── *_test.go             # Headless ui.NewTester tests, log-find/HPA/containers tests, screenshot & optional live k3s test
 ```
 
 ## Build, Test & Run
