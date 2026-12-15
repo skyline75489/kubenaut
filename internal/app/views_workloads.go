@@ -45,7 +45,7 @@ func (a *App) nodesView() {
 	itemsFn := memoViewItems(func() (nodeViewKey, func() []kube.NodeItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.nodeSort.Get()
+		ord := a.tables.nodes.sort.Get()
 		var ms *kube.MetricsSnapshot
 		if ord.Column == "cpu" || ord.Column == "mem" {
 			ms = a.metrics.Get()
@@ -100,7 +100,7 @@ func (a *App) nodesView() {
 		func() int { return len(a.snapshot.Get().Nodes) },
 	)
 
-	ui.Watch(a.nodeSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.nodes.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -174,7 +174,7 @@ func (a *App) nodesView() {
 				}
 			}).Label(a.t("sec.nodes")).RowLabel(func(n kube.NodeItem) string {
 				return fmt.Sprintf("%s, %s, %s", n.Name, n.Status, n.Roles)
-			}).RoundRows().Sort(a.nodeSort).Select(a.nodeSel).OnActivate(func(n kube.NodeItem) {
+			}).RoundRows().Sort(a.tables.nodes.sort).Select(a.tables.nodes.sel).OnActivate(func(n kube.NodeItem) {
 				a.drillDownFilter("node", "", n.Name, sectionPods)
 			}).CellMenu(func(m *ui.Menu, n kube.NodeItem, _ int) {
 				m.Item(a.t("menu.showNodeResources")).OnClick(func() {
@@ -196,7 +196,7 @@ func (a *App) nodesView() {
 				m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("", "Node", "", n.Name, n.RawJSON) })
 				m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Node", "", n.Name, n.RawJSON) })
 			}).Style(s.Width(s.Fill), s.Grow(1))
-			keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.nodeSel)
+			keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.nodes.sel)
 		})
 	}, func() {
 		a.emptyStateView(iconNodes, a.t("sec.nodes"), a.t("empty.nodes"), true, a.t("common.refresh"), a.Refresh)
@@ -305,7 +305,7 @@ func (a *App) podsView() {
 	itemsFn := memoViewItems(func() (podViewKey, func() []kube.PodItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.podSort.Get()
+		ord := a.tables.pods.sort.Get()
 		var ms *kube.MetricsSnapshot
 		if ord.Column == "cpu" || ord.Column == "mem" {
 			ms = a.metrics.Get()
@@ -392,7 +392,7 @@ func (a *App) podsView() {
 		func() int { return len(a.snapshot.Get().Pods) },
 	)
 
-	ui.Watch(a.podSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.pods.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -490,7 +490,7 @@ func (a *App) podsView() {
 				}
 			}).Label(a.t("sec.pods")).RowLabel(func(p kube.PodItem) string {
 			return fmt.Sprintf("%s/%s, %s, %s", p.Namespace, p.Name, p.Status, p.Ready)
-		}).RoundRows().Sort(a.podSort).Select(a.podSel).CellMenu(func(m *ui.Menu, p kube.PodItem, _ int) {
+		}).RoundRows().Sort(a.tables.pods.sort).Select(a.tables.pods.sel).CellMenu(func(m *ui.Menu, p kube.PodItem, _ int) {
 			m.Item(a.t("menu.viewLogs")).OnClick(func() {
 				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
 				a.inspTab.Set(podTabLogs)
@@ -531,7 +531,7 @@ func (a *App) podsView() {
 				a.confirmDeleteResource("Pod", p.Namespace, p.Name)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
-			keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.podSel)
+			keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.pods.sel)
 		})
 	}, func() {
 		a.emptyStateView(iconPods, a.t("sec.pods"), a.t("empty.pods"), false, "", nil)
@@ -551,7 +551,7 @@ func (a *App) deploymentsView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.DeploymentItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.depSort.Get()
+		ord := a.tables.deployments.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.Deployments, idx, ord), func() []kube.DeploymentItem {
 			out := make([]kube.DeploymentItem, 0, len(sn.Deployments))
 			for _, d := range sn.Deployments {
@@ -586,7 +586,7 @@ func (a *App) deploymentsView() {
 		func() int { return len(a.snapshot.Get().Deployments) },
 	)
 
-	ui.Watch(a.depSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.deployments.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -622,7 +622,7 @@ func (a *App) deploymentsView() {
 			}
 		}).Label(a.t("sec.deployments")).RowLabel(func(d kube.DeploymentItem) string {
 			return fmt.Sprintf("%s/%s, %s", d.Namespace, d.Name, d.Ready)
-		}).RoundRows().Sort(a.depSort).Select(a.depSel).OnActivate(func(d kube.DeploymentItem) {
+		}).RoundRows().Sort(a.tables.deployments.sort).Select(a.tables.deployments.sel).OnActivate(func(d kube.DeploymentItem) {
 			a.drillDownFilter("deployment", d.Namespace, d.Name, sectionPods)
 		}).CellMenu(func(m *ui.Menu, d kube.DeploymentItem, _ int) {
 			m.Item(a.t("menu.showPods")).OnClick(func() {
@@ -645,7 +645,7 @@ func (a *App) deploymentsView() {
 				a.confirmDeleteResource("Deployment", d.Namespace, d.Name)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.depSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.deployments.sel)
 	}, func() {
 		a.emptyStateView(iconDeployments, a.t("sec.deployments"), a.t("empty.deployments"), false, "", nil)
 	})
@@ -663,7 +663,7 @@ func (a *App) statefulSetsView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.StatefulSetItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.stsSort.Get()
+		ord := a.tables.statefulSets.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.StatefulSets, idx, ord), func() []kube.StatefulSetItem {
 			out := make([]kube.StatefulSetItem, 0, len(sn.StatefulSets))
 			for _, st := range sn.StatefulSets {
@@ -696,7 +696,7 @@ func (a *App) statefulSetsView() {
 		func() int { return len(a.snapshot.Get().StatefulSets) },
 	)
 
-	ui.Watch(a.stsSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.statefulSets.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -730,7 +730,7 @@ func (a *App) statefulSetsView() {
 			}
 		}).Label(a.t("sec.statefulsets")).RowLabel(func(st kube.StatefulSetItem) string {
 			return fmt.Sprintf("%s/%s, %s", st.Namespace, st.Name, st.Ready)
-		}).RoundRows().Sort(a.stsSort).Select(a.stsSel).OnActivate(func(st kube.StatefulSetItem) {
+		}).RoundRows().Sort(a.tables.statefulSets.sort).Select(a.tables.statefulSets.sel).OnActivate(func(st kube.StatefulSetItem) {
 			a.drillDownFilter("statefulset", st.Namespace, st.Name, sectionPods)
 		}).CellMenu(func(m *ui.Menu, st kube.StatefulSetItem, _ int) {
 			m.Item(a.t("menu.showPods")).OnClick(func() {
@@ -753,7 +753,7 @@ func (a *App) statefulSetsView() {
 				a.confirmDeleteResource("StatefulSet", st.Namespace, st.Name)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.stsSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.statefulSets.sel)
 	}, func() {
 		a.emptyStateView(iconStatefulSets, a.t("sec.statefulsets"), a.t("empty.statefulsets"), false, "", nil)
 	})
@@ -774,7 +774,7 @@ func (a *App) daemonSetsView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.DaemonSetItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.dsSort.Get()
+		ord := a.tables.daemonSets.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.DaemonSets, idx, ord), func() []kube.DaemonSetItem {
 			out := make([]kube.DaemonSetItem, 0, len(sn.DaemonSets))
 			for _, ds := range sn.DaemonSets {
@@ -813,7 +813,7 @@ func (a *App) daemonSetsView() {
 		func() int { return len(a.snapshot.Get().DaemonSets) },
 	)
 
-	ui.Watch(a.dsSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.daemonSets.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -853,7 +853,7 @@ func (a *App) daemonSetsView() {
 			}
 		}).Label(a.t("sec.daemonsets")).RowLabel(func(ds kube.DaemonSetItem) string {
 			return fmt.Sprintf("%s/%s, %d/%d", ds.Namespace, ds.Name, ds.Ready, ds.Desired)
-		}).RoundRows().Sort(a.dsSort).Select(a.dsSel).OnActivate(func(ds kube.DaemonSetItem) {
+		}).RoundRows().Sort(a.tables.daemonSets.sort).Select(a.tables.daemonSets.sel).OnActivate(func(ds kube.DaemonSetItem) {
 			a.drillDownFilter("daemonset", ds.Namespace, ds.Name, sectionPods)
 		}).CellMenu(func(m *ui.Menu, ds kube.DaemonSetItem, _ int) {
 			m.Item(a.t("menu.showPods")).OnClick(func() {
@@ -871,7 +871,7 @@ func (a *App) daemonSetsView() {
 				a.confirmDeleteResource("DaemonSet", ds.Namespace, ds.Name)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.dsSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.daemonSets.sel)
 	}, func() {
 		a.emptyStateView(iconDaemonSets, a.t("sec.daemonsets"), a.t("empty.daemonsets"), false, "", nil)
 	})
@@ -890,7 +890,7 @@ func (a *App) jobsView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.JobItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.jobSort.Get()
+		ord := a.tables.jobs.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.Jobs, idx, ord), func() []kube.JobItem {
 			out := make([]kube.JobItem, 0, len(sn.Jobs))
 			for _, j := range sn.Jobs {
@@ -925,7 +925,7 @@ func (a *App) jobsView() {
 		func() int { return len(a.snapshot.Get().Jobs) },
 	)
 
-	ui.Watch(a.jobSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.jobs.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -957,7 +957,7 @@ func (a *App) jobsView() {
 			}
 		}).Label(a.t("sec.jobs")).RowLabel(func(j kube.JobItem) string {
 			return fmt.Sprintf("%s/%s, %s, %s", j.Namespace, j.Name, j.Status, j.Completions)
-		}).RoundRows().Sort(a.jobSort).Select(a.jobSel).OnActivate(func(j kube.JobItem) {
+		}).RoundRows().Sort(a.tables.jobs.sort).Select(a.tables.jobs.sel).OnActivate(func(j kube.JobItem) {
 			a.drillDownFilter("job", j.Namespace, j.Name, sectionPods)
 		}).CellMenu(func(m *ui.Menu, j kube.JobItem, _ int) {
 			m.Item(a.t("menu.showPods")).OnClick(func() {
@@ -972,7 +972,7 @@ func (a *App) jobsView() {
 				a.confirmDeleteResource("Job", j.Namespace, j.Name)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.jobSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.jobs.sel)
 	}, func() {
 		a.emptyStateView(iconJobs, a.t("sec.jobs"), a.t("empty.jobs"), false, "", nil)
 	})
@@ -992,7 +992,7 @@ func (a *App) cronJobsView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.CronJobItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.cjSort.Get()
+		ord := a.tables.cronJobs.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.CronJobs, idx, ord), func() []kube.CronJobItem {
 			out := make([]kube.CronJobItem, 0, len(sn.CronJobs))
 			for _, cj := range sn.CronJobs {
@@ -1035,7 +1035,7 @@ func (a *App) cronJobsView() {
 		func() int { return len(a.snapshot.Get().CronJobs) },
 	)
 
-	ui.Watch(a.cjSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.cronJobs.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -1079,7 +1079,7 @@ func (a *App) cronJobsView() {
 			}
 		}).Label(a.t("sec.cronjobs")).RowLabel(func(cj kube.CronJobItem) string {
 			return fmt.Sprintf("%s/%s, %s", cj.Namespace, cj.Name, cj.Schedule)
-		}).RoundRows().Sort(a.cjSort).Select(a.cjSel).OnActivate(func(cj kube.CronJobItem) {
+		}).RoundRows().Sort(a.tables.cronJobs.sort).Select(a.tables.cronJobs.sel).OnActivate(func(cj kube.CronJobItem) {
 			a.drillDownFilter("cronjob", cj.Namespace, cj.Name, sectionJobs)
 		}).CellMenu(func(m *ui.Menu, cj kube.CronJobItem, _ int) {
 			m.Item(a.t("menu.showJobs")).OnClick(func() {
@@ -1107,7 +1107,7 @@ func (a *App) cronJobsView() {
 				a.confirmDeleteResource("CronJob", cj.Namespace, cj.Name)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.cjSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.cronJobs.sel)
 	}, func() {
 		a.emptyStateView(iconCronJobs, a.t("sec.cronjobs"), a.t("empty.cronjobs"), false, "", nil)
 	})
@@ -1127,7 +1127,7 @@ func (a *App) eventsView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.EventItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.evtSort.Get()
+		ord := a.tables.events.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.Events, idx, ord), func() []kube.EventItem {
 			out := make([]kube.EventItem, 0, len(sn.Events))
 			for _, ev := range sn.Events {
@@ -1164,7 +1164,7 @@ func (a *App) eventsView() {
 		func() int { return len(a.snapshot.Get().Events) },
 	)
 
-	ui.Watch(a.evtSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.events.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -1197,12 +1197,12 @@ func (a *App) eventsView() {
 			}
 		}).Label(a.t("sec.events")).RowLabel(func(ev kube.EventItem) string {
 			return fmt.Sprintf("%s %s, %s/%s: %s", ev.Type, ev.Reason, ev.Namespace, ev.Object, ev.Message)
-		}).RoundRows().Sort(a.evtSort).Select(a.evtSel).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
+		}).RoundRows().Sort(a.tables.events.sort).Select(a.tables.events.sel).CellMenu(func(m *ui.Menu, ev kube.EventItem, _ int) {
 			m.Item(a.t("menu.copyMessage")).OnClick(func() { a.copyText(ev.Message, "Event") })
 			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyEventYAML(ev, true) })
 			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyEventJSON(ev) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.evtSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.events.sel)
 	}, func() {
 		a.emptyStateView(iconEvents, a.t("sec.events"), a.t("empty.events"), false, "", nil)
 	})

@@ -60,7 +60,7 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	pfs := []kube.PortForwardItem{
 		{ID: "pf-1", TargetKind: "Service", Namespace: "default", TargetName: "api-svc", PodName: "api-server-1", LocalPort: 8443, RemotePort: 443, Status: "Active", StartedAt: now},
 	}
-	a.portForwards.Set(&pfs)
+	a.pf.items.Set(&pfs)
 
 	tester := ui.NewTester(a.View, 1280, 820)
 	defer tester.Close()
@@ -212,8 +212,8 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	// Pod Inspector live streaming controls, Shell tab, and Port Forward modal
 	a.openInspector("Pod", "monitoring", "broken-job-0", `{"kind":"Pod"}`, []string{"worker"}, 0)
 	a.inspTab.Set(podTabLogs)
-	a.podLogs.Set("line 1\nline 2\n")
-	a.podStreamLive.Set(true)
+	a.logs.text.Set("line 1\nline 2\n")
+	a.logs.streamLive.Set(true)
 	tester.Frame()
 	if !tester.HasText("LIVE") || !tester.HasText("Follow") {
 		t.Fatalf("expected Pod streaming controls and LIVE badge")
@@ -228,7 +228,7 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	if !tester.HasText(":443") {
 		t.Fatalf("expected Port Forward modal with detected port :443")
 	}
-	a.pfModalOpen.Set(false)
+	a.pf.modalOpen.Set(false)
 	tester.Frame()
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {
@@ -288,11 +288,11 @@ func TestGhosttyTerminalPluginWithCustomConn(t *testing.T) {
 	a := New(nil, nil)
 	a.openInspector("Pod", "default", "demo-pod", `{"kind":"Pod"}`, []string{"app"}, 0)
 	a.inspTab.Set(podTabShell)
-	a.execMu.Lock()
-	a.execTerm = term
-	a.execMu.Unlock()
-	a.execStatus.Set("Connected")
-	a.execSessionID.Set(1)
+	a.exec.mu.Lock()
+	a.exec.term = term
+	a.exec.mu.Unlock()
+	a.exec.status.Set("Connected")
+	a.exec.sessionID.Set(1)
 
 	tester := ui.NewTester(a.View, 1280, 820)
 	defer tester.Close()
@@ -389,7 +389,7 @@ func TestPreferencesPersistenceAndThemes(t *testing.T) {
 
 	if a.themePreset.Peek() != "catppuccin" || a.accentColor.Peek() != "emerald" ||
 		a.namespace.Peek() != "monitoring" || a.inspEditor.Font.Size != 15 ||
-		a.helmDiffEditor.Font.Size != 15 || a.podTail.Peek() != "500" ||
+		a.helmDiffEditor.Font.Size != 15 || a.logs.tail.Peek() != "500" ||
 		!a.inspWrap.Peek() || a.inspClean.Peek() {
 		t.Fatalf("BindPreferences did not restore expected signals/editor settings")
 	}
@@ -517,7 +517,7 @@ func TestVisualCraftIconsEmptyStatesAndAppIcon(t *testing.T) {
 	pfs := []kube.PortForwardItem{
 		{ID: "pf-1", TargetKind: "Service", Namespace: "default", TargetName: "web", LocalPort: 8080, RemotePort: 80, Status: "Active"},
 	}
-	a.portForwards.Set(&pfs)
+	a.pf.items.Set(&pfs)
 	if tip := a.trayTooltipText(); !strings.Contains(tip, "1 active port-forward") {
 		t.Fatalf("unexpected tray tooltip: %q", tip)
 	}
@@ -770,7 +770,7 @@ func TestGatewayAPIViewsAndInteractions(t *testing.T) {
 	}
 
 	// Select Gateway -> opens compact Inspector with View Routes + collapsed Actions menu
-	a.gwSel.Set("infra/prod-gw")
+	a.tables.gateways.sel.Set("infra/prod-gw")
 	tester.Frame()
 	if !a.inspector.Peek().Open || a.inspector.Peek().Kind != "Gateway" || a.inspector.Peek().APIVersion != "gateway.networking.k8s.io/v1" {
 		t.Fatalf("expected Gateway inspector open with APIVersion, got %+v", a.inspector.Peek())
@@ -804,7 +804,7 @@ func TestGatewayAPIViewsAndInteractions(t *testing.T) {
 	tester.Frame()
 
 	// Re-select Gateway and test View Attached Routes -> switches to Routes tab filtered by prod-gw
-	a.gwSel.Set("infra/prod-gw")
+	a.tables.gateways.sel.Set("infra/prod-gw")
 	tester.Frame()
 	a.viewGatewayRoutes("prod-gw")
 	tester.Frame()
@@ -1055,7 +1055,7 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 	rels := []helm.ReleaseItem{{Name: "web", Namespace: "default", Revision: 2, Status: "deployed", Chart: "nginx-1.0.0", UpdatedAt: now, Age: "1h"}}
 	a.helmReleases.Set(&rels)
 	pfs := []kube.PortForwardItem{{ID: "pf-1", TargetKind: "Service", Namespace: "default", TargetName: "web", LocalPort: 8080, RemotePort: 80, Status: "Active", StartedAt: now}}
-	a.portForwards.Set(&pfs)
+	a.pf.items.Set(&pfs)
 
 	tester := ui.NewTester(a.View, 1280, 820)
 	defer tester.Close()
@@ -1165,7 +1165,7 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 	a.section.Set(sectionPods)
 	a.openInspector("Pod", "default", "crash-pod", `{"kind":"Pod"}`, []string{"app", "sidecar"}, 0)
 	a.inspTab.Set(podTabLogs)
-	a.podLogs.Set("hello pod log\n")
+	a.logs.text.Set("hello pod log\n")
 	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RoleTable, "Pods"); !ok {
 		t.Fatalf("expected named Pods RoleTable")
@@ -1302,7 +1302,7 @@ func TestAccessibilityTreeKeyboardAndHighContrast(t *testing.T) {
 	a.openPortForwardModal("Service", "default", "api-svc", `{"kind":"Service","spec":{"ports":[{"port":443}]}}`)
 	tester.Frame()
 	assertNoUnlabeledControls("PortForwardModal")
-	a.pfModalOpen.Set(false)
+	a.pf.modalOpen.Set(false)
 	a.openScaleModal("Deployment", "default", "web", 2)
 	tester.Frame()
 	assertNoUnlabeledControls("ScaleModal")
@@ -1496,7 +1496,7 @@ func TestCRDInstancesHeaderResize(t *testing.T) {
 		CRDs:       []kube.CRDItem{crd},
 	})
 	a.section.Set(sectionCRDs)
-	a.activeCRD.Set(&crd)
+	a.crd.active.Set(&crd)
 
 	tester := ui.NewTester(a.View, 1280, 820)
 	defer tester.Close()
@@ -1526,7 +1526,7 @@ func TestCRDInstancesHeaderResize(t *testing.T) {
 	}
 
 	// CRD definitions header ("Browse Selected CRD") should also never overflow on narrow widths
-	a.activeCRD.Set(nil)
+	a.crd.active.Set(nil)
 	tester.Resize(760, 820)
 	tester.Frame()
 	if browseRect, ok := tester.Find("Browse Selected CRD"); !ok || browseRect.X+browseRect.W > 760 {
@@ -1575,7 +1575,7 @@ func TestInitialWindowBoundsAndCompactLayout(t *testing.T) {
 		Nodes:      []kube.NodeItem{{Name: "n1", Status: "Ready", Age: "1d", RawJSON: `{"kind":"Node"}`}},
 	})
 	pfs := []kube.PortForwardItem{{ID: "pf-1", TargetKind: "Service", Namespace: "default", TargetName: "web", LocalPort: 8080, RemotePort: 80, Status: "Active", StartedAt: now}}
-	a.portForwards.Set(&pfs)
+	a.pf.items.Set(&pfs)
 
 	tester := ui.NewTester(a.View, float32(DefaultWindowWidth), float32(DefaultWindowHeight))
 	defer tester.Close()
@@ -1724,15 +1724,15 @@ func TestInspectorClosesAndClearsSelectionOnSectionSwitch(t *testing.T) {
 		t.Fatalf("click api-0: %v", err)
 	}
 	tester.Frame()
-	if !a.inspector.Peek().Open || a.inspector.Peek().Kind != "Pod" || a.podSel.Peek() != "default/api-0" {
-		t.Fatalf("expected Pod Inspector open with podSel set, ins=%+v podSel=%q", a.inspector.Peek(), a.podSel.Peek())
+	if !a.inspector.Peek().Open || a.inspector.Peek().Kind != "Pod" || a.tables.pods.sel.Peek() != "default/api-0" {
+		t.Fatalf("expected Pod Inspector open with podSel set, ins=%+v podSel=%q", a.inspector.Peek(), a.tables.pods.sel.Peek())
 	}
 
 	// 2. Switch to Services via sidebar -> closes Inspector & clears stale podSel
 	a.selectSection(sectionServices)
 	tester.Frame()
-	if a.inspector.Peek().Open || a.podSel.Peek() != "" {
-		t.Fatalf("expected Inspector closed and podSel cleared on section switch, open=%v podSel=%q", a.inspector.Peek().Open, a.podSel.Peek())
+	if a.inspector.Peek().Open || a.tables.pods.sel.Peek() != "" {
+		t.Fatalf("expected Inspector closed and podSel cleared on section switch, open=%v podSel=%q", a.inspector.Peek().Open, a.tables.pods.sel.Peek())
 	}
 
 	// 3. Click Service -> opens Service Inspector, then switch back to Pods -> clears svcSel and allows clicking api-0 again immediately
@@ -1745,8 +1745,8 @@ func TestInspectorClosesAndClearsSelectionOnSectionSwitch(t *testing.T) {
 	}
 	a.selectSection(sectionPods)
 	tester.Frame()
-	if a.inspector.Peek().Open || a.svcSel.Peek() != "" || a.podSel.Peek() != "" {
-		t.Fatalf("expected clean state after switching back to Pods, open=%v svcSel=%q podSel=%q", a.inspector.Peek().Open, a.svcSel.Peek(), a.podSel.Peek())
+	if a.inspector.Peek().Open || a.tables.services.sel.Peek() != "" || a.tables.pods.sel.Peek() != "" {
+		t.Fatalf("expected clean state after switching back to Pods, open=%v svcSel=%q podSel=%q", a.inspector.Peek().Open, a.tables.services.sel.Peek(), a.tables.pods.sel.Peek())
 	}
 	if err := tester.Click("api-0"); err != nil {
 		t.Fatalf("re-click api-0: %v", err)
@@ -1759,33 +1759,33 @@ func TestInspectorClosesAndClearsSelectionOnSectionSwitch(t *testing.T) {
 	// 4. Switching Gateway sub-tabs closes Gateway Inspector & clears gwSel
 	a.selectSection(sectionGateways)
 	tester.Frame()
-	a.gwSel.Set("default/edge-gw")
+	a.tables.gateways.sel.Set("default/edge-gw")
 	tester.Frame()
 	if !a.inspector.Peek().Open || a.inspector.Peek().Kind != "Gateway" {
 		t.Fatalf("expected Gateway Inspector open, got %+v", a.inspector.Peek())
 	}
 	a.gwTab.Set(1) // Routes tab
 	tester.Frame()
-	if a.inspector.Peek().Open || a.gwSel.Peek() != "" {
-		t.Fatalf("expected Gateway Inspector closed on sub-tab switch, open=%v gwSel=%q", a.inspector.Peek().Open, a.gwSel.Peek())
+	if a.inspector.Peek().Open || a.tables.gateways.sel.Peek() != "" {
+		t.Fatalf("expected Gateway Inspector closed on sub-tab switch, open=%v gwSel=%q", a.inspector.Peek().Open, a.tables.gateways.sel.Peek())
 	}
 
 	// 5. Drilling into CRD instances closes CRD definition Inspector, and re-clicking Custom Resources returns to CRD list
 	a.selectSection(sectionCRDs)
 	tester.Frame()
-	a.crdSel.Set(crd.Name)
+	a.tables.crds.sel.Set(crd.Name)
 	tester.Frame()
 	if !a.inspector.Peek().Open || a.inspector.Peek().Kind != "CRD" {
 		t.Fatalf("expected CRD Inspector open, got %+v", a.inspector.Peek())
 	}
 	a.browseCRD(crd)
 	tester.Frame()
-	if a.inspector.Peek().Open || a.crdSel.Peek() != "" || a.activeCRD.Peek() == nil {
-		t.Fatalf("expected CRD Inspector closed when entering CRD instances, open=%v crdSel=%q activeCRD=%v", a.inspector.Peek().Open, a.crdSel.Peek(), a.activeCRD.Peek())
+	if a.inspector.Peek().Open || a.tables.crds.sel.Peek() != "" || a.crd.active.Peek() == nil {
+		t.Fatalf("expected CRD Inspector closed when entering CRD instances, open=%v crdSel=%q activeCRD=%v", a.inspector.Peek().Open, a.tables.crds.sel.Peek(), a.crd.active.Peek())
 	}
 	a.selectSection(sectionCRDs)
 	tester.Frame()
-	if a.activeCRD.Peek() != nil {
+	if a.crd.active.Peek() != nil {
 		t.Fatalf("expected clicking Custom Resources sidebar item from CRD instances to return to CRD list")
 	}
 
@@ -1903,7 +1903,7 @@ func TestDoubleClickSmartFilterDrillDown(t *testing.T) {
 	dblClick(nodeRect.Center())
 	tester.Frame()
 	if a.section.Peek() != sectionPods || a.search.Peek() != "node:worker-1" || a.namespace.Peek() != "All Namespaces" {
-		t.Fatalf("expected double-click Node to filter node:worker-1 in Pods, sec=%d ns=%q search=%q nodeSel=%q ins=%+v", a.section.Peek(), a.namespace.Peek(), a.search.Peek(), a.nodeSel.Peek(), a.inspector.Peek())
+		t.Fatalf("expected double-click Node to filter node:worker-1 in Pods, sec=%d ns=%q search=%q nodeSel=%q ins=%+v", a.section.Peek(), a.namespace.Peek(), a.search.Peek(), a.tables.nodes.sel.Peek(), a.inspector.Peek())
 	}
 	if !tester.HasText("api-7f8d-aaa") || !tester.HasText("postgres-0") || !tester.HasText("staging-web-1") || tester.HasText("api-canary-9a1b-bbb") {
 		t.Fatalf("expected only pods scheduled on worker-1 across all namespaces")
@@ -2519,7 +2519,7 @@ func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
 
 	if a.inspEditor.Buffer.String() != "" || a.helmEditor.Buffer.String() != "" ||
 		a.helmDiffEditor.Old.String() != "" || a.helmDiffEditor.New.String() != "" ||
-		a.podLogs.Peek() != "" || a.logTermID.Peek() != 0 || a.helmDetail.Peek() != nil {
+		a.logs.text.Peek() != "" || a.logs.termID.Peek() != 0 || a.helmDetail.Peek() != nil {
 		t.Fatalf("expected closeInspector to clear retained buffers and state")
 	}
 
@@ -2550,9 +2550,9 @@ func TestLazyInspectorRawJSONAndBufferCleanup(t *testing.T) {
 
 	// 5. clearActiveCRD clears crdInstances slice
 	insts := []kube.CRInstanceItem{{Key: "1", Name: "cert-1"}}
-	a.crdInstances.Set(&insts)
+	a.crd.instances.Set(&insts)
 	a.clearActiveCRD()
-	if len(*a.crdInstances.Peek()) != 0 {
+	if len(*a.crd.instances.Peek()) != 0 {
 		t.Fatalf("expected clearActiveCRD to release crdInstances")
 	}
 
@@ -2585,11 +2585,11 @@ func TestPodShellRejectedWhenNotRunning(t *testing.T) {
 	}
 	a.startPodExecSession()
 	tester.Frame()
-	if a.execSessionID.Peek() != 0 {
-		t.Fatalf("expected execSessionID=0 for non-running pod, got %d", a.execSessionID.Peek())
+	if a.exec.sessionID.Peek() != 0 {
+		t.Fatalf("expected exec.sessionID=0 for non-running pod, got %d", a.exec.sessionID.Peek())
 	}
-	if !strings.Contains(a.execErr.Peek(), "Completed") {
-		t.Fatalf("expected execErr to explain pod is not running (Completed), got %q", a.execErr.Peek())
+	if !strings.Contains(a.exec.err.Peek(), "Completed") {
+		t.Fatalf("expected exec.err to explain pod is not running (Completed), got %q", a.exec.err.Peek())
 	}
 
 	// 2. Running pod: Shell tab shows normal connect hint
@@ -2637,56 +2637,56 @@ func TestTableVimKeybindings(t *testing.T) {
 		t.Fatalf("expected to click pod-00 row in Pods table: %v", err)
 	}
 	tester.Frame()
-	if got := a.podSel.Peek(); got != "prod/pod-00" {
+	if got := a.tables.pods.sel.Peek(); got != "prod/pod-00" {
 		t.Fatalf("expected initial selection prod/pod-00, got %q", got)
 	}
 
 	// j moves down, k moves up
 	tester.Key(0, ui.KeyJ)
 	tester.Frame()
-	if got := a.podSel.Peek(); got != "prod/pod-01" {
+	if got := a.tables.pods.sel.Peek(); got != "prod/pod-01" {
 		t.Fatalf("after j: expected prod/pod-01, got %q", got)
 	}
 	tester.Key(0, ui.KeyJ)
 	tester.Frame()
-	if got := a.podSel.Peek(); got != "prod/pod-02" {
+	if got := a.tables.pods.sel.Peek(); got != "prod/pod-02" {
 		t.Fatalf("after second j: expected prod/pod-02, got %q", got)
 	}
 	tester.Key(0, ui.KeyK)
 	tester.Frame()
-	if got := a.podSel.Peek(); got != "prod/pod-01" {
+	if got := a.tables.pods.sel.Peek(); got != "prod/pod-01" {
 		t.Fatalf("after k: expected prod/pod-01, got %q", got)
 	}
 
 	// G jumps to last row
 	tester.Key(ui.Shift, ui.KeyG)
 	tester.Frame()
-	if got := a.podSel.Peek(); got != "prod/pod-24" {
+	if got := a.tables.pods.sel.Peek(); got != "prod/pod-24" {
 		t.Fatalf("after G: expected prod/pod-24, got %q", got)
 	}
 
 	// Single g does not jump yet; second g (gg) jumps to first row
 	tester.Key(0, ui.KeyG)
 	tester.Frame()
-	if got := a.podSel.Peek(); got != "prod/pod-24" {
+	if got := a.tables.pods.sel.Peek(); got != "prod/pod-24" {
 		t.Fatalf("after single g: expected prod/pod-24, got %q", got)
 	}
 	tester.Key(0, ui.KeyG)
 	tester.Frame()
-	if got := a.podSel.Peek(); got != "prod/pod-00" {
+	if got := a.tables.pods.sel.Peek(); got != "prod/pod-00" {
 		t.Fatalf("after gg: expected prod/pod-00, got %q", got)
 	}
 
 	// Ctrl+d moves down by half-page, Ctrl+u moves back up
 	tester.Key(ui.Ctrl, ui.KeyD)
 	tester.Frame()
-	afterCtrlD := a.podSel.Peek()
+	afterCtrlD := a.tables.pods.sel.Peek()
 	if afterCtrlD == "prod/pod-00" || afterCtrlD == "prod/pod-01" {
 		t.Fatalf("after Ctrl+d: expected multi-row jump, got %q", afterCtrlD)
 	}
 	tester.Key(ui.Ctrl, ui.KeyU)
 	tester.Frame()
-	if got := a.podSel.Peek(); got != "prod/pod-00" {
+	if got := a.tables.pods.sel.Peek(); got != "prod/pod-00" {
 		t.Fatalf("after Ctrl+u: expected return to prod/pod-00, got %q", got)
 	}
 
@@ -2698,8 +2698,8 @@ func TestTableVimKeybindings(t *testing.T) {
 	if a.search.Peek() != "j" {
 		t.Fatalf("expected `/` + typing 'j' to populate search bar, got %q", a.search.Peek())
 	}
-	if a.podSel.Peek() != "prod/pod-00" {
-		t.Fatalf("expected typing 'j' in search bar not to change podSel, got %q", a.podSel.Peek())
+	if a.tables.pods.sel.Peek() != "prod/pod-00" {
+		t.Fatalf("expected typing 'j' in search bar not to change podSel, got %q", a.tables.pods.sel.Peek())
 	}
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {
@@ -2744,7 +2744,7 @@ func TestGhosttyPodLogsNormalizerAndSearch(t *testing.T) {
 		t.Fatalf("expected Ghostty log text to contain rendered log lines, got %q", got)
 	}
 
-	a.podLogFind.Set("ERROR")
+	a.logs.find.Set("ERROR")
 	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RoleButton, "Previous match"); !ok {
 		t.Fatalf("expected Previous match button when Find query is non-empty")
@@ -2760,7 +2760,7 @@ func TestGhosttyPodLogsNormalizerAndSearch(t *testing.T) {
 	}
 	a.closeInspector()
 	tester.Frame()
-	if a.logTermID.Peek() != 0 {
+	if a.logs.termID.Peek() != 0 {
 		t.Fatalf("expected closeInspector to close logTerm")
 	}
 
@@ -2897,15 +2897,15 @@ func TestResourceMutationsConfirmDialogsAndCopyHelpers(t *testing.T) {
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tester.Frame()
-		if a.pfModalOpen.Peek() {
+		if a.pf.modalOpen.Peek() {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !a.pfModalOpen.Peek() {
+	if !a.pf.modalOpen.Peek() {
 		t.Fatalf("expected Port Forward modal to open after lazy fetch")
 	}
-	a.pfModalOpen.Set(false)
+	a.pf.modalOpen.Set(false)
 	tester.Frame()
 
 	// 5. Copy YAML / JSON helpers (preloaded + lazy) & Event Inspector
@@ -3007,7 +3007,7 @@ func TestMetricsViewsExtraResourcesAndSaveLogs(t *testing.T) {
 
 	// 3. Pods view shows live CPU & Memory columns and sorts by CPU cleanly
 	a.selectSection(sectionPods)
-	a.podSort.Set(ui.SortOrder{Column: "cpu", Descending: true})
+	a.tables.pods.sort.Set(ui.SortOrder{Column: "cpu", Descending: true})
 	tester.Frame()
 	if !hasText("250m") || !hasText("256Mi") {
 		t.Fatalf("expected Pods table to display live CPU & Memory metrics")

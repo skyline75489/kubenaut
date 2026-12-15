@@ -2,54 +2,74 @@ package app
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/skyline75489/kubenaut/internal/kube"
 )
+
+type crdState struct {
+	active    *ui.Signal[*kube.CRDItem]
+	instances *ui.Signal[*[]kube.CRInstanceItem]
+	loading   *ui.Signal[bool]
+	err       *ui.Signal[string]
+	seq       atomic.Uint64
+}
+
+func newCRDState() crdState {
+	empty := []kube.CRInstanceItem{}
+	return crdState{
+		active:    ui.NewSignal[*kube.CRDItem](nil),
+		instances: ui.NewSignal(&empty),
+		loading:   ui.NewSignal(false),
+		err:       ui.NewSignal(""),
+	}
+}
 
 func (a *App) loadCRDInstances(crd kube.CRDItem) {
 	if a.client == nil {
 		return
 	}
 	gen := a.contextGen.Load()
-	seq := a.crdInstSeq.Add(1)
+	seq := a.crd.seq.Add(1)
 	client := a.client
-	a.crdInstLoading.Set(true)
-	a.crdInstErr.Set("")
+	a.crd.loading.Set(true)
+	a.crd.err.Set("")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		items, err := client.FetchCRDInstances(ctx, crd)
 		a.postUI(func() {
-			if a.contextGen.Load() != gen || a.crdInstSeq.Load() != seq {
+			if a.contextGen.Load() != gen || a.crd.seq.Load() != seq {
 				return
 			}
-			a.crdInstLoading.Set(false)
+			a.crd.loading.Set(false)
 			if err != nil {
-				a.crdInstErr.Set(err.Error())
+				a.crd.err.Set(err.Error())
 				empty := []kube.CRInstanceItem{}
-				a.crdInstances.Set(&empty)
+				a.crd.instances.Set(&empty)
 				return
 			}
-			a.crdInstances.Set(&items)
+			a.crd.instances.Set(&items)
 		})
 	}()
 }
 
 func (a *App) clearActiveCRD() {
-	a.crdInstSeq.Add(1)
-	a.activeCRD.Set(nil)
+	a.crd.seq.Add(1)
+	a.crd.active.Set(nil)
 	empty := []kube.CRInstanceItem{}
-	a.crdInstances.Set(&empty)
-	a.crdInstLoading.Set(false)
-	a.crdInstErr.Set("")
+	a.crd.instances.Set(&empty)
+	a.crd.loading.Set(false)
+	a.crd.err.Set("")
 }
 
 func (a *App) browseCRD(crd kube.CRDItem) {
 	copyCRD := crd
 	a.closeInspector()
 	a.clearTableSelections()
-	a.activeCRD.Set(&copyCRD)
+	a.crd.active.Set(&copyCRD)
 	a.section.Set(sectionCRDs)
 	a.loadCRDInstances(copyCRD)
 }

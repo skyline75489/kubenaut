@@ -11,7 +11,6 @@ import (
 	"github.com/skyline75489/kubenaut/internal/kube"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -85,7 +84,6 @@ type App struct {
 	prefsOpen           *ui.Signal[bool]
 	prefsTab            *ui.Signal[int]
 	searchEl            ui.Element
-	podLogFindEl        ui.Element
 	topBarEl            ui.Element
 	ctxSwitcherEl       ui.Element
 	sidebarEl           ui.Element
@@ -125,71 +123,19 @@ type App struct {
 	helmListLoading *ui.Signal[bool]
 	helmErr         *ui.Signal[string]
 	loading         *ui.Signal[bool]
-	watchConnecting *ui.Signal[bool]
 	opBusy          *ui.Signal[bool]
 	contextGen      atomic.Uint64
 	refreshMu       sync.Mutex
 	refreshCancel   context.CancelFunc
-	crdInstSeq      atomic.Uint64
 	helmDetailSeq   atomic.Uint64
 
 	// Table sort & selection signals
-	nodeSort *ui.Signal[ui.SortOrder]
-	nodeSel  *ui.Signal[string]
-	podSort  *ui.Signal[ui.SortOrder]
-	podSel   *ui.Signal[string]
-	depSort  *ui.Signal[ui.SortOrder]
-	depSel   *ui.Signal[string]
-	rsSort   *ui.Signal[ui.SortOrder]
-	rsSel    *ui.Signal[string]
-	stsSort  *ui.Signal[ui.SortOrder]
-	stsSel   *ui.Signal[string]
-	dsSort   *ui.Signal[ui.SortOrder]
-	dsSel    *ui.Signal[string]
-	jobSort  *ui.Signal[ui.SortOrder]
-	jobSel   *ui.Signal[string]
-	cjSort   *ui.Signal[ui.SortOrder]
-	cjSel    *ui.Signal[string]
-	hpaSort  *ui.Signal[ui.SortOrder]
-	hpaSel   *ui.Signal[string]
-	pdbSort  *ui.Signal[ui.SortOrder]
-	pdbSel   *ui.Signal[string]
-	svcSort  *ui.Signal[ui.SortOrder]
-	svcSel   *ui.Signal[string]
-	ingSort     *ui.Signal[ui.SortOrder]
-	ingSel      *ui.Signal[string]
+	tables      tableStates
 	gwTab       *ui.Signal[int]
 	gwRouteKind *ui.Signal[string]
-	gwSort      *ui.Signal[ui.SortOrder]
-	gwSel       *ui.Signal[string]
-	gwRouteSort *ui.Signal[ui.SortOrder]
-	gwRouteSel  *ui.Signal[string]
-	gwClassSort *ui.Signal[ui.SortOrder]
-	gwClassSel  *ui.Signal[string]
-	pvcSort     *ui.Signal[ui.SortOrder]
-	pvcSel   *ui.Signal[string]
-	pvSort   *ui.Signal[ui.SortOrder]
-	pvSel    *ui.Signal[string]
-	scSort   *ui.Signal[ui.SortOrder]
-	scSel    *ui.Signal[string]
-	cmSort   *ui.Signal[ui.SortOrder]
-	cmSel    *ui.Signal[string]
-	secSort  *ui.Signal[ui.SortOrder]
-	secSel   *ui.Signal[string]
-	crdSort  *ui.Signal[ui.SortOrder]
-	crdSel   *ui.Signal[string]
-	evtSort  *ui.Signal[ui.SortOrder]
-	evtSel   *ui.Signal[string]
-	helmSort *ui.Signal[ui.SortOrder]
-	helmSel  *ui.Signal[string]
 
 	// Dynamic CRD Instance Browser state
-	activeCRD      *ui.Signal[*kube.CRDItem]
-	crdInstances   *ui.Signal[*[]kube.CRInstanceItem]
-	crdInstLoading *ui.Signal[bool]
-	crdInstErr     *ui.Signal[string]
-	crdInstSort    *ui.Signal[ui.SortOrder]
-	crdInstSel     *ui.Signal[string]
+	crd crdState
 
 	// Inspector state
 	inspector       *ui.Signal[*inspectorState]
@@ -220,55 +166,18 @@ type App struct {
 	cmCertViewMode   *ui.Signal[int]
 	cmKeyPickerOpen  *ui.Signal[bool]
 	cmKeySearch      *ui.Signal[string]
-	podContainer     *ui.Signal[string]
-	podTail          *ui.Signal[string]
-	podPrevLogs      *ui.Signal[bool]
-	podTimestamps    *ui.Signal[bool]
-	podFollow        *ui.Signal[bool]
-	podStreamLive    *ui.Signal[bool]
-	podLogsLoading   *ui.Signal[bool]
-	podLogsLoaded    string
-	podLogs          *ui.Signal[string]
-	podLogFind       *ui.Signal[string]
-	podLogFindStatus *ui.Signal[terminal.SearchStatus]
-	logTermMu        sync.Mutex
-	logTerm          *terminal.Terminal
-	logTermConn      *readOnlyLogConn
-	logTermID        *ui.Signal[int]
-	logStreamMu     sync.Mutex
-	logStreamCancel context.CancelFunc
-	logStreamSeq    uint64
+
+	// Pod Logs viewer & live stream
+	logs podLogState
 
 	// Interactive Pod Exec Shell (mygo/plugins/terminal)
-	execMu        sync.Mutex
-	execTerm      *terminal.Terminal
-	execConn      *kube.PodExecConn
-	execSessionID *ui.Signal[int]
-	execShell     *ui.Signal[string]
-	execStatus    *ui.Signal[string]
-	execErr       *ui.Signal[string]
+	exec execState
 
 	// Local Port-Forwarding Manager & Modal
-	pfManager       *kube.PortForwardManager
-	portForwards    *ui.Signal[*[]kube.PortForwardItem]
-	pfSort          *ui.Signal[ui.SortOrder]
-	pfSel           *ui.Signal[string]
-	pfPendingOpenMu sync.Mutex
-	pfPendingOpen   map[string]bool
-	pfModalOpen     *ui.Signal[bool]
-	pfModalKind     *ui.Signal[string]
-	pfModalNS       *ui.Signal[string]
-	pfModalName     *ui.Signal[string]
-	pfModalPorts    *ui.Signal[*[]int]
-	pfModalRemote   *ui.Signal[float64]
-	pfModalLocal    *ui.Signal[float64]
-	pfModalAutoOpen *ui.Signal[bool]
-	pfModalErr      *ui.Signal[string]
+	pf portForwardState
 
 	// Live Kubernetes Watch Informer Hub
-	watchMu       sync.Mutex
-	watchCancel   context.CancelFunc
-	watchHub      *kube.WatchHub
+	watch         watchState
 	helmRefreshMu sync.Mutex
 	helmFetching  bool
 
@@ -292,8 +201,6 @@ type App struct {
 	helmCharts      *ui.Signal[*[]helm.ChartItem]
 	helmRepoFilter  *ui.Signal[string]
 	helmChartQuery  *ui.Signal[string]
-	helmChartSort   *ui.Signal[ui.SortOrder]
-	helmChartSel    *ui.Signal[string]
 	newRepoName     *ui.Signal[string]
 	newRepoURL      *ui.Signal[string]
 	helmRepoLoading *ui.Signal[bool]
@@ -344,10 +251,7 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 	emptyRels := []helm.ReleaseItem{}
 	emptyRepos := []helm.RepoItem{}
 	emptyCharts := []helm.ChartItem{}
-	emptyCRDInst := []kube.CRInstanceItem{}
 	emptyInspEvts := []kube.EventItem{}
-	emptyPFs := []kube.PortForwardItem{}
-	emptyPorts := []int{}
 	emptyCtxs := []kube.ContextInfo{}
 	emptyKCPaths := []string{}
 	detectedEds := DetectExternalEditors()
@@ -402,64 +306,14 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		helmListLoading: ui.NewSignal(false),
 		helmErr:         ui.NewSignal(""),
 		loading:         ui.NewSignal(false),
-		watchConnecting: ui.NewSignal(false),
+		watch:           newWatchState(),
 		opBusy:          ui.NewSignal(false),
 
-		nodeSort: ui.NewSignal(ui.SortOrder{Column: "name"}),
-		nodeSel:  ui.NewSignal(""),
-		podSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
-		podSel:   ui.NewSignal(""),
-		depSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
-		depSel:   ui.NewSignal(""),
-		rsSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
-		rsSel:    ui.NewSignal(""),
-		stsSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
-		stsSel:   ui.NewSignal(""),
-		dsSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
-		dsSel:    ui.NewSignal(""),
-		jobSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
-		jobSel:   ui.NewSignal(""),
-		cjSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
-		cjSel:    ui.NewSignal(""),
-		hpaSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
-		hpaSel:   ui.NewSignal(""),
-		pdbSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
-		pdbSel:   ui.NewSignal(""),
-		svcSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
-		svcSel:   ui.NewSignal(""),
-		ingSort:     ui.NewSignal(ui.SortOrder{Column: "name"}),
-		ingSel:      ui.NewSignal(""),
+		tables:      newTableStates(),
 		gwTab:       ui.NewSignal(0),
 		gwRouteKind: ui.NewSignal(allRouteTypesCanonical),
-		gwSort:      ui.NewSignal(ui.SortOrder{Column: "name"}),
-		gwSel:       ui.NewSignal(""),
-		gwRouteSort: ui.NewSignal(ui.SortOrder{Column: "name"}),
-		gwRouteSel:  ui.NewSignal(""),
-		gwClassSort: ui.NewSignal(ui.SortOrder{Column: "name"}),
-		gwClassSel:  ui.NewSignal(""),
-		pvcSort:     ui.NewSignal(ui.SortOrder{Column: "name"}),
-		pvcSel:   ui.NewSignal(""),
-		pvSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
-		pvSel:    ui.NewSignal(""),
-		scSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
-		scSel:    ui.NewSignal(""),
-		cmSort:   ui.NewSignal(ui.SortOrder{Column: "name"}),
-		cmSel:    ui.NewSignal(""),
-		secSort:  ui.NewSignal(ui.SortOrder{Column: "name"}),
-		secSel:   ui.NewSignal(""),
-		crdSort:  ui.NewSignal(ui.SortOrder{Column: "kind"}),
-		crdSel:   ui.NewSignal(""),
-		evtSort:  ui.NewSignal(ui.SortOrder{Column: "age"}),
-		evtSel:   ui.NewSignal(""),
-		helmSort: ui.NewSignal(ui.SortOrder{Column: "name"}),
-		helmSel:  ui.NewSignal(""),
 
-		activeCRD:      ui.NewSignal[*kube.CRDItem](nil),
-		crdInstances:   ui.NewSignal(&emptyCRDInst),
-		crdInstLoading: ui.NewSignal(false),
-		crdInstErr:     ui.NewSignal(""),
-		crdInstSort:    ui.NewSignal(ui.SortOrder{Column: "name"}),
-		crdInstSel:     ui.NewSignal(""),
+		crd: newCRDState(),
 
 		inspector:        ui.NewSignal(&inspectorState{}),
 		inspTab:          ui.NewSignal(0),
@@ -485,36 +339,11 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		cmCertViewMode:   ui.NewSignal(0),
 		cmKeyPickerOpen:  ui.NewSignal(false),
 		cmKeySearch:      ui.NewSignal(""),
-		podContainer:     ui.NewSignal(""),
-		podTail:          ui.NewSignal("200"),
-		podPrevLogs:      ui.NewSignal(false),
-		podTimestamps:    ui.NewSignal(false),
-		podFollow:        ui.NewSignal(false),
-		podStreamLive:    ui.NewSignal(false),
-		podLogsLoading:   ui.NewSignal(false),
-		podLogs:          ui.NewSignal(""),
-		podLogFind:       ui.NewSignal(""),
-		podLogFindStatus: ui.NewSignal(terminal.SearchStatus{}),
-		logTermID:        ui.NewSignal(0),
+		logs:             newPodLogState(),
 
-		execSessionID: ui.NewSignal(0),
-		execShell:     ui.NewSignal("Auto (bash/sh)"),
-		execStatus:    ui.NewSignal("Idle"),
-		execErr:       ui.NewSignal(""),
+		exec: newExecState(),
 
-		portForwards:    ui.NewSignal(&emptyPFs),
-		pfSort:          ui.NewSignal(ui.SortOrder{Column: "local"}),
-		pfSel:           ui.NewSignal(""),
-		pfPendingOpen:   make(map[string]bool),
-		pfModalOpen:     ui.NewSignal(false),
-		pfModalKind:     ui.NewSignal("Service"),
-		pfModalNS:       ui.NewSignal("default"),
-		pfModalName:     ui.NewSignal(""),
-		pfModalPorts:    ui.NewSignal(&emptyPorts),
-		pfModalRemote:   ui.NewSignal[float64](80),
-		pfModalLocal:    ui.NewSignal[float64](8080),
-		pfModalAutoOpen: ui.NewSignal(true),
-		pfModalErr:      ui.NewSignal(""),
+		pf: newPortForwardState(),
 
 		helmDetail:      ui.NewSignal[*helm.ReleaseDetail](nil),
 		helmLoading:     ui.NewSignal(false),
@@ -532,8 +361,6 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		helmCharts:      ui.NewSignal(&emptyCharts),
 		helmRepoFilter:  ui.NewSignal("All Repositories"),
 		helmChartQuery:  ui.NewSignal(""),
-		helmChartSort:   ui.NewSignal(ui.SortOrder{Column: "chart"}),
-		helmChartSel:    ui.NewSignal(""),
 		newRepoName:     ui.NewSignal(""),
 		newRepoURL:      ui.NewSignal(""),
 		helmRepoLoading: ui.NewSignal(false),
@@ -572,22 +399,22 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		helmValuesEditor:   newWritableYAMLEditor("# Custom values.yaml overrides"),
 	}
 
-	a.pfManager = kube.NewPortForwardManager(func(list []kube.PortForwardItem) {
+	a.pf.manager = kube.NewPortForwardManager(func(list []kube.PortForwardItem) {
 		var openURL string
-		a.pfPendingOpenMu.Lock()
+		a.pf.pendingOpenMu.Lock()
 		for _, pf := range list {
-			if pf.Status == "Active" && pf.LocalPort > 0 && a.pfPendingOpen[pf.ID] {
-				delete(a.pfPendingOpen, pf.ID)
+			if pf.Status == "Active" && pf.LocalPort > 0 && a.pf.pendingOpen[pf.ID] {
+				delete(a.pf.pendingOpen, pf.ID)
 				openURL = pf.LocalURL()
 			} else if pf.Status == "Error" {
-				delete(a.pfPendingOpen, pf.ID)
+				delete(a.pf.pendingOpen, pf.ID)
 			}
 		}
-		a.pfPendingOpenMu.Unlock()
+		a.pf.pendingOpenMu.Unlock()
 
 		a.postUI(func() {
 			cp := append([]kube.PortForwardItem(nil), list...)
-			a.portForwards.Set(&cp)
+			a.pf.items.Set(&cp)
 			a.refreshTray()
 			if openURL != "" && a.uiCtx != nil {
 				a.uiCtx.OpenURL(openURL)

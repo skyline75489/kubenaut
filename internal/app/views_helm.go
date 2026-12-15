@@ -34,7 +34,7 @@ func (a *App) helmReleasesView() {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
 		relsPtr := a.helmReleases.Get()
-		ord := a.helmSort.Get()
+		ord := a.tables.helmReleases.sort.Get()
 		k := helmRelKey{rels: relsPtr, ns: idx.ns, raw: idx.raw, ord: ord}
 		return k, func() []helm.ReleaseItem {
 			rels := *relsPtr
@@ -89,7 +89,7 @@ func (a *App) helmReleasesView() {
 			Style(s.TextColor(s.Palette.Warning), s.FontSize(12))
 	})
 
-	ui.Watch(a.helmSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.helmReleases.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -125,7 +125,7 @@ func (a *App) helmReleasesView() {
 			}
 		}).Label(a.t("sec.helmReleases")).RowLabel(func(r helm.ReleaseItem) string {
 			return fmt.Sprintf("%s/%s, rev %d, %s, %s", r.Namespace, r.Name, r.Revision, r.Status, r.Chart)
-		}).RoundRows().Sort(a.helmSort).Select(a.helmSel).OnActivate(func(r helm.ReleaseItem) {
+		}).RoundRows().Sort(a.tables.helmReleases.sort).Select(a.tables.helmReleases.sel).OnActivate(func(r helm.ReleaseItem) {
 			a.drillDownFilter("helm", r.Namespace, r.Name, sectionPods)
 		}).CellMenu(func(m *ui.Menu, r helm.ReleaseItem, _ int) {
 			m.Item(a.t("menu.showReleaseRes")).OnClick(func() {
@@ -163,7 +163,7 @@ func (a *App) helmReleasesView() {
 				a.confirmUninstallHelm(r.Namespace, r.Name)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.helmSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.helmReleases.sel)
 	}, func() {
 		ui.Show(a.helmListLoading.Get, func() {
 			ui.Column().Role(ui.RoleStatus).Busy(true).Style(
@@ -275,9 +275,9 @@ func (a *App) helmReposView() {
 		a.searchField(a.helmChartQuery, a.t("helm.searchChartsPh"), a.t("a11y.searchCharts"), s.Width(280))
 
 		ui.Button(a.t("helm.installSelected")).
-			Disabled(func() bool { return a.helmChartSel.Get() == "" }).
+			Disabled(func() bool { return a.tables.helmCharts.sel.Get() == "" }).
 			OnClick(func() {
-				sel := a.helmChartSel.Peek()
+				sel := a.tables.helmCharts.sel.Peek()
 				ver := ""
 				for _, ch := range *a.helmCharts.Peek() {
 					if ch.Ref == sel {
@@ -332,7 +332,7 @@ func (a *App) helmReposView() {
 	}
 	chartItemsFn := memoViewItems(func() (chartKey, func() []helm.ChartItem) {
 		ptr := a.helmCharts.Get()
-		ord := a.helmChartSort.Get()
+		ord := a.tables.helmCharts.sort.Get()
 		return chartKey{ptr: ptr, ord: ord}, func() []helm.ChartItem {
 			src := *ptr
 			out := make([]helm.ChartItem, len(src))
@@ -370,7 +370,7 @@ func (a *App) helmReposView() {
 			}
 		}).Label(a.t("sec.helmRepos")).RowLabel(func(ch helm.ChartItem) string {
 			return fmt.Sprintf("%s, v%s", ch.Ref, ch.Version)
-		}).RoundRows().Sort(a.helmChartSort).Select(a.helmChartSel).OnActivate(func(ch helm.ChartItem) {
+		}).RoundRows().Sort(a.tables.helmCharts.sort).Select(a.tables.helmCharts.sel).OnActivate(func(ch helm.ChartItem) {
 			a.openInstallChartModal(ch.Ref, ch.Version, "")
 		}).CellMenu(func(m *ui.Menu, ch helm.ChartItem, _ int) {
 			m.Item(a.tf("menu.installChartRef", ch.Ref)).OnClick(func() {
@@ -380,7 +380,7 @@ func (a *App) helmReposView() {
 				a.copyText(ch.Ref, "Chart")
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, chartItemsFn, keyFn, a.helmChartSel)
+		keepSelectedRowVisible(a, tb, chartItemsFn, keyFn, a.tables.helmCharts.sel)
 	}, func() {
 		ui.Column().Style(
 			s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center),

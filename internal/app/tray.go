@@ -105,7 +105,7 @@ func (a *App) trayTooltipText() string {
 		}
 	}
 	activePFs := 0
-	for _, pf := range *a.portForwards.Peek() {
+	for _, pf := range *a.pf.items.Peek() {
 		if pf.Status == "Active" {
 			activePFs++
 		}
@@ -174,7 +174,7 @@ func (a *App) buildTrayMenu() *mygo.Menu {
 		},
 	)
 
-	pfs := *a.portForwards.Peek()
+	pfs := *a.pf.items.Peek()
 	var active []kube.PortForwardItem
 	for _, pf := range pfs {
 		if pf.Status == "Active" && pf.LocalPort > 0 {
@@ -207,9 +207,7 @@ func (a *App) buildTrayMenu() *mygo.Menu {
 		items = append(items, &mygo.MenuItem{
 			Label: a.t("tray.stopAllPF"),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				if a.pfManager != nil {
-					a.pfManager.StopAll()
-				}
+				a.pf.stopAll()
 			},
 		})
 	}

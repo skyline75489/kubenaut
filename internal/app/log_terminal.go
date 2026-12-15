@@ -128,12 +128,12 @@ func (a *App) currentTerminalThemes() (*terminal.Theme, *terminal.Theme) {
 }
 
 func (a *App) closeLogTerminal() {
-	a.logTermMu.Lock()
-	term := a.logTerm
-	conn := a.logTermConn
-	a.logTerm = nil
-	a.logTermConn = nil
-	a.logTermMu.Unlock()
+	a.logs.termMu.Lock()
+	term := a.logs.term
+	conn := a.logs.termConn
+	a.logs.term = nil
+	a.logs.termConn = nil
+	a.logs.termMu.Unlock()
 
 	if conn != nil {
 		_ = conn.Close()
@@ -141,8 +141,8 @@ func (a *App) closeLogTerminal() {
 	if term != nil {
 		_ = term.Close()
 	}
-	a.logTermID.Set(0)
-	a.podLogFindStatus.Set(terminal.SearchStatus{})
+	a.logs.termID.Set(0)
+	a.logs.findStatus.Set(terminal.SearchStatus{})
 }
 
 // resetLogTerminal creates a fresh Ghostty terminal instance for Pod logs.
@@ -175,19 +175,16 @@ func (a *App) resetLogTerminal() *terminal.Terminal {
 			}
 		},
 		OnKey: func(mods ui.Modifiers, key ui.Key) bool {
-			if mods == ui.Cmd && key == ui.KeyF && a.podLogFindEl.Valid() {
-				a.podLogFindEl.Focus()
+			if mods == ui.Cmd && key == ui.KeyF && a.logs.findEl.Valid() {
+				a.logs.findEl.Focus()
 				return true
 			}
 			return false
 		},
 		OnSearch: func(st terminal.SearchStatus) {
 			a.postUI(func() {
-				a.logTermMu.Lock()
-				cur := a.logTerm
-				a.logTermMu.Unlock()
-				if cur == term {
-					a.podLogFindStatus.Set(st)
+				if a.logs.currentTerm() == term {
+					a.logs.findStatus.Set(st)
 				}
 			})
 		},
@@ -199,12 +196,12 @@ func (a *App) resetLogTerminal() *terminal.Terminal {
 	// Hide VT cursor so the log view looks like a clean read-only log viewer.
 	term.Feed([]byte("\x1b[?25l"))
 
-	a.logTermMu.Lock()
-	oldTerm := a.logTerm
-	oldConn := a.logTermConn
-	a.logTerm = term
-	a.logTermConn = conn
-	a.logTermMu.Unlock()
+	a.logs.termMu.Lock()
+	oldTerm := a.logs.term
+	oldConn := a.logs.termConn
+	a.logs.term = term
+	a.logs.termConn = conn
+	a.logs.termMu.Unlock()
 
 	if oldConn != nil {
 		_ = oldConn.Close()
@@ -214,74 +211,57 @@ func (a *App) resetLogTerminal() *terminal.Terminal {
 	}
 
 	a.postUI(func() {
-		a.logTermMu.Lock()
-		same := a.logTerm == term
-		a.logTermMu.Unlock()
-		if !same {
+		if a.logs.currentTerm() != term {
 			return
 		}
-		a.logTermID.Update(func(v int) int { return v + 1 })
-		if q := a.podLogFind.Peek(); q != "" {
+		a.logs.termID.Update(func(v int) int { return v + 1 })
+		if q := a.logs.find.Peek(); q != "" {
 			term.Search(q)
 		} else {
-			a.podLogFindStatus.Set(terminal.SearchStatus{})
+			a.logs.findStatus.Set(terminal.SearchStatus{})
 		}
 	})
 	return term
 }
 
 func (a *App) clearPodLogs() {
-	a.podLogs.Set("")
-	a.logTermMu.Lock()
-	term := a.logTerm
-	a.logTermMu.Unlock()
-	if term != nil {
+	a.logs.text.Set("")
+	if term := a.logs.currentTerm(); term != nil {
 		term.ClearScrollback()
 		term.ClearScreen()
 		term.Feed([]byte("\x1b[H\x1b[?25l"))
-		a.podLogFindStatus.Set(terminal.SearchStatus{})
+		a.logs.findStatus.Set(terminal.SearchStatus{})
 	}
 }
 
 func (a *App) getPodLogsText() string {
-	a.logTermMu.Lock()
-	term := a.logTerm
-	a.logTermMu.Unlock()
-	if term != nil {
+	if term := a.logs.currentTerm(); term != nil {
 		return term.Text()
 	}
-	return a.podLogs.Peek()
+	return a.logs.text.Peek()
 }
 
 func (a *App) searchPodLogs(query string) {
-	a.logTermMu.Lock()
-	term := a.logTerm
-	a.logTermMu.Unlock()
+	term := a.logs.currentTerm()
 	if term == nil {
 		return
 	}
 	if query == "" {
 		term.EndSearch()
-		a.podLogFindStatus.Set(terminal.SearchStatus{})
+		a.logs.findStatus.Set(terminal.SearchStatus{})
 		return
 	}
 	term.Search(query)
 }
 
 func (a *App) searchPodLogsNext() {
-	a.logTermMu.Lock()
-	term := a.logTerm
-	a.logTermMu.Unlock()
-	if term != nil {
+	if term := a.logs.currentTerm(); term != nil {
 		term.SearchNext()
 	}
 }
 
 func (a *App) searchPodLogsPrev() {
-	a.logTermMu.Lock()
-	term := a.logTerm
-	a.logTermMu.Unlock()
-	if term != nil {
+	if term := a.logs.currentTerm(); term != nil {
 		term.SearchPrevious()
 	}
 }
@@ -331,7 +311,7 @@ func (a *App) savePodLogsToFile() {
 	win := a.mainWin
 	a.trayMu.Unlock()
 
-	fileName := defaultPodLogFilename(ins.Namespace, ins.Name, a.podContainer.Peek(), time.Now())
+	fileName := defaultPodLogFilename(ins.Namespace, ins.Name, a.logs.container.Peek(), time.Now())
 	defaultPath := fileName
 	if home, err := os.UserHomeDir(); err == nil {
 		dl := filepath.Join(home, "Downloads")

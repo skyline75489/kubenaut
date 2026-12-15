@@ -190,7 +190,7 @@ func (a *App) inspectorPodContainersTab() {
 					return fmt.Sprintf("%s (%s), %s, %s", c.Name, c.Kind, c.State, c.Image)
 				}).RoundRows().CellMenu(func(m *ui.Menu, c kube.PodContainerInfo, _ int) {
 					m.Item(a.t("menu.viewLogs")).OnClick(func() {
-						a.podContainer.Set(c.Name)
+						a.logs.container.Set(c.Name)
 						a.inspTab.Set(podTabLogs)
 						a.loadPodLogs()
 					})

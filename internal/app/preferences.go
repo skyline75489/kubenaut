@@ -292,15 +292,15 @@ func (a *App) applyPreferencesToSignals(p UserPreferences, restoreCluster bool) 
 	a.inspClean.Set(p.HideManaged)
 	a.helmDiffLayout.Set(p.HelmDiffLayout)
 	a.helmDiffExpand.Set(p.HelmDiffExpand)
-	a.execShell.Set(p.DefaultShell)
+	a.exec.shell.Set(p.DefaultShell)
 
 	a.autoRefresh.Set(p.WatchEnabled)
 	a.restoreLastCtx.Set(p.RestoreLastContext)
 	a.minimizeToTray.Set(p.MinimizeToTray)
-	a.podTail.Set(p.PodLogTail)
-	a.podTimestamps.Set(p.PodLogTimestamps)
-	a.podFollow.Set(p.PodLogFollow)
-	a.pfModalAutoOpen.Set(p.PortForwardOpen)
+	a.logs.tail.Set(p.PodLogTail)
+	a.logs.timestamps.Set(p.PodLogTimestamps)
+	a.logs.follow.Set(p.PodLogFollow)
+	a.pf.modalAutoOpen.Set(p.PortForwardOpen)
 	extraPaths := append([]string(nil), p.KubeconfigPaths...)
 	a.kubeconfigPaths.Set(&extraPaths)
 
@@ -364,17 +364,17 @@ func (a *App) SnapshotPreferences() UserPreferences {
 		HideManaged:        a.inspClean.Peek(),
 		HelmDiffLayout:     a.helmDiffLayout.Peek(),
 		HelmDiffExpand:     a.helmDiffExpand.Peek(),
-		DefaultShell:       a.execShell.Peek(),
+		DefaultShell:       a.exec.shell.Peek(),
 		KubeconfigPaths:    append([]string(nil), (*a.kubeconfigPaths.Peek())...),
 		WatchEnabled:       a.autoRefresh.Peek(),
 		RestoreLastContext: a.restoreLastCtx.Peek(),
 		MinimizeToTray:     a.minimizeToTray.Peek(),
 		LastContext:        a.kubeContext.Peek(),
 		LastNamespace:      lastNS,
-		PodLogTail:         a.podTail.Peek(),
-		PodLogTimestamps:   a.podTimestamps.Peek(),
-		PodLogFollow:       a.podFollow.Peek(),
-		PortForwardOpen:    a.pfModalAutoOpen.Peek(),
+		PodLogTail:         a.logs.tail.Peek(),
+		PodLogTimestamps:   a.logs.timestamps.Peek(),
+		PodLogFollow:       a.logs.follow.Peek(),
+		PortForwardOpen:    a.pf.modalAutoOpen.Peek(),
 	}.Normalize()
 }
 

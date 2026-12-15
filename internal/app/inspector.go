@@ -194,7 +194,7 @@ func formatInspectorDoc(kind string, tab int, rawJSON string, clean, reveal bool
 }
 
 func (a *App) kubeInspectorBody() {
-	ui.Watch(a.podLogFind.Get, func(q, _ string) {
+	ui.Watch(a.logs.find.Get, func(q, _ string) {
 		a.searchPodLogs(q)
 	})
 
@@ -288,8 +288,8 @@ func (a *App) kubeInspectorBody() {
 		}
 		return ins.Namespace + "|" + ins.Name
 	}, func(podKey, _ string) {
-		if podKey != "" && a.podLogsLoaded != podKey {
-			a.podLogsLoaded = podKey
+		if podKey != "" && a.logs.loaded != podKey {
+			a.logs.loaded = podKey
 			a.loadPodLogs()
 		}
 	})
@@ -721,28 +721,28 @@ func (a *App) kubeInspectorBody() {
 	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabLogs }, func() {
 		ui.Row().Style(stInspSubBar).Children(func() {
 			ui.Show(func() bool { return len(a.inspector.Get().Containers) > 1 }, func() {
-				ui.Select(a.podContainer, func() []string {
+				ui.Select(a.logs.container, func() []string {
 					return a.inspector.Get().Containers
 				}).Label(a.t("a11y.container")).Style(s.Width(130)).OnChange(a.loadPodLogs)
 			})
-			ui.Switch(a.podFollow, a.t("insp.follow")).
-				Disabled(a.podPrevLogs).
+			ui.Switch(a.logs.follow, a.t("insp.follow")).
+				Disabled(a.logs.prev).
 				OnChange(func() {
-					if a.podFollow.Peek() {
+					if a.logs.follow.Peek() {
 						a.loadPodLogs()
 					} else {
 						a.stopLogStream()
-						a.podStreamLive.Set(false)
+						a.logs.streamLive.Set(false)
 					}
 				})
-			ui.Show(a.podStreamLive.Get, func() {
+			ui.Show(a.logs.streamLive.Get, func() {
 				ui.Badge(a.t("insp.live"))
 			})
-			a.searchField(a.podLogFind, a.t("insp.findLogsPh"), a.t("insp.findLogsPh"), s.Width(185)).
+			a.searchField(a.logs.find, a.t("insp.findLogsPh"), a.t("insp.findLogsPh"), s.Width(185)).
 				KeyShortcuts(ui.Cmd, ui.KeyF).
-				Ref(&a.podLogFindEl).
+				Ref(&a.logs.findEl).
 				OnKey(func(e ui.KeyEvent) bool {
-					if e.Key != ui.KeyEnter || a.podLogFind.Peek() == "" {
+					if e.Key != ui.KeyEnter || a.logs.find.Peek() == "" {
 						return false
 					}
 					if e.Mods == ui.Shift {
@@ -755,9 +755,9 @@ func (a *App) kubeInspectorBody() {
 					}
 					return false
 				})
-			ui.Show(func() bool { return a.podLogFind.Get() != "" }, func() {
+			ui.Show(func() bool { return a.logs.find.Get() != "" }, func() {
 				ui.Badge(func() string {
-					st := a.podLogFindStatus.Get()
+					st := a.logs.findStatus.Get()
 					if st.Total == 0 {
 						return "0 / 0"
 					}
@@ -780,29 +780,29 @@ func (a *App) kubeInspectorBody() {
 					ui.Icon(iconSliders).AccessHidden(true).Style(s.Size(14, 14))
 				}).
 				PopoverMenuButton(func(m *ui.Menu) {
-					curTail := a.podTail.Get()
+					curTail := a.logs.tail.Get()
 					m.Submenu(fmt.Sprintf("%s (%s)", a.t("insp.tailLines"), curTail), func(sub *ui.Menu) {
 						for _, opt := range validTailOptions {
 							tailVal := opt
 							sub.Item(tailVal).Radio(curTail == tailVal).OnClick(func() {
-								a.podTail.Set(tailVal)
+								a.logs.tail.Set(tailVal)
 								a.loadPodLogs()
 							})
 						}
 					})
 					m.Item(a.t("insp.timestamps")).
-						Checked(a.podTimestamps.Get()).
+						Checked(a.logs.timestamps.Get()).
 						OnClick(func() {
-							a.podTimestamps.Set(!a.podTimestamps.Peek())
+							a.logs.timestamps.Set(!a.logs.timestamps.Peek())
 							a.loadPodLogs()
 						})
 					m.Item(a.t("insp.previous")).
-						Checked(a.podPrevLogs.Get()).
+						Checked(a.logs.prev.Get()).
 						OnClick(func() {
-							next := !a.podPrevLogs.Peek()
-							a.podPrevLogs.Set(next)
-							if next && a.podFollow.Peek() {
-								a.podFollow.Set(false)
+							next := !a.logs.prev.Peek()
+							a.logs.prev.Set(next)
+							if next && a.logs.follow.Peek() {
+								a.logs.follow.Set(false)
 							}
 							a.loadPodLogs()
 						})
@@ -828,29 +828,29 @@ func (a *App) kubeInspectorBody() {
 	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell }, func() {
 		ui.Row().Style(stInspSubBar).Children(func() {
 			ui.Show(func() bool { return len(a.inspector.Get().Containers) > 1 }, func() {
-				ui.Select(a.podContainer, func() []string {
+				ui.Select(a.logs.container, func() []string {
 					return a.inspector.Get().Containers
 				}).Label(a.t("a11y.container")).Style(s.Width(130)).OnChange(func() {
-					if a.execSessionID.Peek() > 0 {
+					if a.exec.sessionID.Peek() > 0 {
 						a.startPodExecSession()
 					}
 				})
 			})
-			ui.Select(a.execShell, validShellOptions).Label(a.t("a11y.shell")).Style(s.Width(135))
+			ui.Select(a.exec.shell, validShellOptions).Label(a.t("a11y.shell")).Style(s.Width(135))
 			ui.Badge(func() string {
-				if a.execSessionID.Get() == 0 && shellDisabled() {
+				if a.exec.sessionID.Get() == 0 && shellDisabled() {
 					return a.t("insp.shellUnavailable")
 				}
-				return a.execStatus.Get()
+				return a.exec.status.Get()
 			}).Role(ui.RoleStatus)
 			ui.Spacer()
 			ui.PrimaryButton(func() string {
-				if a.execSessionID.Get() > 0 {
+				if a.exec.sessionID.Get() > 0 {
 					return a.t("insp.reconnect")
 				}
 				return a.t("insp.connectShell")
 			}).Disabled(shellDisabled).OnClick(a.startPodExecSession)
-			ui.Show(func() bool { return a.execSessionID.Get() > 0 }, func() {
+			ui.Show(func() bool { return a.exec.sessionID.Get() > 0 }, func() {
 				ui.Button(a.t("insp.disconnect")).OnClick(a.stopPodExecSession)
 			})
 		})
@@ -877,10 +877,8 @@ func (a *App) kubeInspectorBody() {
 				a.inspectorTLSCertTab()
 			}, func() {
 			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabShell }, func() {
-			ui.DynamicOn(a.execSessionID.Get, func(sid int) {
-				a.execMu.Lock()
-				term := a.execTerm
-				a.execMu.Unlock()
+			ui.DynamicOn(a.exec.sessionID.Get, func(sid int) {
+				term := a.exec.currentTerm()
 
 				if sid > 0 && term != nil {
 					terminal.View(term).
@@ -891,8 +889,8 @@ func (a *App) kubeInspectorBody() {
 
 				ui.Column().Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
 					ui.Text(a.t("insp.shellHeading")).Role(ui.RoleHeading).Level(3).Style(s.FontWeight(s.Semibold))
-					ui.Show(func() bool { return a.execErr.Get() != "" }, func() {
-						ui.Text(a.execErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+					ui.Show(func() bool { return a.exec.err.Get() != "" }, func() {
+						ui.Text(a.exec.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 					}, func() {
 						ui.Show(shellDisabled, func() {
 							ui.Text(shellBlockedReason).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Warning), s.FontSize(12))
@@ -905,24 +903,22 @@ func (a *App) kubeInspectorBody() {
 			})
 		}, func() {
 			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.inspTab.Get() == podTabLogs }, func() {
-				ui.Show(a.podLogsLoading.Get, func() {
+				ui.Show(a.logs.loading.Get, func() {
 					ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 						ui.Spinner().Label(a.t("loading.podLogs")).Style(s.Size(20, 20))
 						ui.Text(a.t("loading.podLogs")).Style(stMuted)
 					})
 				}, func() {
 					ui.Box().Role(ui.RoleLog).Label(a.t("a11y.podLogs")).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-						ui.DynamicOn(a.logTermID.Get, func(lid int) {
-							a.logTermMu.Lock()
-							logTerm := a.logTerm
-							a.logTermMu.Unlock()
+						ui.DynamicOn(a.logs.termID.Get, func(lid int) {
+							logTerm := a.logs.currentTerm()
 							if lid > 0 && logTerm != nil {
 								terminal.View(logTerm).
 									Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 								return
 							}
 							ui.ScrollView().FollowEnd().Style(stCodeBox).Children(func() {
-								ui.Text(a.podLogs).Style(stMono).Selectable().PreserveSpaces()
+								ui.Text(a.logs.text).Style(stMono).Selectable().PreserveSpaces()
 							})
 						})
 					})

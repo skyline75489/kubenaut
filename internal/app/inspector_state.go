@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/skyline75489/kubenaut/internal/kube"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // fetchStateRawJSON returns the full JSON document for the inspected resource,
@@ -130,7 +128,7 @@ func (a *App) openInspectorState(st inspectorState) {
 	}
 	if st.Kind == "HelmRelease" {
 		a.syncWatchInspectedTarget("", "", "")
-		a.podLogs.Set("")
+		a.logs.text.Set("")
 		clearEditorBuffer(a.inspEditor, nil)
 	} else {
 		a.syncWatchInspectedTarget(st.Kind, st.Namespace, st.Name)
@@ -138,7 +136,7 @@ func (a *App) openInspectorState(st inspectorState) {
 		clearEditorBuffer(a.helmEditor, nil)
 		clearDiffBuffers(a.helmDiffEditor)
 		if st.Kind != "Pod" {
-			a.podLogs.Set("")
+			a.logs.text.Set("")
 		}
 		if st.RawJSON == "" {
 			clearEditorBuffer(a.inspEditor, nil)
@@ -152,8 +150,8 @@ func (a *App) openInspectorState(st inspectorState) {
 	a.inspDiffOptsOpen.Set(false)
 	a.inspEventsSeq.Add(1)
 	a.inspEventsLoaded = ""
-	a.podLogsLoaded = ""
-	a.podLogFind.Set("")
+	a.logs.loaded = ""
+	a.logs.find.Set("")
 	a.closeLogTerminal()
 	emptyEvts := []kube.EventItem{}
 	a.inspEvents.Set(&emptyEvts)
@@ -172,8 +170,8 @@ func (a *App) openInspectorState(st inspectorState) {
 	if len(st.Containers) > 0 {
 		firstCtr = st.Containers[0]
 	}
-	a.podContainer.Set(firstCtr)
-	a.podPrevLogs.Set(false)
+	a.logs.container.Set(firstCtr)
+	a.logs.prev.Set(false)
 	a.inspEditor.ScrollTo(0)
 	a.helmEditor.ScrollTo(0)
 	a.helmDiffHunkIdx.Set(0)
@@ -199,22 +197,8 @@ func (a *App) openInspector(kind, ns, name, rawJSON string, containers []string,
 	})
 }
 
-// tableSelections returns every table selection signal so clearTableSelections
-// stays correct when new resource views are added.
-func (a *App) tableSelections() []*ui.Signal[string] {
-	return []*ui.Signal[string]{
-		a.nodeSel, a.podSel, a.depSel, a.rsSel, a.stsSel, a.dsSel,
-		a.jobSel, a.cjSel, a.hpaSel, a.pdbSel, a.svcSel, a.ingSel,
-		a.gwSel, a.gwRouteSel, a.gwClassSel, a.pfSel, a.pvcSel, a.pvSel,
-		a.scSel, a.cmSel, a.secSel, a.crdSel, a.crdInstSel, a.evtSel,
-		a.helmSel, a.helmChartSel,
-	}
-}
-
 func (a *App) clearTableSelections() {
-	for _, sel := range a.tableSelections() {
-		sel.Set("")
-	}
+	a.tables.clearSelections()
 }
 
 func (a *App) closeInspector() {
@@ -235,9 +219,9 @@ func (a *App) closeInspector() {
 	a.helmLoading.Set(false)
 	a.helmHistLoading.Set(false)
 	a.helmHistLoaded = ""
-	a.podLogs.Set("")
-	a.podLogsLoaded = ""
-	a.podLogFind.Set("")
+	a.logs.text.Set("")
+	a.logs.loaded = ""
+	a.logs.find.Set("")
 	a.closeLogTerminal()
 	a.helmDetail.Set(nil)
 	clearEditorBuffer(a.inspEditor, nil)

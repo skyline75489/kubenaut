@@ -41,7 +41,7 @@ func (a *App) currentSectionTitle() string {
 	case sectionEvents:
 		return a.t("sec.events")
 	case sectionCRDs:
-		if c := a.activeCRD.Get(); c != nil {
+		if c := a.crd.active.Get(); c != nil {
 			return c.Kind
 		}
 		return a.t("sec.crds")
@@ -85,7 +85,7 @@ func (a *App) currentSectionTitle() string {
 // stale table selections, and announces the change to assistive technology.
 func (a *App) selectSection(id int) {
 	if a.section.Peek() == id {
-		if id == sectionCRDs && a.activeCRD.Peek() != nil {
+		if id == sectionCRDs && a.crd.active.Peek() != nil {
 			a.closeInspector()
 			a.clearTableSelections()
 			a.clearActiveCRD()
@@ -93,7 +93,7 @@ func (a *App) selectSection(id int) {
 		}
 		return
 	}
-	if a.activeCRD.Peek() != nil && id != sectionCRDs {
+	if a.crd.active.Peek() != nil && id != sectionCRDs {
 		a.clearActiveCRD()
 	}
 	a.closeInspector()

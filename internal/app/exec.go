@@ -2,18 +2,45 @@ package app
 
 import (
 	"context"
+	"sync"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
 	"github.com/skyline75489/kubenaut/internal/kube"
 )
 
+type execState struct {
+	mu        sync.Mutex
+	term      *terminal.Terminal
+	conn      *kube.PodExecConn
+	sessionID *ui.Signal[int]
+	shell     *ui.Signal[string]
+	status    *ui.Signal[string]
+	err       *ui.Signal[string]
+}
+
+func newExecState() execState {
+	return execState{
+		sessionID: ui.NewSignal(0),
+		shell:     ui.NewSignal("Auto (bash/sh)"),
+		status:    ui.NewSignal("Idle"),
+		err:       ui.NewSignal(""),
+	}
+}
+
+func (e *execState) currentTerm() *terminal.Terminal {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.term
+}
+
 func (a *App) stopPodExecSession() {
-	a.execMu.Lock()
-	term := a.execTerm
-	conn := a.execConn
-	a.execTerm = nil
-	a.execConn = nil
-	a.execMu.Unlock()
+	a.exec.mu.Lock()
+	term := a.exec.term
+	conn := a.exec.conn
+	a.exec.term = nil
+	a.exec.conn = nil
+	a.exec.mu.Unlock()
 
 	if conn != nil {
 		_ = conn.Close()
@@ -21,9 +48,9 @@ func (a *App) stopPodExecSession() {
 	if term != nil {
 		term.Close()
 	}
-	a.execSessionID.Set(0)
-	a.execStatus.Set("Idle")
-	a.execErr.Set("")
+	a.exec.sessionID.Set(0)
+	a.exec.status.Set("Idle")
+	a.exec.err.Set("")
 }
 
 func (a *App) findPodItem(snap *kube.ClusterSnapshot, ns, name string) (kube.PodItem, bool) {
@@ -65,29 +92,29 @@ func (a *App) startPodExecSession() {
 		return
 	}
 	if reason := a.inspectedPodShellReason(ins, a.snapshot.Peek()); reason != "" {
-		a.execStatus.Set(a.t("insp.shellUnavailable"))
-		a.execErr.Set(reason)
+		a.exec.status.Set(a.t("insp.shellUnavailable"))
+		a.exec.err.Set(reason)
 		a.toast(reason)
 		return
 	}
 	if a.client == nil {
-		a.execErr.Set("No Kubernetes cluster connected.")
-		a.execStatus.Set("Error")
+		a.exec.err.Set("No Kubernetes cluster connected.")
+		a.exec.status.Set("Error")
 		return
 	}
 	ns := ins.Namespace
 	pod := ins.Name
-	container := a.podContainer.Peek()
-	shellProf := a.execShell.Peek()
+	container := a.logs.container.Peek()
+	shellProf := a.exec.shell.Peek()
 
-	a.execErr.Set("")
-	a.execStatus.Set("Connecting...")
+	a.exec.err.Set("")
+	a.exec.status.Set("Connecting...")
 
 	go func() {
 		if err := terminal.Load(); err != nil {
 			a.postUI(func() {
-				a.execStatus.Set("Error")
-				a.execErr.Set("Terminal initialization error: " + err.Error())
+				a.exec.status.Set("Error")
+				a.exec.err.Set("Terminal initialization error: " + err.Error())
 			})
 			return
 		}
@@ -95,16 +122,16 @@ func (a *App) startPodExecSession() {
 		conn, err := kube.StartPodExec(context.Background(), a.client, ns, pod, container, shellProf, func(exitErr error) {
 			a.postUI(func() {
 				if exitErr != nil {
-					a.execStatus.Set("Exited (" + exitErr.Error() + ")")
+					a.exec.status.Set("Exited (" + exitErr.Error() + ")")
 				} else {
-					a.execStatus.Set("Disconnected")
+					a.exec.status.Set("Disconnected")
 				}
 			})
 		})
 		if err != nil {
 			a.postUI(func() {
-				a.execStatus.Set("Error")
-				a.execErr.Set("Exec connection failed: " + err.Error())
+				a.exec.status.Set("Error")
+				a.exec.err.Set("Exec connection failed: " + err.Error())
 			})
 			return
 		}
@@ -135,8 +162,8 @@ func (a *App) startPodExecSession() {
 		if err != nil {
 			_ = conn.Close()
 			a.postUI(func() {
-				a.execStatus.Set("Error")
-				a.execErr.Set("Terminal init failed: " + err.Error())
+				a.exec.status.Set("Error")
+				a.exec.err.Set("Terminal init failed: " + err.Error())
 			})
 			return
 		}
@@ -148,12 +175,12 @@ func (a *App) startPodExecSession() {
 				_ = conn.Close()
 				return
 			}
-			a.execMu.Lock()
-			a.execTerm = term
-			a.execConn = conn
-			a.execMu.Unlock()
-			a.execStatus.Set("Connected")
-			a.execSessionID.Update(func(v int) int { return v + 1 })
+			a.exec.mu.Lock()
+			a.exec.term = term
+			a.exec.conn = conn
+			a.exec.mu.Unlock()
+			a.exec.status.Set("Connected")
+			a.exec.sessionID.Update(func(v int) int { return v + 1 })
 		})
 	}()
 }

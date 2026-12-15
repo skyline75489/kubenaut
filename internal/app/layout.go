@@ -19,9 +19,7 @@ func (a *App) View() {
 		a.stopWatchers()
 		a.stopLogStream()
 		a.stopPodExecSession()
-		if a.pfManager != nil {
-			a.pfManager.StopAll()
-		}
+		a.pf.stopAll()
 	})
 
 	// Theme & typography reactivity (syncs UI palette, OS accessibility preferences,
@@ -90,17 +88,17 @@ func (a *App) View() {
 		_ = a.inspClean.Get()
 		_ = a.helmDiffLayout.Get()
 		_ = a.helmDiffExpand.Get()
-		_ = a.execShell.Get()
+		_ = a.exec.shell.Get()
 		_ = a.autoRefresh.Get()
 		_ = a.restoreLastCtx.Get()
 		_ = a.minimizeToTray.Get()
 		_ = a.kubeContext.Get()
 		_ = a.kubeconfigPaths.Get()
 		_ = a.namespace.Get()
-		_ = a.podTail.Get()
-		_ = a.podTimestamps.Get()
-		_ = a.podFollow.Get()
-		_ = a.pfModalAutoOpen.Get()
+		_ = a.logs.tail.Get()
+		_ = a.logs.timestamps.Get()
+		_ = a.logs.follow.Get()
+		_ = a.pf.modalAutoOpen.Get()
 		if !prefsEffectMounted {
 			prefsEffectMounted = true
 			return
@@ -236,10 +234,10 @@ func (a *App) topBarView() {
 
 			ui.Spacer()
 
-			ui.Show(func() bool { return len(*a.portForwards.Get()) > 0 }, func() {
+			ui.Show(func() bool { return len(*a.pf.items.Get()) > 0 }, func() {
 				activePFCount := func() int {
 					active := 0
-					for _, pf := range *a.portForwards.Get() {
+					for _, pf := range *a.pf.items.Get() {
 						if pf.Status == "Active" {
 							active++
 						}
@@ -649,7 +647,7 @@ func (a *App) sidebarView() {
 							return cnt
 						}))
 						navBtn(sectionPortForwards, a.t("nav.portForwards"), func() int {
-							pfs := *a.portForwards.Get()
+							pfs := *a.pf.items.Get()
 							sn := a.snapshot.Get()
 							idx := a.filterIndex(sn)
 							if !idx.q.HasScope() {
@@ -781,7 +779,7 @@ func (a *App) sidebarView() {
 				if !a.hasClient.Get() || a.snapshot.Get().Err != "" {
 					return s.Palette.Danger
 				}
-				if a.watchConnecting.Get() || a.snapshot.Get().Syncing {
+				if a.watch.connecting.Get() || a.snapshot.Get().Syncing {
 					return s.Palette.TextMuted
 				}
 				if a.autoRefresh.Get() && a.snapshot.Get().ActiveWatches > 0 {
@@ -800,7 +798,7 @@ func (a *App) sidebarView() {
 				if sn.Syncing && sn.SyncTotal > 0 {
 					return a.tf("status.syncing", sn.SyncDone, sn.SyncTotal)
 				}
-				if a.watchConnecting.Get() {
+				if a.watch.connecting.Get() {
 					return a.t("status.connecting")
 				}
 				if sn.Err != "" {
@@ -821,7 +819,7 @@ func (a *App) sidebarView() {
 				desc := a.tf("topbar.watchTip", ui.ShortcutText(ui.Cmd, ui.KeyR))
 				st := watchStatusText()
 				sn := a.snapshot.Get()
-				if a.hasClient.Get() && !sn.Syncing && !a.watchConnecting.Get() && sn.Err == "" && !sn.FetchedAt.IsZero() {
+				if a.hasClient.Get() && !sn.Syncing && !a.watch.connecting.Get() && sn.Err == "" && !sn.FetchedAt.IsZero() {
 					ts := sn.FetchedAt.Format("15:04:05")
 					if a.autoRefresh.Get() && sn.ActiveWatches > 0 {
 						st = a.tf("status.watchingDetail", sn.ActiveWatches, ts)
@@ -836,7 +834,7 @@ func (a *App) sidebarView() {
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(7), s.Align(s.Center)).Tooltip(watchTooltip).Children(func() {
 				ui.Box().AccessHidden(true).Style(s.Size(12, 12), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-					ui.Show(func() bool { return a.watchConnecting.Get() || a.snapshot.Get().Syncing }, func() {
+					ui.Show(func() bool { return a.watch.connecting.Get() || a.snapshot.Get().Syncing }, func() {
 						ui.Spinner().Style(s.Size(12, 12))
 					}, func() {
 						ui.Box().Style(s.Dynamic(func() s.Attr {
@@ -1003,7 +1001,7 @@ func (a *App) mainSectionHost() {
 						return true
 					}
 					sn := a.snapshot.Get()
-					return a.hasClient.Get() && !snapshotHasAnyData(sn) && (a.watchConnecting.Get() || a.loading.Get())
+					return a.hasClient.Get() && !snapshotHasAnyData(sn) && (a.watch.connecting.Get() || a.loading.Get())
 				}, a.clusterConnectingView, func() {
 					ui.Show(func() bool { return a.snapshot.Get().Err != "" }, func() {
 						ui.Row().Role(ui.RoleAlert).Style(stPanelCard, s.Align(s.Center), s.Gap(10)).Children(func() {
@@ -1046,8 +1044,8 @@ func (a *App) mainSectionHost() {
 
 func (a *App) focusFind() {
 	ins := a.inspector.Peek()
-	if ins.Open && ins.Kind == "Pod" && a.inspTab.Peek() == podTabLogs && a.podLogFindEl.Valid() {
-		a.podLogFindEl.Focus()
+	if ins.Open && ins.Kind == "Pod" && a.inspTab.Peek() == podTabLogs && a.logs.findEl.Valid() {
+		a.logs.findEl.Focus()
 		return
 	}
 	a.searchEl.Focus()

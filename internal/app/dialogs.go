@@ -216,14 +216,14 @@ func (a *App) openPortForwardModalWithPorts(kind, ns, name string, ports []int) 
 	if len(ports) > 0 {
 		remote = ports[0]
 	}
-	a.pfModalKind.Set(kind)
-	a.pfModalNS.Set(ns)
-	a.pfModalName.Set(name)
-	a.pfModalPorts.Set(&ports)
-	a.pfModalRemote.Set(float64(remote))
-	a.pfModalLocal.Set(float64(suggestLocalPort(remote)))
-	a.pfModalErr.Set("")
-	a.pfModalOpen.Set(true)
+	a.pf.modalKind.Set(kind)
+	a.pf.modalNS.Set(ns)
+	a.pf.modalName.Set(name)
+	a.pf.modalPorts.Set(&ports)
+	a.pf.modalRemote.Set(float64(remote))
+	a.pf.modalLocal.Set(float64(suggestLocalPort(remote)))
+	a.pf.modalErr.Set("")
+	a.pf.modalOpen.Set(true)
 }
 
 func (a *App) openPortForwardModal(kind, ns, name, rawJSON string) {
@@ -319,7 +319,7 @@ func (a *App) confirmDeleteCRDInstance(inst kube.CRInstanceItem) {
 					if ins.Open && ins.CRInstance != nil && ins.CRInstance.Key == inst.Key {
 						a.closeInspector()
 					}
-					if curCRD := a.activeCRD.Peek(); curCRD != nil {
+					if curCRD := a.crd.active.Peek(); curCRD != nil {
 						a.loadCRDInstances(*curCRD)
 					}
 				})
@@ -511,37 +511,37 @@ func (a *App) confirmUninstallHelm(ns, name string) {
 }
 
 func (a *App) pfModalView() {
-	ui.Dialog(a.pfModalOpen, func(panel ui.Element) {
+	ui.Dialog(a.pf.modalOpen, func(panel ui.Element) {
 		panel.Style(stModal, s.Width(480))
 		titleEl := ui.Text(a.t("dlg.pf.title")).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
 		ui.Text(a.t("dlg.pf.sub")).Style(stMuted)
 
-		ui.Show(func() bool { return a.pfModalErr.Get() != "" }, func() {
-			ui.Text(a.pfModalErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+		ui.Show(func() bool { return a.pf.modalErr.Get() != "" }, func() {
+			ui.Text(a.pf.modalErr).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 		})
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			ui.Field(a.t("dlg.pf.targetKind"), func() {
-				ui.Select(a.pfModalKind, []string{"Service", "Pod"}).Style(s.Width(s.Fill))
+				ui.Select(a.pf.modalKind, []string{"Service", "Pod"}).Style(s.Width(s.Fill))
 			}).Style(s.Width(130))
 
 			ui.Field(a.t("dlg.pf.namespace"), func() {
-				ui.TextInput(a.pfModalNS).Placeholder("default").Style(s.Width(s.Fill))
+				ui.TextInput(a.pf.modalNS).Placeholder("default").Style(s.Width(s.Fill))
 			}).Style(s.Width(140))
 
 			ui.Field(a.t("dlg.pf.targetName"), func() {
-				ui.TextInput(a.pfModalName).Placeholder("my-service").Style(s.Width(s.Fill))
+				ui.TextInput(a.pf.modalName).Placeholder("my-service").Style(s.Width(s.Fill))
 			}).Style(s.Grow(1))
 		})
 
-		ui.Show(func() bool { return len(*a.pfModalPorts.Get()) > 0 }, func() {
+		ui.Show(func() bool { return len(*a.pf.modalPorts.Get()) > 0 }, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
 				ui.Text(a.t("dlg.pf.detected")).Style(stSmallMute)
-				ui.For(func() []int { return *a.pfModalPorts.Get() }, func(pt int) int { return pt }, func(pt int) {
+				ui.For(func() []int { return *a.pf.modalPorts.Get() }, func(pt int) int { return pt }, func(pt int) {
 					ui.Button(fmt.Sprintf(":%d", pt)).Label(a.tf("a11y.usePort", pt)).OnClick(func() {
-						a.pfModalRemote.Set(float64(pt))
-						a.pfModalLocal.Set(float64(suggestLocalPort(pt)))
+						a.pf.modalRemote.Set(float64(pt))
+						a.pf.modalLocal.Set(float64(suggestLocalPort(pt)))
 					})
 				})
 			})
@@ -549,45 +549,45 @@ func (a *App) pfModalView() {
 
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			ui.Field(a.t("dlg.pf.remotePort"), func() {
-				ui.NumberInput(a.pfModalRemote, 1, 65535, 1).Style(s.Width(s.Fill))
+				ui.NumberInput(a.pf.modalRemote, 1, 65535, 1).Style(s.Width(s.Fill))
 			}).Style(s.Grow(1))
 
 			ui.Field(a.t("dlg.pf.localPort"), func() {
-				ui.NumberInput(a.pfModalLocal, 0, 65535, 1).Style(s.Width(s.Fill))
+				ui.NumberInput(a.pf.modalLocal, 0, 65535, 1).Style(s.Width(s.Fill))
 			}).Style(s.Grow(1))
 		})
 
-		ui.Checkbox(a.pfModalAutoOpen, a.t("dlg.pf.autoOpen"))
+		ui.Checkbox(a.pf.modalAutoOpen, a.t("dlg.pf.autoOpen"))
 
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
-			ui.Button(a.t("common.cancel")).OnClick(func() { a.pfModalOpen.Set(false) })
+			ui.Button(a.t("common.cancel")).OnClick(func() { a.pf.modalOpen.Set(false) })
 			ui.PrimaryButton(a.t("dlg.pf.start")).OnClick(func() {
-				if a.pfManager == nil || a.client == nil {
-					a.pfModalErr.Set(a.t("dlg.pf.errNoCluster"))
+				if a.pf.manager == nil || a.client == nil {
+					a.pf.modalErr.Set(a.t("dlg.pf.errNoCluster"))
 					return
 				}
-				kind := a.pfModalKind.Peek()
-				ns := strings.TrimSpace(a.pfModalNS.Peek())
-				name := strings.TrimSpace(a.pfModalName.Peek())
+				kind := a.pf.modalKind.Peek()
+				ns := strings.TrimSpace(a.pf.modalNS.Peek())
+				name := strings.TrimSpace(a.pf.modalName.Peek())
 				if name == "" {
-					a.pfModalErr.Set(a.t("dlg.pf.errNoName"))
+					a.pf.modalErr.Set(a.t("dlg.pf.errNoName"))
 					return
 				}
-				remPort := int(a.pfModalRemote.Peek())
-				locPort := int(a.pfModalLocal.Peek())
-				autoOpen := a.pfModalAutoOpen.Peek()
+				remPort := int(a.pf.modalRemote.Peek())
+				locPort := int(a.pf.modalLocal.Peek())
+				autoOpen := a.pf.modalAutoOpen.Peek()
 
-				id, err := a.pfManager.Start(a.client, kind, ns, name, locPort, remPort)
+				id, err := a.pf.manager.Start(a.client, kind, ns, name, locPort, remPort)
 				if err != nil {
-					a.pfModalErr.Set(err.Error())
+					a.pf.modalErr.Set(err.Error())
 					return
 				}
 				if autoOpen {
-					a.pfPendingOpenMu.Lock()
-					a.pfPendingOpen[id] = true
-					a.pfPendingOpenMu.Unlock()
+					a.pf.pendingOpenMu.Lock()
+					a.pf.pendingOpen[id] = true
+					a.pf.pendingOpenMu.Unlock()
 				}
-				a.pfModalOpen.Set(false)
+				a.pf.modalOpen.Set(false)
 				a.selectSection(sectionPortForwards)
 				a.toast(a.tf("toast.startingPF", kind, ns, name))
 			})

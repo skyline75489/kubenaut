@@ -2,9 +2,30 @@ package app
 
 import (
 	"context"
+	"sync"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/skyline75489/kubenaut/internal/kube"
 )
+
+type watchState struct {
+	mu         sync.Mutex
+	cancel     context.CancelFunc
+	hub        *kube.WatchHub
+	connecting *ui.Signal[bool]
+}
+
+func newWatchState() watchState {
+	return watchState{
+		connecting: ui.NewSignal(false),
+	}
+}
+
+func (w *watchState) currentHub() *kube.WatchHub {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.hub
+}
 
 func (a *App) startWatchers() {
 	if a.client == nil {
@@ -27,7 +48,7 @@ func (a *App) startWatchers() {
 					a.clusterSwitching.Set(false)
 				}
 				if !snap.Syncing || snap.Err != "" {
-					a.watchConnecting.Set(false)
+					a.watch.connecting.Set(false)
 				}
 			})
 		},
@@ -60,14 +81,14 @@ func (a *App) startWatchers() {
 		hub.SetInspectedTarget("", "", "")
 	}
 
-	a.watchMu.Lock()
-	a.watchCancel = cancel
-	a.watchHub = hub
-	a.watchMu.Unlock()
+	a.watch.mu.Lock()
+	a.watch.cancel = cancel
+	a.watch.hub = hub
+	a.watch.mu.Unlock()
 
 	a.postUI(func() {
 		if a.contextGen.Load() == gen {
-			a.watchConnecting.Set(true)
+			a.watch.connecting.Set(true)
 		}
 	})
 	go hub.Run(ctx)
@@ -75,23 +96,20 @@ func (a *App) startWatchers() {
 }
 
 func (a *App) stopWatchers() {
-	a.watchMu.Lock()
-	cancel := a.watchCancel
-	a.watchCancel = nil
-	a.watchHub = nil
-	a.watchMu.Unlock()
+	a.watch.mu.Lock()
+	cancel := a.watch.cancel
+	a.watch.cancel = nil
+	a.watch.hub = nil
+	a.watch.mu.Unlock()
 
 	if cancel != nil {
 		cancel()
-		a.postUI(func() { a.watchConnecting.Set(false) })
+		a.postUI(func() { a.watch.connecting.Set(false) })
 	}
 }
 
 func (a *App) syncWatchInspectedTarget(kind, ns, name string) {
-	a.watchMu.Lock()
-	hub := a.watchHub
-	a.watchMu.Unlock()
-	if hub != nil {
+	if hub := a.watch.currentHub(); hub != nil {
 		hub.SetInspectedTarget(kind, ns, name)
 	}
 }

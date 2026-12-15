@@ -26,7 +26,7 @@ func (a *App) replicaSetsView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.ReplicaSetItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.rsSort.Get()
+		ord := a.tables.replicaSets.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.ReplicaSets, idx, ord), func() []kube.ReplicaSetItem {
 			out := make([]kube.ReplicaSetItem, 0, len(sn.ReplicaSets))
 			for _, rs := range sn.ReplicaSets {
@@ -63,7 +63,7 @@ func (a *App) replicaSetsView() {
 		func() int { return len(a.snapshot.Get().ReplicaSets) },
 	)
 
-	ui.Watch(a.rsSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.replicaSets.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -109,7 +109,7 @@ func (a *App) replicaSetsView() {
 			}
 		}).Label(a.t("sec.replicasets")).RowLabel(func(rs kube.ReplicaSetItem) string {
 			return fmt.Sprintf("%s/%s, %s", rs.Namespace, rs.Name, rs.Ready)
-		}).RoundRows().Sort(a.rsSort).Select(a.rsSel).CellMenu(func(m *ui.Menu, rs kube.ReplicaSetItem, _ int) {
+		}).RoundRows().Sort(a.tables.replicaSets.sort).Select(a.tables.replicaSets.sel).CellMenu(func(m *ui.Menu, rs kube.ReplicaSetItem, _ int) {
 			m.Item(a.t("menu.scale")).OnClick(func() { a.openScaleModal("ReplicaSet", rs.Namespace, rs.Name, rs.DesiredReplicas) })
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("apps/v1", "ReplicaSet", rs.Namespace, rs.Name, rs.RawJSON) })
 			m.Separator()
@@ -119,7 +119,7 @@ func (a *App) replicaSetsView() {
 			m.Separator()
 			m.Item(a.t("common.delete")).Danger().OnClick(func() { a.confirmDeleteResource("ReplicaSet", rs.Namespace, rs.Name) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.rsSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.replicaSets.sel)
 	}, func() {
 		a.emptyStateView(iconReplicaSets, a.t("sec.replicasets"), a.t("empty.replicasets"), true, a.t("common.refresh"), a.Refresh)
 	})
@@ -167,7 +167,7 @@ func (a *App) hpasView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.HPAItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.hpaSort.Get()
+		ord := a.tables.hpas.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.HPAs, idx, ord), func() []kube.HPAItem {
 			out := make([]kube.HPAItem, 0, len(sn.HPAs))
 			for _, h := range sn.HPAs {
@@ -204,7 +204,7 @@ func (a *App) hpasView() {
 		func() int { return len(a.snapshot.Get().HPAs) },
 	)
 
-	ui.Watch(a.hpaSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.hpas.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -248,7 +248,7 @@ func (a *App) hpasView() {
 			}
 		}).Label(a.t("sec.hpas")).RowLabel(func(h kube.HPAItem) string {
 			return fmt.Sprintf("%s/%s, %s", h.Namespace, h.Name, h.Target)
-		}).RoundRows().Sort(a.hpaSort).Select(a.hpaSel).CellMenu(func(m *ui.Menu, h kube.HPAItem, _ int) {
+		}).RoundRows().Sort(a.tables.hpas.sort).Select(a.tables.hpas.sel).CellMenu(func(m *ui.Menu, h kube.HPAItem, _ int) {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name, h.RawJSON) })
 			m.Separator()
 			a.copyNameMenuItem(m, "HPA", h.Name)
@@ -257,7 +257,7 @@ func (a *App) hpasView() {
 			m.Separator()
 			m.Item(a.t("common.delete")).Danger().OnClick(func() { a.confirmDeleteResourceWithVersion("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.hpaSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.hpas.sel)
 	}, func() {
 		a.emptyStateView(iconHPAs, a.t("sec.hpas"), a.t("empty.hpas"), true, a.t("common.refresh"), a.Refresh)
 	})
@@ -291,7 +291,7 @@ func (a *App) pdbsView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.PDBItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.pdbSort.Get()
+		ord := a.tables.pdbs.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.PDBs, idx, ord), func() []kube.PDBItem {
 			out := make([]kube.PDBItem, 0, len(sn.PDBs))
 			for _, p := range sn.PDBs {
@@ -328,7 +328,7 @@ func (a *App) pdbsView() {
 		func() int { return len(a.snapshot.Get().PDBs) },
 	)
 
-	ui.Watch(a.pdbSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.pdbs.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -375,7 +375,7 @@ func (a *App) pdbsView() {
 			}
 		}).Label(a.t("sec.pdbs")).RowLabel(func(p kube.PDBItem) string {
 			return fmt.Sprintf("%s/%s, allowed %d", p.Namespace, p.Name, p.AllowedDisruptions)
-		}).RoundRows().Sort(a.pdbSort).Select(a.pdbSel).CellMenu(func(m *ui.Menu, p kube.PDBItem, _ int) {
+		}).RoundRows().Sort(a.tables.pdbs.sort).Select(a.tables.pdbs.sel).CellMenu(func(m *ui.Menu, p kube.PDBItem, _ int) {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("policy/v1", "PodDisruptionBudget", p.Namespace, p.Name, p.RawJSON) })
 			m.Separator()
 			a.copyNameMenuItem(m, "PDB", p.Name)
@@ -384,7 +384,7 @@ func (a *App) pdbsView() {
 			m.Separator()
 			m.Item(a.t("common.delete")).Danger().OnClick(func() { a.confirmDeleteResourceWithVersion("policy/v1", "PodDisruptionBudget", p.Namespace, p.Name) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.pdbSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.pdbs.sel)
 	}, func() {
 		a.emptyStateView(iconPDBs, a.t("sec.pdbs"), a.t("empty.pdbs"), true, a.t("common.refresh"), a.Refresh)
 	})
@@ -405,7 +405,7 @@ func (a *App) pvsView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.PVItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.pvSort.Get()
+		ord := a.tables.pvs.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.PVs, idx, ord), func() []kube.PVItem {
 			out := make([]kube.PVItem, 0, len(sn.PVs))
 			for _, pv := range sn.PVs {
@@ -444,7 +444,7 @@ func (a *App) pvsView() {
 		func() int { return len(a.snapshot.Get().PVs) },
 	)
 
-	ui.Watch(a.pvSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.pvs.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -484,7 +484,7 @@ func (a *App) pvsView() {
 			}
 		}).Label(a.t("sec.pvs")).RowLabel(func(pv kube.PVItem) string {
 			return fmt.Sprintf("%s, %s, %s", pv.Name, pv.Status, pv.Capacity)
-		}).RoundRows().Sort(a.pvSort).Select(a.pvSel).CellMenu(func(m *ui.Menu, pv kube.PVItem, _ int) {
+		}).RoundRows().Sort(a.tables.pvs.sort).Select(a.tables.pvs.sel).CellMenu(func(m *ui.Menu, pv kube.PVItem, _ int) {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("v1", "PersistentVolume", "", pv.Name, pv.RawJSON) })
 			m.Separator()
 			a.copyNameMenuItem(m, "PersistentVolume", pv.Name)
@@ -493,7 +493,7 @@ func (a *App) pvsView() {
 			m.Separator()
 			m.Item(a.t("common.delete")).Danger().OnClick(func() { a.confirmDeleteResourceWithVersion("v1", "PersistentVolume", "", pv.Name) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.pvSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.pvs.sel)
 	}, func() {
 		a.emptyStateView(iconPVs, a.t("sec.pvs"), a.t("empty.pvs"), true, a.t("common.refresh"), a.Refresh)
 	})
@@ -513,7 +513,7 @@ func (a *App) storageClassesView() {
 	itemsFn := memoViewItems(func() (resourceViewKey, func() []kube.StorageClassItem) {
 		sn := a.snapshot.Get()
 		idx := a.filterIndex(sn)
-		ord := a.scSort.Get()
+		ord := a.tables.storageClasses.sort.Get()
 		return makeResourceViewKey(sn, sn.Gens.StorageClasses, idx, ord), func() []kube.StorageClassItem {
 			out := make([]kube.StorageClassItem, 0, len(sn.StorageClasses))
 			for _, sc := range sn.StorageClasses {
@@ -562,7 +562,7 @@ func (a *App) storageClassesView() {
 		func() int { return len(a.snapshot.Get().StorageClasses) },
 	)
 
-	ui.Watch(a.scSel.Get, func(sel, _ string) {
+	ui.Watch(a.tables.storageClasses.sel.Get, func(sel, _ string) {
 		if sel == "" {
 			return
 		}
@@ -608,7 +608,7 @@ func (a *App) storageClassesView() {
 			}
 		}).Label(a.t("sec.storageclasses")).RowLabel(func(sc kube.StorageClassItem) string {
 			return fmt.Sprintf("%s, %s", sc.Name, sc.Provisioner)
-		}).RoundRows().Sort(a.scSort).Select(a.scSel).CellMenu(func(m *ui.Menu, sc kube.StorageClassItem, _ int) {
+		}).RoundRows().Sort(a.tables.storageClasses.sort).Select(a.tables.storageClasses.sel).CellMenu(func(m *ui.Menu, sc kube.StorageClassItem, _ int) {
 			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("storage.k8s.io/v1", "StorageClass", "", sc.Name, sc.RawJSON) })
 			m.Separator()
 			a.copyNameMenuItem(m, "StorageClass", sc.Name)
@@ -617,7 +617,7 @@ func (a *App) storageClassesView() {
 			m.Separator()
 			m.Item(a.t("common.delete")).Danger().OnClick(func() { a.confirmDeleteResourceWithVersion("storage.k8s.io/v1", "StorageClass", "", sc.Name) })
 		}).Style(s.Width(s.Fill), s.Grow(1))
-		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.scSel)
+		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.storageClasses.sel)
 	}, func() {
 		a.emptyStateView(iconStorageClasses, a.t("sec.storageclasses"), a.t("empty.storageclasses"), true, a.t("common.refresh"), a.Refresh)
 	})

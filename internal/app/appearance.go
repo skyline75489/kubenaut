@@ -136,12 +136,8 @@ func (a *App) applyActiveTheme() {
 	}
 	a.syncEditorThemesOnly(effectiveDark)
 
-	a.execMu.Lock()
-	execTerm := a.execTerm
-	a.execMu.Unlock()
-	a.logTermMu.Lock()
-	logTerm := a.logTerm
-	a.logTermMu.Unlock()
+	execTerm := a.exec.currentTerm()
+	logTerm := a.logs.currentTerm()
 	if execTerm != nil || logTerm != nil {
 		termLight, termDark := bundle.lightTerm, bundle.darkTerm
 		switch mode {

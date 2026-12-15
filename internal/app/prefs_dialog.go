@@ -481,7 +481,7 @@ func (a *App) prefsClusterTab() {
 	ui.Column().Style(stPanelCard).Children(func() {
 		ui.Text(a.t("prefs.syncPFHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 		ui.Checkbox(a.autoRefresh, a.t("prefs.watchOnStartup"))
-		ui.Checkbox(a.pfModalAutoOpen, a.t("prefs.autoOpenPF"))
+		ui.Checkbox(a.pf.modalAutoOpen, a.t("prefs.autoOpenPF"))
 	})
 
 	// Pod Logs defaults
@@ -494,11 +494,11 @@ func (a *App) prefsClusterTab() {
 				tailLbl = ui.Text(a.t("prefs.tailLinesLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				tailSub = ui.Text(a.t("prefs.tailLinesSub")).Style(stSmallMute)
 			})
-			ui.Select(a.podTail, validTailOptions).LabelledBy(tailLbl).DescribedBy(tailSub).Style(s.Width(100), s.NoShrink(true))
+			ui.Select(a.logs.tail, validTailOptions).LabelledBy(tailLbl).DescribedBy(tailSub).Style(s.Width(100), s.NoShrink(true))
 		})
 
-		ui.Checkbox(a.podTimestamps, a.t("prefs.logTimestamps"))
-		ui.Checkbox(a.podFollow, a.t("prefs.logFollow"))
+		ui.Checkbox(a.logs.timestamps, a.t("prefs.logTimestamps"))
+		ui.Checkbox(a.logs.follow, a.t("prefs.logFollow"))
 	})
 }
 
@@ -603,7 +603,7 @@ func (a *App) prefsEditorTab() {
 				shLbl = ui.Text(a.t("prefs.shellProfileLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				shSub = ui.Text(a.t("prefs.shellProfileSub")).Style(stSmallMute)
 			})
-			ui.Select(a.execShell, validShellOptions).LabelledBy(shLbl).DescribedBy(shSub).Style(s.Width(170), s.NoShrink(true))
+			ui.Select(a.exec.shell, validShellOptions).LabelledBy(shLbl).DescribedBy(shSub).Style(s.Width(170), s.NoShrink(true))
 		})
 
 		ui.Divider()

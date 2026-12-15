@@ -188,7 +188,7 @@ func TestGenerateReadmeScreenshots(t *testing.T) {
 		a.contextsList.Set(&ctxs)
 		a.snapshot.Set(snap)
 		a.helmReleases.Set(&rels)
-		a.portForwards.Set(&pfs)
+		a.pf.items.Set(&pfs)
 		return a
 	}
 
@@ -214,7 +214,7 @@ func TestGenerateReadmeScreenshots(t *testing.T) {
 	{
 		a := makeApp("github", 2)
 		a.section.Set(sectionPods)
-		a.podSel.Set("production/api-gateway-7c9f8b4d6-x4k2m")
+		a.tables.pods.sel.Set("production/api-gateway-7c9f8b4d6-x4k2m")
 		tt := ui.NewTesterWith(a.View, 1320, 850, ui.TesterOptions{Dark: true, Now: now})
 		tt.SetScale(1.5)
 		tt.SetTitleBar(ui.TitleBar{Height: EmbeddedTitleBarHeight})
@@ -239,7 +239,7 @@ func TestGenerateReadmeScreenshots(t *testing.T) {
 	{
 		a := makeApp("github", 1)
 		a.section.Set(sectionHelmReleases)
-		a.helmSel.Set("production/api-gateway")
+		a.tables.helmReleases.sel.Set("production/api-gateway")
 		tt := ui.NewTesterWith(a.View, 1320, 850, ui.TesterOptions{Dark: false, Now: now})
 		tt.SetScale(1.5)
 		tt.SetTitleBar(ui.TitleBar{Height: EmbeddedTitleBarHeight})

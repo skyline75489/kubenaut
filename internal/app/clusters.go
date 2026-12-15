@@ -61,7 +61,7 @@ func (a *App) hasClusterOrMockData() bool {
 	if a.hasClient.Get() {
 		return true
 	}
-	if len(*a.helmReleases.Get()) > 0 || len(*a.portForwards.Get()) > 0 {
+	if len(*a.helmReleases.Get()) > 0 || len(*a.pf.items.Get()) > 0 {
 		return true
 	}
 	return snapshotHasAnyData(a.snapshot.Get())
@@ -94,9 +94,7 @@ func (a *App) SwitchToContext(ctxName string) {
 		a.helm = helm.NewClient(a.client.KubeconfigEnvValue(), ctxName)
 	}
 	a.helm.SetRestConfigProvider(a.client.RestConfig)
-	if a.pfManager != nil {
-		a.pfManager.StopAll()
-	}
+	a.pf.stopAll()
 
 	// Clear old cluster resources immediately so data from the previous cluster never lingers.
 	emptySnap := &kube.ClusterSnapshot{Namespaces: []string{allNamespacesCanonical}}
@@ -159,9 +157,7 @@ func (a *App) reloadKubeconfigSources(extraPaths []string, preferredCtx string, 
 	a.cancelPendingRefresh()
 	a.stopLogStream()
 	a.stopPodExecSession()
-	if a.pfManager != nil {
-		a.pfManager.StopAll()
-	}
+	a.pf.stopAll()
 
 	a.client = newClient
 	activeCtx, _ := newClient.ActiveContext()
@@ -436,7 +432,7 @@ func (a *App) contextSwitcherView() {
 		if !a.hasClient.Get() || a.snapshot.Get().Err != "" {
 			return s.Palette.Danger
 		}
-		if a.clusterSwitching.Get() || a.watchConnecting.Get() {
+		if a.clusterSwitching.Get() || a.watch.connecting.Get() {
 			return s.Palette.Warning
 		}
 		return s.Palette.Success
@@ -846,9 +842,7 @@ func (a *App) Refresh() {
 			return
 		}
 
-		a.watchMu.Lock()
-		hub := a.watchHub
-		a.watchMu.Unlock()
+		hub := a.watch.currentHub()
 		if hub != nil {
 			hub.SyncSnapshot(snap)
 		}
@@ -862,7 +856,7 @@ func (a *App) Refresh() {
 			}
 			a.clusterSwitching.Set(false)
 			a.loading.Set(false)
-			if curCRD := a.activeCRD.Peek(); curCRD != nil && a.section.Peek() == sectionCRDs {
+			if curCRD := a.crd.active.Peek(); curCRD != nil && a.section.Peek() == sectionCRDs {
 				a.loadCRDInstances(*curCRD)
 			}
 		})

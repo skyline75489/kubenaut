@@ -4,28 +4,76 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
 	"github.com/skyline75489/kubenaut/internal/kube"
 )
 
+type podLogState struct {
+	container  *ui.Signal[string]
+	tail       *ui.Signal[string]
+	prev       *ui.Signal[bool]
+	timestamps *ui.Signal[bool]
+	follow     *ui.Signal[bool]
+	streamLive *ui.Signal[bool]
+	loading    *ui.Signal[bool]
+	loaded     string
+	text       *ui.Signal[string]
+	find       *ui.Signal[string]
+	findStatus *ui.Signal[terminal.SearchStatus]
+	findEl     ui.Element
+
+	termMu       sync.Mutex
+	term         *terminal.Terminal
+	termConn     *readOnlyLogConn
+	termID       *ui.Signal[int]
+	streamMu     sync.Mutex
+	streamCancel context.CancelFunc
+	streamSeq    uint64
+}
+
+func newPodLogState() podLogState {
+	return podLogState{
+		container:  ui.NewSignal(""),
+		tail:       ui.NewSignal("200"),
+		prev:       ui.NewSignal(false),
+		timestamps: ui.NewSignal(false),
+		follow:     ui.NewSignal(false),
+		streamLive: ui.NewSignal(false),
+		loading:    ui.NewSignal(false),
+		text:       ui.NewSignal(""),
+		find:       ui.NewSignal(""),
+		findStatus: ui.NewSignal(terminal.SearchStatus{}),
+		termID:     ui.NewSignal(0),
+	}
+}
+
+func (l *podLogState) currentTerm() *terminal.Terminal {
+	l.termMu.Lock()
+	defer l.termMu.Unlock()
+	return l.term
+}
+
 func (a *App) stopLogStream() {
-	a.logStreamMu.Lock()
-	cancel := a.logStreamCancel
-	a.logStreamCancel = nil
-	a.logStreamSeq++
-	stopSeq := a.logStreamSeq
-	a.logStreamMu.Unlock()
+	a.logs.streamMu.Lock()
+	cancel := a.logs.streamCancel
+	a.logs.streamCancel = nil
+	a.logs.streamSeq++
+	stopSeq := a.logs.streamSeq
+	a.logs.streamMu.Unlock()
 
 	if cancel != nil {
 		cancel()
 		a.postUI(func() {
-			a.logStreamMu.Lock()
-			same := a.logStreamSeq == stopSeq
-			a.logStreamMu.Unlock()
+			a.logs.streamMu.Lock()
+			same := a.logs.streamSeq == stopSeq
+			a.logs.streamMu.Unlock()
 			if same {
-				a.podStreamLive.Set(false)
-				a.podLogsLoading.Set(false)
+				a.logs.streamLive.Set(false)
+				a.logs.loading.Set(false)
 			}
 		})
 	}
@@ -40,38 +88,38 @@ func (a *App) loadPodLogs() {
 	if !ins.Open || ins.Kind != "Pod" {
 		return
 	}
-	container := a.podContainer.Peek()
-	tail, err := strconv.Atoi(a.podTail.Peek())
+	container := a.logs.container.Peek()
+	tail, err := strconv.Atoi(a.logs.tail.Peek())
 	if err != nil || tail <= 0 {
 		tail = 200
 	}
-	prev := a.podPrevLogs.Peek()
-	timestamps := a.podTimestamps.Peek()
-	follow := a.podFollow.Peek() && !prev
+	prev := a.logs.prev.Peek()
+	timestamps := a.logs.timestamps.Peek()
+	follow := a.logs.follow.Peek() && !prev
 
-	a.logStreamMu.Lock()
-	a.logStreamSeq++
-	seq := a.logStreamSeq
+	a.logs.streamMu.Lock()
+	a.logs.streamSeq++
+	seq := a.logs.streamSeq
 	var streamCtx context.Context
 	if follow {
 		var cancel context.CancelFunc
 		streamCtx, cancel = context.WithCancel(context.Background())
-		a.logStreamCancel = cancel
+		a.logs.streamCancel = cancel
 	}
-	a.logStreamMu.Unlock()
+	a.logs.streamMu.Unlock()
 
 	gen := a.contextGen.Load()
 	client := a.client
 	isCurrentSeq := func() bool {
-		a.logStreamMu.Lock()
-		defer a.logStreamMu.Unlock()
-		return a.logStreamSeq == seq && a.contextGen.Load() == gen
+		a.logs.streamMu.Lock()
+		defer a.logs.streamMu.Unlock()
+		return a.logs.streamSeq == seq && a.contextGen.Load() == gen
 	}
 
 	if follow {
-		a.podLogs.Set("")
-		a.podLogsLoading.Set(true)
-		a.podStreamLive.Set(true)
+		a.logs.text.Set("")
+		a.logs.loading.Set(true)
+		a.logs.streamLive.Set(true)
 		go func() {
 			logTerm := a.resetLogTerminal()
 			if !isCurrentSeq() {
@@ -94,7 +142,7 @@ func (a *App) loadPodLogs() {
 						firstChunk = false
 						a.postUI(func() {
 							if isCurrentSeq() {
-								a.podLogsLoading.Set(false)
+								a.logs.loading.Set(false)
 							}
 						})
 					}
@@ -106,11 +154,11 @@ func (a *App) loadPodLogs() {
 					}
 					if firstChunk {
 						firstChunk = false
-						a.podLogsLoading.Set(false)
-						a.podLogs.Set(kube.AppendRollingLog("", chunk, kube.MaxStreamingLogBytes))
+						a.logs.loading.Set(false)
+						a.logs.text.Set(kube.AppendRollingLog("", chunk, kube.MaxStreamingLogBytes))
 						return
 					}
-					a.podLogs.Set(kube.AppendRollingLog(a.podLogs.Peek(), chunk, kube.MaxStreamingLogBytes))
+					a.logs.text.Set(kube.AppendRollingLog(a.logs.text.Peek(), chunk, kube.MaxStreamingLogBytes))
 				})
 			})
 			if logTerm != nil && isCurrentSeq() {
@@ -128,17 +176,17 @@ func (a *App) loadPodLogs() {
 				if !isCurrentSeq() {
 					return
 				}
-				a.podLogsLoading.Set(false)
-				a.podStreamLive.Set(false)
+				a.logs.loading.Set(false)
+				a.logs.streamLive.Set(false)
 				if logTerm == nil {
 					if err != nil {
 						if firstChunk {
-							a.podLogs.Set("Error streaming logs: " + err.Error())
+							a.logs.text.Set("Error streaming logs: " + err.Error())
 						} else {
-							a.podLogs.Set(kube.AppendRollingLog(a.podLogs.Peek(), "\n[stream ended: "+err.Error()+"]\n", kube.MaxStreamingLogBytes))
+							a.logs.text.Set(kube.AppendRollingLog(a.logs.text.Peek(), "\n[stream ended: "+err.Error()+"]\n", kube.MaxStreamingLogBytes))
 						}
 					} else if firstChunk {
-						a.podLogs.Set("(no log output)")
+						a.logs.text.Set("(no log output)")
 					}
 				}
 			})
@@ -146,8 +194,8 @@ func (a *App) loadPodLogs() {
 		return
 	}
 
-	a.podLogs.Set("")
-	a.podLogsLoading.Set(true)
+	a.logs.text.Set("")
+	a.logs.loading.Set(true)
 	go func() {
 		logTerm := a.resetLogTerminal()
 		if !isCurrentSeq() {
@@ -173,15 +221,15 @@ func (a *App) loadPodLogs() {
 			logTerm.Feed(normalizeLogChunkForVT([]byte(text), &prevCR))
 			a.postUI(func() {
 				if isCurrentSeq() {
-					a.podLogsLoading.Set(false)
+					a.logs.loading.Set(false)
 				}
 			})
 			return
 		}
 		a.postUI(func() {
 			if isCurrentSeq() {
-				a.podLogsLoading.Set(false)
-				a.podLogs.Set(text)
+				a.logs.loading.Set(false)
+				a.logs.text.Set(text)
 			}
 		})
 	}()
