@@ -47,9 +47,10 @@ type Client struct {
 	bearerToken  string
 	basicUser    string
 	basicPass    string
+	execMu       sync.Mutex
 	execCfg      *execPluginConfig
-	cachedTok     string
-	cachedExp     time.Time
+	cachedTok    string
+	cachedExp    time.Time
 	metricsAPIVer string
 
 	merged kubeConfigYAML
@@ -503,6 +504,26 @@ func (c *Client) RestConfig() (*rest.Config, error) {
 		cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides).ClientConfig()
 		if err == nil && cfg != nil {
 			cfg.Timeout = 0
+			c.mu.RLock()
+			hasExec := c.execCfg != nil && c.execCfg.Command != ""
+			c.mu.RUnlock()
+			if cfg.ExecProvider != nil && hasExec {
+				// Route exec credential plugins through Client.resolveBearerToken so they
+				// run with CREATE_NO_WINDOW on Windows and share the coalesced token cache.
+				cfg.ExecProvider = nil
+				cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper {
+					return roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+						if req.Header.Get("Authorization") == "" {
+							if tok := c.resolveBearerToken(req.Context()); tok != "" {
+								clone := req.Clone(req.Context())
+								clone.Header.Set("Authorization", "Bearer "+tok)
+								return rt.RoundTrip(clone)
+							}
+						}
+						return rt.RoundTrip(req)
+					})
+				})
+			}
 			return cfg, nil
 		}
 	}
@@ -518,7 +539,33 @@ func (c *Client) RestConfig() (*rest.Config, error) {
 	}, nil
 }
 
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func (c *Client) resolveBearerToken(ctx context.Context) string {
+	c.mu.RLock()
+	if c.bearerToken != "" {
+		tok := c.bearerToken
+		c.mu.RUnlock()
+		return tok
+	}
+	if c.execCfg == nil || c.execCfg.Command == "" {
+		c.mu.RUnlock()
+		return ""
+	}
+	if c.cachedTok != "" && (c.cachedExp.IsZero() || time.Now().Add(30*time.Second).Before(c.cachedExp)) {
+		tok := c.cachedTok
+		c.mu.RUnlock()
+		return tok
+	}
+	c.mu.RUnlock()
+
+	// Serialize exec credential plugin invocations so concurrent startup LIST/WATCH
+	// requests don't spawn dozens of duplicate kubelogin/aws-iam processes.
+	c.execMu.Lock()
+	defer c.execMu.Unlock()
+
 	c.mu.RLock()
 	if c.bearerToken != "" {
 		tok := c.bearerToken
@@ -538,6 +585,7 @@ func (c *Client) resolveBearerToken(ctx context.Context) string {
 	c.mu.RUnlock()
 
 	cmd := exec.CommandContext(ctx, execCfg.Command, execCfg.Args...)
+	configureExecCmd(cmd)
 	cmd.Env = os.Environ()
 	for _, ev := range execCfg.Env {
 		cmd.Env = append(cmd.Env, ev.Name+"="+ev.Value)
@@ -557,8 +605,11 @@ func (c *Client) resolveBearerToken(ctx context.Context) string {
 	}
 
 	c.mu.Lock()
-	c.cachedTok = cred.Status.Token
-	c.cachedExp = cred.Status.ExpirationTimestamp
+	// Guard against context switch while exec plugin was running.
+	if c.execCfg == execCfg {
+		c.cachedTok = cred.Status.Token
+		c.cachedExp = cred.Status.ExpirationTimestamp
+	}
 	c.mu.Unlock()
 	return cred.Status.Token
 }
