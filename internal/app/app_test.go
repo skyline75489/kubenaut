@@ -3204,6 +3204,9 @@ func TestClusterUnreachableViewReplacesClusterSections(t *testing.T) {
 		t.Fatalf("expected active server to be shown")
 	}
 	assertNoBrokenFormat()
+	if tester.HasExactText("0") {
+		t.Fatalf("expected sidebar count badges hidden while cluster is unreachable")
+	}
 
 	// Overview content is hidden when cluster is unreachable (EN).
 	a.section.Set(sectionOverview)

@@ -3,14 +3,18 @@ package app
 import (
 	"context"
 	"time"
+
+	"github.com/skyline75489/kubenaut/internal/kube"
 )
 
 func (a *App) refreshMetricsAsync() {
-	if a.client == nil {
+	a.refreshMetricsAsyncFor(a.contextGen.Load(), a.client)
+}
+
+func (a *App) refreshMetricsAsyncFor(gen uint64, client *kube.Client) {
+	if client == nil {
 		return
 	}
-	gen := a.contextGen.Load()
-	client := a.client
 	a.metricsMu.Lock()
 	if a.metricsFetching && a.metricsFetchingGen == gen {
 		a.metricsMu.Unlock()
@@ -47,8 +51,8 @@ func (a *App) refreshMetricsAsync() {
 // runMetricsPoller refreshes CPU/Memory metrics every 15s only when live watch is
 // enabled, metrics-server is supported, and the user is on a metrics-consuming view
 // (Overview, Nodes, or Pods), avoiding any background overhead on large clusters.
-func (a *App) runMetricsPoller(ctx context.Context, gen uint64) {
-	a.refreshMetricsAsync()
+func (a *App) runMetricsPoller(ctx context.Context, gen uint64, client *kube.Client) {
+	a.refreshMetricsAsyncFor(gen, client)
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -66,7 +70,7 @@ func (a *App) runMetricsPoller(ctx context.Context, gen uint64) {
 			if sec != sectionOverview && sec != sectionNodes && sec != sectionPods {
 				continue
 			}
-			a.refreshMetricsAsync()
+			a.refreshMetricsAsyncFor(gen, client)
 		}
 	}
 }

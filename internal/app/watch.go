@@ -36,6 +36,7 @@ func (a *App) startWatchers() {
 
 	gen := a.contextGen.Load()
 	client := a.client
+	helmClient := a.helm
 	ctx, cancel := context.WithCancel(context.Background())
 	var hub *kube.WatchHub
 	hub = kube.NewWatchHub(
@@ -77,7 +78,7 @@ func (a *App) startWatchers() {
 			if a.contextGen.Load() != gen || a.watch.currentHub() != hub {
 				return
 			}
-			a.refreshHelmAsync()
+			a.refreshHelmAsyncFor(gen, helmClient)
 		},
 	)
 
@@ -99,7 +100,7 @@ func (a *App) startWatchers() {
 		}
 	})
 	a.safeGo("watch-hub", func() { hub.Run(ctx) })
-	a.safeGo("metrics-poller", func() { a.runMetricsPoller(ctx, gen) })
+	a.safeGo("metrics-poller", func() { a.runMetricsPoller(ctx, gen, client) })
 }
 
 // StartAutoRefreshFallback starts the low-frequency safety poll used only when
@@ -110,7 +111,11 @@ func (a *App) StartAutoRefreshFallback() {
 		defer ticker.Stop()
 		for range ticker.C {
 			if a.AutoRefreshEnabled() && a.ActiveWatchesCount() == 0 {
-				a.Refresh()
+				a.postUI(func() {
+					if a.AutoRefreshEnabled() && a.ActiveWatchesCount() == 0 {
+						a.Refresh()
+					}
+				})
 			}
 		}
 	})

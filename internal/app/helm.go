@@ -78,11 +78,16 @@ func newHelmUIState() helmUIState {
 }
 
 func (a *App) refreshHelmAsync() {
-	if a.helm == nil || a.client == nil {
+	if a.client == nil || a.helm == nil {
 		return
 	}
-	gen := a.contextGen.Load()
-	hc := a.helm
+	a.refreshHelmAsyncFor(a.contextGen.Load(), a.helm)
+}
+
+func (a *App) refreshHelmAsyncFor(gen uint64, hc *helm.Client) {
+	if hc == nil {
+		return
+	}
 	a.helmUI.refreshMu.Lock()
 	if a.helmUI.fetching && a.helmUI.fetchingGen == gen {
 		a.helmUI.refreshMu.Unlock()
@@ -126,13 +131,14 @@ func (a *App) reloadHelmRepos() {
 	if a.helm == nil {
 		return
 	}
+	hc := a.helm
 	repoFilter := a.helmUI.repoFilter.Peek()
 	if isAllRepos(repoFilter) {
 		repoFilter = allReposCanonical
 	}
 	query := a.helmUI.chartQuery.Peek()
 	a.safeGo("helm-repos", func() {
-		repos, charts, err := a.helm.ListReposAndSearchCharts(repoFilter, query, 400)
+		repos, charts, err := hc.ListReposAndSearchCharts(repoFilter, query, 400)
 		a.postUI(func() {
 			if err != nil {
 				a.helmUI.repoErr.Set(err.Error())

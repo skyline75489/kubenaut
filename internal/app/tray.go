@@ -179,7 +179,7 @@ func (a *App) buildTrayMenu() *mygo.Menu {
 		&mygo.MenuItem{
 			Label: a.t("tray.refresh"),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.Refresh()
+				a.postUI(func() { a.Refresh() })
 			},
 		},
 		&mygo.MenuItem{
