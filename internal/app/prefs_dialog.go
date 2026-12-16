@@ -504,20 +504,24 @@ func (a *App) prefsClusterTab() {
 		ui.Text(a.t("prefs.safetyHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 		ui.Text(a.t("prefs.safetySub")).Style(stSmallMute)
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Checkbox(a.readOnly, a.t("prefs.readOnly"))
-			ui.Text(a.t("prefs.readOnlySub")).Style(stSmallMute)
-		})
+		// Read-only mode: checkbox, then its description stacked beneath it
+		// (mirrors General -> Minimize to Tray). Never a long description
+		// beside a checkbox in a centered row, which wraps awkwardly.
+		roCb := ui.Checkbox(a.readOnly, a.t("prefs.readOnly"))
+		roSub := ui.Text(a.t("prefs.readOnlySub")).Style(stSmallMute, s.Padding(0, 0, 0, 24))
+		roCb.DescribedBy(roSub)
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(a.t("prefs.protectedContexts")).Style(s.FontSize(13), s.FontWeight(s.Medium))
-				ui.Text(a.t("prefs.protectedContextsSub")).Style(stSmallMute)
-			})
-			ui.TextInput(a.protectedContexts).
-				Placeholder(`prod, *-cluster`).
-				Style(s.Width(s.Fill))
-		})
+		// Protected contexts: label + description stacked, then a full-width
+		// input on its own row. Never a s.Width(s.Fill) input inside a Row
+		// that also holds a s.Grow(1) column: that combination triggers a
+		// circular width measurement in mygo's layout that collapses the
+		// whole scrollable tab content into a single-character column.
+		protLbl := ui.Text(a.t("prefs.protectedContexts")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+		protSub := ui.Text(a.t("prefs.protectedContextsSub")).Style(stSmallMute)
+		ui.TextInput(a.protectedContexts).
+			Placeholder(`prod, *-cluster`).
+			LabelledBy(protLbl).DescribedBy(protSub).
+			Style(s.Width(s.Fill), stMono)
 	})
 }
 
