@@ -89,8 +89,18 @@ func runApp() error {
 	kubeApp.SetInitialKubeconfigError(err)
 	kubeApp.BindPreferences(app.NewMyGoPrefStore())
 
+	// Register OS-level file open handler (e.g. share-sheet on mobile).
+	mygo.App.OnOpenFile(func(path string) { kubeApp.HandleOpenFile(path) })
+
 	mygo.App.WhenReady(func() {
 		kubeApp.SetHasWindow(true)
+
+		// Power lifecycle: suspend live updates when the app is backgrounded,
+		// resume when foregrounded. This prevents unnecessary CPU / battery use
+		// on mobile and respects the OS power model.
+		mygo.Power.OnSuspend(func() { kubeApp.SuspendLiveUpdates() })
+		mygo.Power.OnResume(func() { kubeApp.ResumeLiveUpdates() })
+
 		trafficY := (app.EmbeddedTitleBarHeight - 14) / 2 // 16px: vertically centers 14px macOS traffic lights
 		wa := mygo.Screen.PrimaryDisplay().WorkArea
 		bounds := app.InitialWindowBounds(wa.Width, wa.Height)

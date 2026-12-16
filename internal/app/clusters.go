@@ -319,6 +319,12 @@ func (a *App) OpenKubeconfigFileDialog() {
 			return
 		}
 		a.postUI(func() {
+			if isMobileOS() {
+				if err := a.ImportKubeconfigFiles(chosen); err != nil {
+					return
+				}
+				return
+			}
 			if err := a.AddKubeconfigFiles(chosen); err != nil {
 				// AddKubeconfigFiles already surfaced the failure via toast and kubeconfigErr.
 				return
@@ -375,6 +381,83 @@ func (a *App) kubeconfigImportDir() (string, error) {
 		return "", err
 	}
 	return target, nil
+}
+
+// ImportKubeconfigFiles validates and copies kubeconfig files into the app's
+// persistent kubeconfig directory before registering them. This is used on
+// mobile platforms where document-picker and Share-sheet paths are temporary
+// cache copies that the OS may reclaim.
+func (a *App) ImportKubeconfigFiles(paths []string) error {
+	return a.importKubeconfigFilesToDir("", paths)
+}
+
+func (a *App) importKubeconfigFilesToDir(dir string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	if dir == "" {
+		var err error
+		dir, err = a.kubeconfigImportDir()
+		if err != nil {
+			a.toast(a.tf("toast.kubeconfigFailed", err.Error()))
+			return err
+		}
+	} else if err := os.MkdirAll(dir, 0o700); err != nil {
+		a.toast(a.tf("toast.kubeconfigFailed", err.Error()))
+		return err
+	}
+
+	var copied []string
+	var firstErr error
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if _, err := kube.ValidateKubeconfigYAML(raw); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		dest := filepath.Join(dir, sanitizeConfigFilename(filepath.Base(p)))
+		if err := os.WriteFile(dest, raw, 0o600); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		copied = append(copied, dest)
+	}
+	if len(copied) == 0 {
+		if firstErr != nil {
+			a.toast(a.tf("toast.kubeconfigFailed", firstErr.Error()))
+		}
+		return firstErr
+	}
+	return a.AddKubeconfigFiles(copied)
+}
+
+// HandleOpenFile handles OS-level file-open / Android Share-sheet intents.
+func (a *App) HandleOpenFile(path string) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	a.postUI(func() {
+		if isMobileOS() {
+			_ = a.ImportKubeconfigFiles([]string{path})
+			return
+		}
+		_ = a.AddKubeconfigFiles([]string{path})
+	})
 }
 
 func (a *App) ImportKubeconfigYAML(name, rawYAML string) error {

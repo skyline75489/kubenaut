@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -241,6 +242,13 @@ func NewClientWithPaths(rawPaths []string) (*Client, error) {
 	return client, nil
 }
 
+func execPluginUnsupportedError(goos, command string) error {
+	if goos == "android" || goos == "ios" {
+		return fmt.Errorf("exec credential plugin %q is not supported on %s; use token or client-certificate authentication", command, goos)
+	}
+	return nil
+}
+
 // ValidateKubeconfigYAML checks that raw YAML is a usable kubeconfig containing at least one cluster.
 func ValidateKubeconfigYAML(raw []byte) ([]ContextInfo, error) {
 	if strings.TrimSpace(string(raw)) == "" {
@@ -459,6 +467,11 @@ func (c *Client) SwitchContext(targetCtx string) error {
 					return fmt.Errorf("load client cert: %w", err)
 				}
 				tlsCfg.Certificates = []tls.Certificate{cert}
+			}
+			if execCfg != nil && execCfg.Command != "" && token == "" && basicUser == "" && len(tlsCfg.Certificates) == 0 {
+				if err := execPluginUnsupportedError(runtime.GOOS, execCfg.Command); err != nil {
+					return err
+				}
 			}
 			break
 		}

@@ -25,5 +25,22 @@
     "minimumSystemVersion": "13.0",
     "dmgTitle": "Kubenaut",
     "formats": ["dmg"]
-  }
+  },
+  "android": {
+    "minSdk": 26,
+    "adaptiveIcon": {
+      "foreground": "assets/icon.png",
+      "background": "#0D1117"
+    },
+    "splash": "#F6F8FA",
+    "splashDark": "#0D1117",
+    "cleartextLocalhost": true
+  },
+  "fileAssociations": [
+    {
+      "ext": ["kubeconfig", "yaml", "yml", "conf"],
+      "name": "Kubernetes Config",
+      "mimeType": "application/x-yaml"
+    }
+  ]
 }

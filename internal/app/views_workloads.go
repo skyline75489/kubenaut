@@ -496,7 +496,9 @@ func (a *App) podsView() {
 					a.insp.tab.Set(podTabLogs)
 				})
 				openShellItem := m.Item(a.t("menu.openShell"))
-				if !p.CanExec() {
+				if !supportsInteractiveTerminal() {
+					openShellItem.Disabled(true).Tooltip(a.t("insp.shellUnsupportedPlatform"))
+				} else if !p.CanExec() {
 					st := p.Status
 					if st == "" {
 						st = "Unknown"

@@ -4,14 +4,13 @@ import (
 	"context"
 	"sync"
 
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/skyline75489/kubenaut/internal/kube"
 )
 
 type execState struct {
 	mu        sync.Mutex
-	term      *terminal.Terminal
+	term      *vtTerminal
 	conn      *kube.PodExecConn
 	sessionID *ui.Signal[int]
 	shell     *ui.Signal[string]
@@ -28,7 +27,7 @@ func newExecState() execState {
 	}
 }
 
-func (e *execState) currentTerm() *terminal.Terminal {
+func (e *execState) currentTerm() *vtTerminal {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.term
@@ -72,6 +71,9 @@ func (a *App) inspectedPodShellReason(ins *inspectorState, snap *kube.ClusterSna
 	if ins == nil || ins.Kind != "Pod" {
 		return ""
 	}
+	if !supportsInteractiveTerminal() {
+		return a.t("insp.shellUnsupportedPlatform")
+	}
 	p, ok := a.findPodItem(snap, ins.Namespace, ins.Name)
 	if !ok {
 		return ""
@@ -112,7 +114,7 @@ func (a *App) startPodExecSession() {
 	a.exec.status.Set("Connecting...")
 
 	a.safeGo("pod-exec", func() {
-		if err := terminal.Load(); err != nil {
+		if err := vtLoad(); err != nil {
 			a.postUI(func() {
 				a.exec.status.Set("Error")
 				a.exec.err.Set("Terminal initialization error: " + err.Error())
@@ -145,20 +147,8 @@ func (a *App) startPodExecSession() {
 		case 2:
 			termLight = bundle.darkTerm
 		}
-		term, err := terminal.New(terminal.Options{
-			Conn:      conn,
-			Theme:     termLight,
-			DarkTheme: termDark,
-			Font: terminal.Font{
-				Family: "SF Mono, Menlo, Cascadia Mono, Consolas, JetBrains Mono, monospace",
-				Size:   float32(a.termFontSize.Peek()),
-			},
-			Padding: terminal.Padding{X: 10, Y: 6},
-			OnCopy: func(_ string, by terminal.CopySource) {
-				if by != terminal.CopyProgram {
-					a.toast("Copied terminal selection")
-				}
-			},
+		term, err := vtNewExecTerminal(conn, termLight, termDark, float32(a.termFontSize.Peek()), func() {
+			a.toast("Copied terminal selection")
 		})
 		if err != nil {
 			// Best-effort cleanup of the half-initialized exec connection.

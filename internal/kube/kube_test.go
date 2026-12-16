@@ -1607,3 +1607,31 @@ func TestCloneForContextValidationErrorLeavesOriginalUntouched(t *testing.T) {
 		t.Fatalf("original transport/http client mutated on clone error")
 	}
 }
+
+// ExecPluginUnsupportedErrorOnMobile checks that execPluginUnsupportedError
+// returns the expected error on mobile OSes and nil on desktop OSes.
+func TestExecPluginUnsupportedErrorOnMobile(t *testing.T) {
+	tests := []struct {
+		goos    string
+		command string
+		wantErr bool
+	}{
+		{"android", "kubectl", true},
+		{"ios", "kubectl", true},
+		{"windows", "kubectl", false},
+		{"linux", "kubectl", false},
+		{"darwin", "kubectl", false},
+	}
+	for _, tt := range tests {
+		err := execPluginUnsupportedError(tt.goos, tt.command)
+		if tt.wantErr {
+			if err == nil {
+				t.Errorf("execPluginUnsupportedError(%q, %q) expected error, got nil", tt.goos, tt.command)
+			}
+		} else {
+			if err != nil {
+				t.Errorf("execPluginUnsupportedError(%q, %q) unexpected error: %v", tt.goos, tt.command, err)
+			}
+		}
+	}
+}

@@ -8,6 +8,7 @@
 *.app/
 /dist/
 /build/
+/.mygo/
 
 # Go test & coverage artifacts
 *.test

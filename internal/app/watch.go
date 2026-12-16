@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -14,6 +15,7 @@ type watchState struct {
 	cancel     context.CancelFunc
 	hub        *kube.WatchHub
 	connecting *ui.Signal[bool]
+	suspended  atomic.Bool
 }
 
 func newWatchState() watchState {
@@ -136,6 +138,35 @@ func (a *App) stopWatchers() {
 			}
 		})
 	}
+}
+
+// SuspendLiveUpdates pauses live watch streams and pending refreshes when the
+// app is backgrounded or the system sleeps, preserving the user's autoRefresh
+// preference so ResumeLiveUpdates can restore it cleanly.
+func (a *App) SuspendLiveUpdates() {
+	if !a.watch.suspended.CompareAndSwap(false, true) {
+		return
+	}
+	a.stopWatchers()
+	a.cancelPendingRefresh()
+}
+
+// ResumeLiveUpdates re-arms live watch streams (or triggers a refresh when live
+// watch is paused) after returning from suspend/background.
+func (a *App) ResumeLiveUpdates() {
+	if !a.watch.suspended.CompareAndSwap(true, false) {
+		return
+	}
+	a.postUI(func() {
+		if a.client == nil || a.watch.suspended.Load() {
+			return
+		}
+		if a.autoRefresh.Peek() {
+			a.startWatchers()
+		} else {
+			a.Refresh()
+		}
+	})
 }
 
 func (a *App) syncWatchInspectedTarget(kind, ns, name string) {

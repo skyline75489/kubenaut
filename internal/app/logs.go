@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/skyline75489/kubenaut/internal/kube"
 )
@@ -23,11 +22,11 @@ type podLogState struct {
 	loaded     string
 	text       *ui.Signal[string]
 	find       *ui.Signal[string]
-	findStatus *ui.Signal[terminal.SearchStatus]
+	findStatus *ui.Signal[vtSearchStatus]
 	findEl     ui.Element
 
 	termMu       sync.Mutex
-	term         *terminal.Terminal
+	term         *vtTerminal
 	termConn     *readOnlyLogConn
 	termID       *ui.Signal[int]
 	streamMu     sync.Mutex
@@ -46,12 +45,12 @@ func newPodLogState() podLogState {
 		loading:    ui.NewSignal(false),
 		text:       ui.NewSignal(""),
 		find:       ui.NewSignal(""),
-		findStatus: ui.NewSignal(terminal.SearchStatus{}),
+		findStatus: ui.NewSignal(vtSearchStatus{}),
 		termID:     ui.NewSignal(0),
 	}
 }
 
-func (l *podLogState) currentTerm() *terminal.Terminal {
+func (l *podLogState) currentTerm() *vtTerminal {
 	l.termMu.Lock()
 	defer l.termMu.Unlock()
 	return l.term

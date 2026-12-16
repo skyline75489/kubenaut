@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -146,17 +145,9 @@ func (a *App) applyActiveTheme() {
 		case 2:
 			termLight = bundle.darkTerm
 		}
-		font := terminal.Font{
-			Family: "SF Mono, Menlo, Cascadia Mono, Consolas, JetBrains Mono, monospace",
-			Size:   float32(a.termFontSize.Peek()),
-		}
-		if execTerm != nil {
-			execTerm.SetTheme(termLight, termDark)
-			execTerm.SetFont(font)
-		}
-		if logTerm != nil {
-			logTerm.SetTheme(termLight, termDark)
-			logTerm.SetFont(font)
-		}
+		const termFamily = "SF Mono, Menlo, Cascadia Mono, Consolas, JetBrains Mono, monospace"
+		termSize := float32(a.termFontSize.Peek())
+		vtApplyAppearance(execTerm, termLight, termDark, termFamily, termSize)
+		vtApplyAppearance(logTerm, termLight, termDark, termFamily, termSize)
 	}
 }

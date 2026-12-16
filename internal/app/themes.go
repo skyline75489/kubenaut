@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 
-	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -373,35 +372,14 @@ func buildEditorTheme(uiTheme *ui.Theme, spec uiPaletteSpec) *editor.Theme {
 	return ct
 }
 
-func buildTerminalTheme(ghosttyName string, uiTheme *ui.Theme) *terminal.Theme {
-	if ghosttyName != "" {
-		if th, err := terminal.GhosttyTheme(ghosttyName); err == nil && th != nil {
-			// Blend terminal background cleanly with the window's editor background
-			th.Background = uiTheme.Background
-			return th
-		}
-	}
-	var base *terminal.Theme
-	if uiTheme.Dark {
-		base = terminal.DarkTheme()
-	} else {
-		base = terminal.LightTheme()
-	}
-	cp := *base
-	cp.Background = uiTheme.Background
-	cp.Foreground = uiTheme.Text
-	cp.Cursor = uiTheme.Accent
-	return &cp
-}
-
 type resolvedThemeBundle struct {
 	preset    ThemePreset
 	lightUI   *ui.Theme
 	darkUI    *ui.Theme
 	lightEd   *editor.Theme
 	darkEd    *editor.Theme
-	lightTerm *terminal.Theme
-	darkTerm  *terminal.Theme
+	lightTerm *vtTheme
+	darkTerm  *vtTheme
 }
 
 func resolveThemeBundle(presetID, accentID string, density int) resolvedThemeBundle {

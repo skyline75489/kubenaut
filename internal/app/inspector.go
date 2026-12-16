@@ -10,7 +10,6 @@ import (
 	"github.com/skyline75489/kubenaut/internal/helm"
 	"github.com/skyline75489/kubenaut/internal/kube"
 
-	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -907,7 +906,7 @@ func (a *App) kubeInspectorBody() {
 						term := a.exec.currentTerm()
 
 						if sid > 0 && term != nil {
-							terminal.View(term).
+							vtView(term).
 								Style(s.Width(s.Fill), s.Grow(1), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).
 								AutoFocus()
 							return
@@ -939,7 +938,7 @@ func (a *App) kubeInspectorBody() {
 								ui.DynamicOn(a.logs.termID.Get, func(lid int) {
 									logTerm := a.logs.currentTerm()
 									if lid > 0 && logTerm != nil {
-										terminal.View(logTerm).
+										vtView(logTerm).
 											Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 										return
 									}

@@ -175,14 +175,16 @@ func (a *App) prefsGeneralTab() {
 	})
 
 	// Window & System Tray lifecycle
-	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Text(a.t("prefs.windowTrayHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
-		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			minCb := ui.Checkbox(a.minimizeToTray, a.t("prefs.minimizeToTray"))
-			minSub := ui.Text(a.tf("prefs.minimizeToTraySub", brand.Name)).Style(stSmallMute, s.Padding(0, 0, 0, 24))
-			minCb.DescribedBy(minSub)
+	if supportsSystemTray() {
+		ui.Column().Style(stPanelCard).Children(func() {
+			ui.Text(a.t("prefs.windowTrayHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				minCb := ui.Checkbox(a.minimizeToTray, a.t("prefs.minimizeToTray"))
+				minSub := ui.Text(a.tf("prefs.minimizeToTraySub", brand.Name)).Style(stSmallMute, s.Padding(0, 0, 0, 24))
+				minCb.DescribedBy(minSub)
+			})
 		})
-	})
+	}
 
 	// Startup & Session restore
 	ui.Column().Style(stPanelCard).Children(func() {
@@ -539,47 +541,49 @@ func (a *App) prefsEditorTab() {
 	ui.Column().Style(stPanelCard, s.Gap(10)).Children(func() {
 		ui.Text(a.t("prefs.yamlEditorHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			var edLbl, edSub ui.Element
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				edLbl = ui.Text(a.t("prefs.yamlEditorLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
-				edSub = ui.Text(a.t("prefs.yamlEditorSub")).Style(stSmallMute)
-			})
-			ui.Select(a.externalEditorLabel, a.editorSelectOptions).
-				LabelledBy(edLbl).
-				DescribedBy(edSub).
-				Style(s.Width(190), s.Shrink(1)).
-				OnChange(func() {
-					a.externalEditor.Set(a.editorIDForLabel(a.externalEditorLabel.Peek()))
+		if supportsExternalEditors() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				var edLbl, edSub ui.Element
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					edLbl = ui.Text(a.t("prefs.yamlEditorLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+					edSub = ui.Text(a.t("prefs.yamlEditorSub")).Style(stSmallMute)
 				})
-			ui.Button(a.t("prefs.rescan")).Style(s.NoShrink(true)).OnClick(func() {
-				a.rescanExternalEditors()
-				detected := 0
-				for _, opt := range *a.detectedEditors.Peek() {
-					if opt.ID != "builtin" && opt.ID != "custom" {
-						detected++
+				ui.Select(a.externalEditorLabel, a.editorSelectOptions).
+					LabelledBy(edLbl).
+					DescribedBy(edSub).
+					Style(s.Width(190), s.Shrink(1)).
+					OnChange(func() {
+						a.externalEditor.Set(a.editorIDForLabel(a.externalEditorLabel.Peek()))
+					})
+				ui.Button(a.t("prefs.rescan")).Style(s.NoShrink(true)).OnClick(func() {
+					a.rescanExternalEditors()
+					detected := 0
+					for _, opt := range *a.detectedEditors.Peek() {
+						if opt.ID != "builtin" && opt.ID != "custom" {
+							detected++
+						}
 					}
-				}
-				a.toast(a.tf("toast.detectedEditors", detected))
+					a.toast(a.tf("toast.detectedEditors", detected))
+				})
 			})
-		})
 
-		ui.Show(func() bool { return a.externalEditor.Get() == "custom" }, func() {
-			ui.Field(a.t("prefs.customCmdLabel"), func() {
-				ui.TextInput(a.customEditorCmd).
-					Placeholder(`e.g. code --wait {file} or "C:\Program Files\Sublime Text\subl.exe" --wait`).
-					Style(s.Width(s.Fill), stMono)
+			ui.Show(func() bool { return a.externalEditor.Get() == "custom" }, func() {
+				ui.Field(a.t("prefs.customCmdLabel"), func() {
+					ui.TextInput(a.customEditorCmd).
+						Placeholder(`e.g. code --wait {file} or "C:\Program Files\Sublime Text\subl.exe" --wait`).
+						Style(s.Width(s.Fill), stMono)
+				})
 			})
-		})
 
-		ui.Text(func() string {
-			id := a.externalEditor.Get()
-			_ = a.detectedEditors.Get()
-			opt := a.findSelectedEditorOption(id)
-			return a.formatEditorPreviewLoc(opt, a.customEditorCmd.Get())
-		}).Style(stSmallMute, stMono, s.SingleLine(true)).TooltipTruncated()
+			ui.Text(func() string {
+				id := a.externalEditor.Get()
+				_ = a.detectedEditors.Get()
+				opt := a.findSelectedEditorOption(id)
+				return a.formatEditorPreviewLoc(opt, a.customEditorCmd.Get())
+			}).Style(stSmallMute, stMono, s.SingleLine(true)).TooltipTruncated()
 
-		ui.Divider()
+			ui.Divider()
+		}
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 			var efLbl, efSub ui.Element
@@ -618,31 +622,33 @@ func (a *App) prefsEditorTab() {
 	})
 
 	// Container Shell profile + Terminal font size
-	ui.Column().Style(stPanelCard, s.Gap(10)).Children(func() {
-		ui.Text(a.t("prefs.podShellHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			var shLbl, shSub ui.Element
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				shLbl = ui.Text(a.t("prefs.shellProfileLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
-				shSub = ui.Text(a.t("prefs.shellProfileSub")).Style(stSmallMute)
+	if supportsInteractiveTerminal() {
+		ui.Column().Style(stPanelCard, s.Gap(10)).Children(func() {
+			ui.Text(a.t("prefs.podShellHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+				var shLbl, shSub ui.Element
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					shLbl = ui.Text(a.t("prefs.shellProfileLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+					shSub = ui.Text(a.t("prefs.shellProfileSub")).Style(stSmallMute)
+				})
+				ui.Select(a.exec.shell, validShellOptions).LabelledBy(shLbl).DescribedBy(shSub).Style(s.Width(170), s.NoShrink(true))
 			})
-			ui.Select(a.exec.shell, validShellOptions).LabelledBy(shLbl).DescribedBy(shSub).Style(s.Width(170), s.NoShrink(true))
-		})
 
-		ui.Divider()
+			ui.Divider()
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			var tfLbl, tfSub ui.Element
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				tfLbl = ui.Text(a.t("prefs.termFontLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
-				tfSub = ui.Text(a.t("prefs.termFontSub")).Style(stSmallMute)
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+				var tfLbl, tfSub ui.Element
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					tfLbl = ui.Text(a.t("prefs.termFontLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+					tfSub = ui.Text(a.t("prefs.termFontSub")).Style(stSmallMute)
+				})
+				ui.Text(func() string {
+					return fmt.Sprintf("%.0f px", a.termFontSize.Get())
+				}).Style(stMono, stSmallMute, s.Width(52), s.TextAlign(s.End), s.NoShrink(true))
+				ui.Stepper(a.termFontSize, 10, 20, 1).LabelledBy(tfLbl).DescribedBy(tfSub)
 			})
-			ui.Text(func() string {
-				return fmt.Sprintf("%.0f px", a.termFontSize.Get())
-			}).Style(stMono, stSmallMute, s.Width(52), s.TextAlign(s.End), s.NoShrink(true))
-			ui.Stepper(a.termFontSize, 10, 20, 1).LabelledBy(tfLbl).DescribedBy(tfSub)
 		})
-	})
+	}
 }
 
 func (a *App) prefsAboutTab() {

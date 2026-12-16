@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -115,7 +114,7 @@ func isBlockedLogCSI(params []byte, final byte) bool {
 	return false
 }
 
-func (a *App) currentTerminalThemes() (*terminal.Theme, *terminal.Theme) {
+func (a *App) currentTerminalThemes() (*vtTheme, *vtTheme) {
 	bundle := resolveThemeBundle(a.themePreset.Peek(), a.accentColor.Peek(), a.uiDensity.Peek())
 	termLight, termDark := bundle.lightTerm, bundle.darkTerm
 	switch a.themeMode.Peek() {
@@ -144,53 +143,44 @@ func (a *App) closeLogTerminal() {
 		_ = term.Close()
 	}
 	a.logs.termID.Set(0)
-	a.logs.findStatus.Set(terminal.SearchStatus{})
+	a.logs.findStatus.Set(vtSearchStatus{})
 }
 
 // resetLogTerminal creates a fresh Ghostty terminal instance for Pod logs.
 // Returns nil if libghostty-vt cannot be loaded (caller falls back to ui.Text).
-func (a *App) resetLogTerminal() *terminal.Terminal {
-	if err := terminal.Load(); err != nil {
+func (a *App) resetLogTerminal() *vtTerminal {
+	if err := vtLoad(); err != nil {
 		a.postUI(func() { a.closeLogTerminal() })
 		return nil
 	}
 	conn := newReadOnlyLogConn()
 	termLight, termDark := a.currentTerminalThemes()
-	var term *terminal.Terminal
+	var term *vtTerminal
 	var err error
-	term, err = terminal.New(terminal.Options{
-		Conn:             conn,
-		Theme:            termLight,
-		DarkTheme:        termDark,
-		Scrollback:       podLogScrollbackBytes,
-		NoClipboardWrite: true,
-		ClipboardRead:    terminal.ClipboardDeny,
-		CursorPainter:    func(*ui.Painter, terminal.CursorPaint) {},
-		Font: terminal.Font{
-			Family: "SF Mono, Menlo, Cascadia Mono, Consolas, JetBrains Mono, monospace",
-			Size:   float32(a.termFontSize.Peek()),
+	term, err = vtNewLogTerminal(
+		conn,
+		termLight,
+		termDark,
+		podLogScrollbackBytes,
+		float32(a.termFontSize.Peek()),
+		func() {
+			a.toast("Copied log selection")
 		},
-		Padding: terminal.Padding{X: 10, Y: 6},
-		OnCopy: func(_ string, by terminal.CopySource) {
-			if by != terminal.CopyProgram {
-				a.toast("Copied log selection")
-			}
-		},
-		OnKey: func(mods ui.Modifiers, key ui.Key) bool {
+		func(mods ui.Modifiers, key ui.Key) bool {
 			if mods == ui.Cmd && key == ui.KeyF && a.logs.findEl.Valid() {
 				a.logs.findEl.Focus()
 				return true
 			}
 			return false
 		},
-		OnSearch: func(st terminal.SearchStatus) {
+		func(st vtSearchStatus) {
 			a.postUI(func() {
 				if a.logs.currentTerm() == term {
 					a.logs.findStatus.Set(st)
 				}
 			})
 		},
-	})
+	)
 	if err != nil {
 		// Best-effort cleanup when terminal initialization fails.
 		_ = conn.Close()
@@ -223,7 +213,7 @@ func (a *App) resetLogTerminal() *terminal.Terminal {
 		if q := a.logs.find.Peek(); q != "" {
 			term.Search(q)
 		} else {
-			a.logs.findStatus.Set(terminal.SearchStatus{})
+			a.logs.findStatus.Set(vtSearchStatus{})
 		}
 	})
 	return term
@@ -235,7 +225,7 @@ func (a *App) clearPodLogs() {
 		term.ClearScrollback()
 		term.ClearScreen()
 		term.Feed([]byte("\x1b[H\x1b[?25l"))
-		a.logs.findStatus.Set(terminal.SearchStatus{})
+		a.logs.findStatus.Set(vtSearchStatus{})
 	}
 }
 
@@ -253,7 +243,7 @@ func (a *App) searchPodLogs(query string) {
 	}
 	if query == "" {
 		term.EndSearch()
-		a.logs.findStatus.Set(terminal.SearchStatus{})
+		a.logs.findStatus.Set(vtSearchStatus{})
 		return
 	}
 	term.Search(query)
@@ -327,6 +317,44 @@ func (a *App) savePodLogsToFile() {
 
 	title := a.t("insp.saveLogs")
 	a.safeGo("save-pod-logs", func() {
+		if isMobileOS() {
+			tmpFile, err := os.CreateTemp("", "kubenaut-log-*.log")
+			if err != nil {
+				a.postUI(func() {
+					a.toast(a.tf("toast.saveLogsErr", err.Error()))
+				})
+				return
+			}
+			tmpPath := tmpFile.Name()
+			defer os.Remove(tmpPath)
+			if _, werr := tmpFile.WriteString(content); werr != nil {
+				_ = tmpFile.Close()
+				a.postUI(func() {
+					a.toast(a.tf("toast.saveLogsErr", werr.Error()))
+				})
+				return
+			}
+			if cerr := tmpFile.Close(); cerr != nil {
+				a.postUI(func() {
+					a.toast(a.tf("toast.saveLogsErr", cerr.Error()))
+				})
+				return
+			}
+			saved, err := mygo.Dialog.SaveCopy(tmpPath, fileName)
+			if err != nil {
+				a.postUI(func() {
+					a.toast(a.tf("toast.saveLogsErr", err.Error()))
+				})
+				return
+			}
+			if strings.TrimSpace(saved) == "" {
+				return
+			}
+			a.postUI(func() {
+				a.toast(a.tf("toast.savedLogs", fileName))
+			})
+			return
+		}
 		chosen, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:            win,
 			Title:             title,
