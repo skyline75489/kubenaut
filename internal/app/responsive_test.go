@@ -226,3 +226,53 @@ func TestResponsiveNavigationDrawerAndTopBar(t *testing.T) {
 		}
 	})
 }
+
+func TestResponsiveInspectorCompactAndExpanded(t *testing.T) {
+	rawPod := `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web-0","namespace":"default"}}`
+
+	t.Run("expanded-keeps-splitter", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 1280, 820)
+		tester.Frame()
+
+		a.openInspector("Pod", "default", "web-0", rawPod, []string{"app"}, 0)
+		tester.Frame()
+
+		if _, ok := tester.AccessByRole(ui.RoleSplitter, a.t("a11y.inspectorDivider")); !ok {
+			t.Fatalf("expected inspector drag splitter at 1280x820 expanded layout")
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+
+	t.Run("compact-fullscreen-and-escape-closes", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 412, 915)
+		tester.Frame()
+
+		a.openInspector("Pod", "default", "web-0", rawPod, []string{"app"}, 0)
+		tester.Frame()
+
+		if _, ok := tester.AccessByRole(ui.RoleSplitter, a.t("a11y.inspectorDivider")); ok {
+			t.Fatalf("expected no drag splitter in 412x915 compact full-screen inspector")
+		}
+		if !tester.HasText("web-0") {
+			t.Fatalf("expected inspected resource name web-0 in compact inspector")
+		}
+
+		// Escape (mapped to Android Back) closes the full-screen inspector.
+		tester.Key(0, ui.KeyEscape)
+		tester.Frame()
+		if a.inspector.Peek().Open {
+			t.Fatalf("expected Escape/Back to close compact inspector")
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+}

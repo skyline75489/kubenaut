@@ -976,8 +976,9 @@ func (a *App) sidebarView() {
 }
 
 func (a *App) rightWorkspaceView() {
-	hostEl := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0))
+	hostEl := ui.Column().Style(s.Position(s.Relative), s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0))
 	hostSize := hostEl.Size()
+	useFullInspector := func() bool { return a.layoutSizeClass() == layoutCompact }
 	clampInspector := func(h, totalH float32) float32 {
 		const (
 			minTop  float32 = 140
@@ -1015,83 +1016,94 @@ func (a *App) rightWorkspaceView() {
 		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(140), s.Overflow(s.Clip)).Children(a.mainSectionHost)
 
 		ui.Show(func() bool { return a.inspector.Get().Open }, func() {
-			var (
-				dragging bool
-				startY   float32
-				startH   float32
-			)
-			hovered := ui.NewSignal(false)
-			dragActive := ui.NewSignal(false)
+			ui.Show(useFullInspector, func() {
+				// Compact (< 600 DIPs): full-height inspector over the workspace while
+				// keeping mainSectionHost mounted so table scroll/selection stays intact.
+				ui.Box().Style(
+					s.Position(s.Absolute),
+					s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+					s.Background(s.Palette.Surface),
+					s.Overflow(s.Clip),
+				).Children(a.inspectorView)
+			}, func() {
+				var (
+					dragging bool
+					startY   float32
+					startH   float32
+				)
+				hovered := ui.NewSignal(false)
+				dragActive := ui.NewSignal(false)
 
-			ui.Box().
-				Role(ui.RoleSplitter).
-				Label(a.t("a11y.inspectorDivider")).
-				Focusable().
-				Style(s.Dynamic(func() s.Attr {
-					col := s.Palette.Border
-					if hovered.Get() || dragActive.Get() {
-						col = s.Palette.Accent
-					}
-					return s.Of(
-						s.Width(s.Fill),
-						s.Height(5),
-						s.NoShrink(true),
-						s.Cursor(s.CursorResizeRow),
-						s.Background(s.Palette.Surface),
-						s.BorderWidth(1, 0, 0, 0),
-						s.BorderColor(col),
-					)
-				})).
-				OnHover(func(in bool) { hovered.Set(in) }).
-				OnPointer(func(e ui.PointerEvent) {
-					switch e.Kind {
-					case ui.PointerPress:
-						if e.Button != 0 {
-							return
+				ui.Box().
+					Role(ui.RoleSplitter).
+					Label(a.t("a11y.inspectorDivider")).
+					Focusable().
+					Style(s.Dynamic(func() s.Attr {
+						col := s.Palette.Border
+						if hovered.Get() || dragActive.Get() {
+							col = s.Palette.Accent
 						}
-						if e.Clicks >= 2 {
-							a.inspectorHeight.Set(clampInspector(270, ui.Untrack(hostSize.Get).Height))
-							return
+						return s.Of(
+							s.Width(s.Fill),
+							s.Height(5),
+							s.NoShrink(true),
+							s.Cursor(s.CursorResizeRow),
+							s.Background(s.Palette.Surface),
+							s.BorderWidth(1, 0, 0, 0),
+							s.BorderColor(col),
+						)
+					})).
+					OnHover(func(in bool) { hovered.Set(in) }).
+					OnPointer(func(e ui.PointerEvent) {
+						switch e.Kind {
+						case ui.PointerPress:
+							if e.Button != 0 {
+								return
+							}
+							if e.Clicks >= 2 {
+								a.inspectorHeight.Set(clampInspector(270, ui.Untrack(hostSize.Get).Height))
+								return
+							}
+							dragging = true
+							startY = e.Window.Y
+							startH = a.inspectorHeight.Peek()
+							dragActive.Set(true)
+						case ui.PointerMove:
+							if !dragging {
+								return
+							}
+							dy := startY - e.Window.Y
+							a.inspectorHeight.Set(clampInspector(startH+dy, ui.Untrack(hostSize.Get).Height))
+						case ui.PointerRelease, ui.PointerCancel:
+							dragging = false
+							dragActive.Set(false)
 						}
-						dragging = true
-						startY = e.Window.Y
-						startH = a.inspectorHeight.Peek()
-						dragActive.Set(true)
-					case ui.PointerMove:
-						if !dragging {
-							return
+					}).
+					OnKey(func(e ui.KeyEvent) bool {
+						const step float32 = 24
+						totalH := ui.Untrack(hostSize.Get).Height
+						switch e.Key {
+						case ui.KeyUp:
+							a.inspectorHeight.Set(clampInspector(a.inspectorHeight.Peek()+step, totalH))
+							return true
+						case ui.KeyDown:
+							a.inspectorHeight.Set(clampInspector(a.inspectorHeight.Peek()-step, totalH))
+							return true
+						case ui.KeyHome:
+							a.inspectorHeight.Set(clampInspector(700, totalH))
+							return true
+						case ui.KeyEnd:
+							a.inspectorHeight.Set(clampInspector(170, totalH))
+							return true
 						}
-						dy := startY - e.Window.Y
-						a.inspectorHeight.Set(clampInspector(startH+dy, ui.Untrack(hostSize.Get).Height))
-					case ui.PointerRelease, ui.PointerCancel:
-						dragging = false
-						dragActive.Set(false)
-					}
-				}).
-				OnKey(func(e ui.KeyEvent) bool {
-					const step float32 = 24
-					totalH := ui.Untrack(hostSize.Get).Height
-					switch e.Key {
-					case ui.KeyUp:
-						a.inspectorHeight.Set(clampInspector(a.inspectorHeight.Peek()+step, totalH))
-						return true
-					case ui.KeyDown:
-						a.inspectorHeight.Set(clampInspector(a.inspectorHeight.Peek()-step, totalH))
-						return true
-					case ui.KeyHome:
-						a.inspectorHeight.Set(clampInspector(700, totalH))
-						return true
-					case ui.KeyEnd:
-						a.inspectorHeight.Set(clampInspector(170, totalH))
-						return true
-					}
-					return false
-				})
+						return false
+					})
 
-			ui.Box().Style(s.Dynamic(func() s.Attr {
-				h := clampInspector(a.inspectorHeight.Get(), hostSize.Get().Height)
-				return s.Of(s.Width(s.Fill), s.Height(h), s.NoShrink(true), s.Overflow(s.Clip))
-			})).Children(a.inspectorView)
+				ui.Box().Style(s.Dynamic(func() s.Attr {
+					h := clampInspector(a.inspectorHeight.Get(), hostSize.Get().Height)
+					return s.Of(s.Width(s.Fill), s.Height(h), s.NoShrink(true), s.Overflow(s.Clip))
+				})).Children(a.inspectorView)
+			})
 		})
 	})
 }
