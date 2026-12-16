@@ -139,6 +139,88 @@ func TestResponsivePrefsAndDialogsAcrossViewports(t *testing.T) {
 	}
 }
 
+func TestMobileNavTouchTargets(t *testing.T) {
+	label := "Overview"
+	navHeight := func(mobile bool) float32 {
+		orig := isMobileOS
+		isMobileOS = func() bool { return mobile }
+		t.Cleanup(func() { isMobileOS = orig })
+
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 1280, 820)
+		tester.Frame()
+		var best float32
+		for _, info := range tester.AccessAll() {
+			if info.Name == label && info.Bounds.H > best {
+				best = info.Bounds.H
+			}
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+		return best
+	}
+
+	desktopH := navHeight(false)
+	mobileH := navHeight(true)
+	if desktopH <= 0 {
+		t.Fatalf("failed to locate nav item bounds on desktop")
+	}
+	if desktopH >= 48 {
+		t.Fatalf("expected desktop nav item to stay compact (<48 DIP), got %.1f", desktopH)
+	}
+	if mobileH < 48 {
+		t.Fatalf("expected mobile nav item touch target >=48 DIP, got %.1f", mobileH)
+	}
+	if mobileH <= desktopH {
+		t.Fatalf("expected mobile nav item taller than desktop: desktop=%.1f mobile=%.1f", desktopH, mobileH)
+	}
+}
+
+func TestToastCenteredAndAboveBottomSafeArea(t *testing.T) {
+	cases := []struct {
+		name        string
+		w, h        float32
+		bottomInset float32
+		wantBottomY float32
+	}{
+		{"desktop", 1280, 820, 0, 820 - 16},
+		{"android-phone", 412, 915, 24, 915 - 16 - 24},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := New(nil, nil)
+			a.autoRefresh.Set(false)
+			a.language.Set("en")
+			tester := ui.NewTester(a.View, tc.w, tc.h)
+			tester.Frame()
+			if tc.bottomInset > 0 {
+				tester.SetInsets(24, 0, tc.bottomInset, 0)
+			}
+			a.uiCtx.Toast("Saved")
+			tester.Frame()
+
+			info, ok := tester.AccessByRole(ui.RoleStatus, "Saved")
+			if !ok {
+				t.Fatalf("expected toast status element")
+			}
+			centerX := info.Bounds.X + info.Bounds.W/2
+			if diff := centerX - tc.w/2; diff < -2 || diff > 2 {
+				t.Fatalf("expected centered toast at x=%.1f, got bounds %+v", tc.w/2, info.Bounds)
+			}
+			bottomEdge := info.Bounds.Y + info.Bounds.H
+			if bottomEdge > tc.wantBottomY+2 {
+				t.Fatalf("expected toast bottom <= %.1f, got %.1f", tc.wantBottomY, bottomEdge)
+			}
+			if u := tester.Untracked(); len(u) > 0 {
+				t.Fatalf("unexpected untracked reads: %v", u)
+			}
+		})
+	}
+}
+
 func TestModalStaysAboveKeyboardInsets(t *testing.T) {
 	a := New(nil, nil)
 	a.autoRefresh.Set(false)

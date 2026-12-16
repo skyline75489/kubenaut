@@ -176,7 +176,22 @@ func (a *App) View() {
 	// active Watch streams, Pod Exec shells, or Port Forwards.
 	ui.DynamicOn(a.activeLangKey, func(_ string) {
 		ui.ToastViewport(func(v ui.Element) {
-			v.Style(s.Position(s.Absolute), s.Right(16), s.Bottom(16), s.Align(s.End))
+			// Centered bottom toast (Android-style transient message); on touch
+			// devices lift it above the home indicator / IME safe area.
+			v.Style(
+				s.Position(s.Absolute),
+				s.Left(0),
+				s.Right(0),
+				s.Align(s.Center),
+				s.Padding(0, 16),
+				s.Dynamic(func() s.Attr {
+					bottom := float32(16)
+					if a.uiCtx != nil {
+						bottom += a.uiCtx.SafeArea().Get().Bottom
+					}
+					return s.Bottom(bottom)
+				}),
+			)
 		})
 
 		// Confirmation Dialog (type-to-confirm capable, context-aware)
@@ -430,6 +445,13 @@ func (a *App) sidebarView() {
 								AccessSelected(isActive).
 								Ref(&a.sidebarNavEls[id]).
 								Style(s.Dynamic(func() s.Attr {
+									if isMobileOS() {
+										// Larger touch target for finger input on phones/tablets.
+										if isActive() {
+											return s.Of(stNavAct, s.MinHeight(48), s.Padding(10, 12))
+										}
+										return s.Of(stNavItem, s.MinHeight(48), s.Padding(10, 12))
+									}
 									if isActive() {
 										return stNavAct
 									}
