@@ -264,6 +264,13 @@ func TestResponsiveInspectorCompactAndExpanded(t *testing.T) {
 		if !tester.HasText("web-0") {
 			t.Fatalf("expected inspected resource name web-0 in compact inspector")
 		}
+		closeBtn, ok := tester.AccessByRole(ui.RoleButton, a.t("common.close"))
+		if !ok {
+			t.Fatalf("expected Close button in compact inspector")
+		}
+		if closeBtn.Bounds.X+closeBtn.Bounds.W > 413 {
+			t.Fatalf("Close button overflows 412px compact inspector: %+v", closeBtn.Bounds)
+		}
 
 		// Escape (mapped to Android Back) closes the full-screen inspector.
 		tester.Key(0, ui.KeyEscape)

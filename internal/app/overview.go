@@ -347,7 +347,7 @@ func (a *App) overviewView() {
 		)
 	})
 
-	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).PullToRefresh(a.loading, a.Refresh).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 			ui.Column().Style(stPanelCard).Children(func() {
 				ui.Text(a.t("overview.podsAttention")).Role(ui.RoleHeading).Level(2).Style(s.FontSize(13), s.FontWeight(s.Semibold))

@@ -58,3 +58,14 @@ func (a *App) layoutSizeClass() layoutClass {
 func (a *App) responsiveModalWidth(desired float32) s.Attr {
 	return s.Dynamic(func() s.Attr { return s.Width(clampModalWidth(desired, a.viewportSize().Width)) })
 }
+
+// compactWrap enables flex wrapping on toolbars/headers only on Compact (< 600 DIP)
+// viewports, leaving Medium and Expanded single-row layouts untouched.
+func (a *App) compactWrap() s.Attr {
+	return s.Dynamic(func() s.Attr {
+		if a.layoutSizeClass() == layoutCompact {
+			return s.Wrap(true)
+		}
+		return s.Of()
+	})
+}

@@ -236,9 +236,31 @@ func (a *App) getPodLogsText() string {
 	return a.logs.text.Peek()
 }
 
+func countFoldOccurrences(haystack, needle string) int {
+	if needle == "" || haystack == "" {
+		return 0
+	}
+	return strings.Count(strings.ToLower(haystack), strings.ToLower(needle))
+}
+
 func (a *App) searchPodLogs(query string) {
 	term := a.logs.currentTerm()
 	if term == nil {
+		if query == "" {
+			a.logs.findStatus.Set(vtSearchStatus{})
+			return
+		}
+		total := countFoldOccurrences(a.logs.text.Peek(), query)
+		if total == 0 {
+			a.logs.findStatus.Set(vtSearchStatus{})
+			return
+		}
+		prev := a.logs.findStatus.Peek()
+		sel := prev.Selected
+		if sel < 1 || sel > total {
+			sel = 1
+		}
+		a.logs.findStatus.Set(vtSearchStatus{Selected: sel, Total: total})
 		return
 	}
 	if query == "" {
@@ -252,13 +274,27 @@ func (a *App) searchPodLogs(query string) {
 func (a *App) searchPodLogsNext() {
 	if term := a.logs.currentTerm(); term != nil {
 		term.SearchNext()
+		return
 	}
+	st := a.logs.findStatus.Peek()
+	if st.Total <= 0 {
+		return
+	}
+	st.Selected = (st.Selected % st.Total) + 1
+	a.logs.findStatus.Set(st)
 }
 
 func (a *App) searchPodLogsPrev() {
 	if term := a.logs.currentTerm(); term != nil {
 		term.SearchPrevious()
+		return
 	}
+	st := a.logs.findStatus.Peek()
+	if st.Total <= 0 {
+		return
+	}
+	st.Selected = ((st.Selected - 2 + st.Total) % st.Total) + 1
+	a.logs.findStatus.Set(st)
 }
 
 func defaultPodLogFilename(ns, pod, container string, now time.Time) string {

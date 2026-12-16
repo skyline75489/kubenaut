@@ -80,3 +80,67 @@ func TestCtrlFFocusesPodLogsFindWhenViewingLogs(t *testing.T) {
 		t.Fatalf("untracked signal reads: %v", untracked)
 	}
 }
+
+func TestPlainTextPodLogFindFallback(t *testing.T) {
+	a := New(nil, nil)
+	a.hasClient.Set(true)
+	a.logs.text.Set("alpha\nERROR one\nbeta\nerror two\nError three\n")
+
+	tester := ui.NewTester(a.View, 412, 915)
+	a.openInspector("Pod", "prod", "web-0", `{"kind":"Pod","metadata":{"name":"web-0","namespace":"prod"}}`, []string{"web"}, 0)
+	a.insp.tab.Set(podTabLogs)
+	tester.Frame()
+
+	// Ensure plain-text fallback path (no Ghostty terminal attached).
+	if a.logs.currentTerm() != nil {
+		t.Fatalf("expected nil Ghostty terminal for plain-text fallback test")
+	}
+
+	a.logs.find.Set("error")
+	tester.Frame()
+	if st := a.logs.findStatus.Peek(); st.Selected != 1 || st.Total != 3 {
+		t.Fatalf("expected 1/3 matches, got %+v", st)
+	}
+
+	a.searchPodLogsNext()
+	if st := a.logs.findStatus.Peek(); st.Selected != 2 || st.Total != 3 {
+		t.Fatalf("expected 2/3 after next, got %+v", st)
+	}
+	a.searchPodLogsNext()
+	if st := a.logs.findStatus.Peek(); st.Selected != 3 || st.Total != 3 {
+		t.Fatalf("expected 3/3 after second next, got %+v", st)
+	}
+	a.searchPodLogsNext()
+	if st := a.logs.findStatus.Peek(); st.Selected != 1 || st.Total != 3 {
+		t.Fatalf("expected wrap to 1/3, got %+v", st)
+	}
+	a.searchPodLogsPrev()
+	if st := a.logs.findStatus.Peek(); st.Selected != 3 || st.Total != 3 {
+		t.Fatalf("expected wrap back to 3/3, got %+v", st)
+	}
+
+	// Streaming update appends another match -> Total refreshes automatically.
+	a.logs.text.Set(a.logs.text.Peek() + "another ERROR four\n")
+	tester.Frame()
+	if st := a.logs.findStatus.Peek(); st.Total != 4 {
+		t.Fatalf("expected Total=4 after log text update, got %+v", st)
+	}
+
+	// Zero matches -> 0/0.
+	a.logs.find.Set("no-such-token")
+	tester.Frame()
+	if st := a.logs.findStatus.Peek(); st.Selected != 0 || st.Total != 0 {
+		t.Fatalf("expected 0/0 for unmatched query, got %+v", st)
+	}
+
+	// Empty query clears status.
+	a.logs.find.Set("")
+	tester.Frame()
+	if st := a.logs.findStatus.Peek(); st.Selected != 0 || st.Total != 0 {
+		t.Fatalf("expected cleared status, got %+v", st)
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}

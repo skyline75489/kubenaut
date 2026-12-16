@@ -125,7 +125,7 @@ func inspIconButton(icon *ui.SVG, label, tip string, onClick func()) ui.Element 
 }
 
 func (a *App) inspectorFilterBar() {
-	ui.Row().Style(stInspSubBar).Children(func() {
+	ui.Row().Style(stInspSubBar, a.compactWrap()).Children(func() {
 		ui.Icon(iconFilter).AccessHidden(true).Style(s.Size(13, 13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		a.searchField(a.insp.filter, a.t("insp.filterLinesPh"), a.t("a11y.filterLines"), s.Grow(1), s.MaxWidth(300))
 		ui.Spacer()
@@ -197,6 +197,13 @@ func formatInspectorDoc(kind string, tab int, rawJSON string, clean, reveal bool
 func (a *App) kubeInspectorBody() {
 	ui.Watch(a.logs.find.Get, func(q, _ string) {
 		a.searchPodLogs(q)
+	})
+	ui.Watch(a.logs.text.Get, func(_, _ string) {
+		if a.logs.currentTerm() == nil {
+			if q := a.logs.find.Peek(); q != "" {
+				a.searchPodLogs(q)
+			}
+		}
 	})
 
 	cm := a.newCMInspectorState()
@@ -421,7 +428,7 @@ func (a *App) kubeInspectorBody() {
 	})
 
 	// Compact single-row header: Title + Tabs on the left, Icon Tools + Actions Menu + Close on the right.
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), a.compactWrap()).Children(func() {
 		ui.Text(func() string { return a.inspector.Get().Title }).
 			Role(ui.RoleHeading).Level(2).
 			Style(s.FontSize(13), s.FontWeight(s.Bold), s.MaxWidth(240), s.SingleLine(true)).
@@ -744,7 +751,7 @@ func (a *App) kubeInspectorBody() {
 
 	// Contextual slim sub-bar for Pod Logs
 	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabLogs }, func() {
-		ui.Row().Style(stInspSubBar).Children(func() {
+		ui.Row().Style(stInspSubBar, a.compactWrap()).Children(func() {
 			ui.Show(func() bool { return len(a.inspector.Get().Containers) > 1 }, func() {
 				ui.Select(a.logs.container, func() []string {
 					return a.inspector.Get().Containers
@@ -851,7 +858,7 @@ func (a *App) kubeInspectorBody() {
 
 	// Contextual slim sub-bar for Pod Shell
 	ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabShell }, func() {
-		ui.Row().Style(stInspSubBar).Children(func() {
+		ui.Row().Style(stInspSubBar, a.compactWrap()).Children(func() {
 			ui.Show(func() bool { return len(a.inspector.Get().Containers) > 1 }, func() {
 				ui.Select(a.logs.container, func() []string {
 					return a.inspector.Get().Containers
@@ -986,7 +993,7 @@ func formatEventsForCopy(evts []kube.EventItem) string {
 
 func (a *App) inspectorEventsTab(allFn, itemsFn func() []kube.EventItem) {
 	// Contextual slim sub-bar for Resource Events
-	ui.Row().Style(stInspSubBar).Children(func() {
+	ui.Row().Style(stInspSubBar, a.compactWrap()).Children(func() {
 		ui.Badge(func() string {
 			shown := len(itemsFn())
 			total := len(allFn())
@@ -1345,7 +1352,7 @@ func (a *App) helmInspectorBody() {
 				})
 
 				ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Gap(6)).Children(func() {
-					ui.Row().Style(stInspSubBar).Children(func() {
+					ui.Row().Style(stInspSubBar, a.compactWrap()).Children(func() {
 						ui.Segmented(a.helmUI.diffMode, a.t("insp.helm.diffValues"), a.t("insp.helm.diffManifest")).
 							Label(a.t("a11y.diffTarget"))
 						ui.Segmented(a.helmUI.diffLayout, a.t("insp.helm.split"), a.t("insp.helm.unified")).
