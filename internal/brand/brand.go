@@ -2,6 +2,8 @@ package brand
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -29,6 +31,19 @@ const (
 	TempFilePrefix = Slug + "-"
 	KubeconfigDir  = Slug
 )
+
+// LogDir returns the per-user directory for diagnostic logs such as crash
+// reports. It prefers the OS cache directory, falls back to the user config
+// directory, and finally to a slugged temp directory so it never returns "".
+func LogDir() string {
+	if base, err := os.UserCacheDir(); err == nil && strings.TrimSpace(base) != "" {
+		return filepath.Join(base, Slug, "logs")
+	}
+	if base, err := os.UserConfigDir(); err == nil && strings.TrimSpace(base) != "" {
+		return filepath.Join(base, Slug, "logs")
+	}
+	return filepath.Join(os.TempDir(), Slug+"-logs")
+}
 
 // Build-time metadata injected via -ldflags:
 //

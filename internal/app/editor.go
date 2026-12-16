@@ -144,6 +144,7 @@ func syncDiffBuffers(d *editor.DiffState, oldText, newText string, lang *editor.
 }
 
 func formatEditorStatus(st *editor.State, langLabel string) string {
+	// Reactive dependency: reading Version subscribes the caller to editor changes.
 	_ = st.Version()
 	pos := st.CursorPos()
 	lines := st.Buffer.LineCount()

@@ -84,7 +84,9 @@ func (a *App) renderTLSCertCards(certsFn func() []kube.TLSCertInfo) {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(2, 0)).Children(func() {
 			ui.For(certsFn,
-				func(c kube.TLSCertInfo) string { return fmt.Sprintf("%s:%d:%s", c.SourceKey, c.ChainIndex, c.FingerprintSHA256) },
+				func(c kube.TLSCertInfo) string {
+					return fmt.Sprintf("%s:%d:%s", c.SourceKey, c.ChainIndex, c.FingerprintSHA256)
+				},
 				func(c kube.TLSCertInfo) {
 					statusCol := s.Palette.Success
 					statusLabel := a.tf("insp.cert.validDays", c.DaysRemaining)

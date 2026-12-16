@@ -18,7 +18,9 @@ kubenaut/
 ├── go.mod / go.sum               # Go 1.27.3+ module (mygo, helm/v3, client-go, yaml.v3)
 └── internal/
     ├── brand/                    # Single source of truth for app name, slug & derived identifiers
-    │   └── brand.go              # Name, Slug, FieldManager, PrefStorageKey, TrayID, TempFilePrefix, KubeconfigDir
+    │   └── brand.go              # Name, Slug, FieldManager, PrefStorageKey, TrayID, TempFilePrefix, KubeconfigDir, LogDir
+    ├── crashlog/                 # Bounded per-user crash report writer (shared by app, main & kube workers)
+    │   └── crashlog.go           # Timestamped report formatting, 128 KiB rotation, path override for tests
     ├── kube/                     # Kubernetes API, Kubeconfig, Watch, Exec & Port-Forwarding (zero Helm/UI deps)
     │   ├── types.go              # Comparable resource models & ClusterSnapshot
     │   ├── config.go             # Multi-file $KUBECONFIG loader, SwitchContext, auth, RestConfig & Windows kubelogin coalescing
@@ -35,6 +37,7 @@ kubenaut/
     │   ├── exec.go               # PodExecConn & TerminalSizeQueue (WebSocket v5 + SPDY fallback)
     │   ├── portforward.go        # PortForwardManager & Service-to-Pod/targetPort resolver
     │   ├── proc_windows.go / proc_other.go # Windows CREATE_NO_WINDOW exec-plugin helper
+    │   ├── recover.go            # recoverGoroutine guard for kube background worker goroutines
     │   └── *_test.go             # Unit, parser, streaming & provider tests
     ├── helm/                     # Official Helm v3 SDK & Diff Engine (zero Kube/UI deps)
     │   ├── types.go              # Release, Revision, Repo, Chart & Install/Upgrade models
@@ -44,6 +47,7 @@ kubenaut/
     │   └── helm_test.go          # Repo index, search & diff unit tests
     └── app/                      # Native mygo/ui Desktop Application
         ├── app.go                # Core App struct (composed of domain sub-structs), New(), setters & postUI/toast/askConfirm
+        ├── crash.go              # safeGo/runGuarded panic recovery, crash log wrappers & Copy Diagnostics text
         ├── tables.go             # tableState & tableStates (all 26 table sort/selection pairs + clearSelections)
         ├── watch.go              # watchState, WatchHub lifecycle & inspected-target sync
         ├── metrics.go            # Live CPU/Memory metrics poller & async refresh

@@ -276,7 +276,9 @@ func (a *App) overviewView() {
 
 		metricCard(a.t("overview.card.workloads"), sectionDeployments,
 			func(st *overviewStats) string { return fmt.Sprintf("%d", st.depsTotal+st.stssTotal+st.dssTotal) },
-			func(st *overviewStats) string { return a.tf("overview.card.workloadsSub", st.depsTotal, st.stssTotal, st.dssTotal) },
+			func(st *overviewStats) string {
+				return a.tf("overview.card.workloadsSub", st.depsTotal, st.stssTotal, st.dssTotal)
+			},
 			func(st *overviewStats) s.Color {
 				if st.workloadsWarn {
 					return s.Palette.Warning
@@ -347,7 +349,7 @@ func (a *App) overviewView() {
 								OnKey(onActivateKey(openPod)).
 								Children(func() {
 									ui.Icon(iconPods).AccessHidden(true).Style(s.Size(14, 14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-									ui.Text(p.Namespace + "/" + p.Name).Style(s.Grow(1), s.FontWeight(s.Medium), s.SingleLine(true)).TooltipTruncated()
+									ui.Text(p.Namespace+"/"+p.Name).Style(s.Grow(1), s.FontWeight(s.Medium), s.SingleLine(true)).TooltipTruncated()
 									statusCell(p.Status)
 									ui.Text(a.tf("overview.podsRestarts", p.Restarts)).Style(stSmallMute, s.SingleLine(true))
 									ui.Text(p.Age).Style(stSmallMute, s.SingleLine(true))
@@ -379,7 +381,7 @@ func (a *App) overviewView() {
 								Children(func() {
 									ui.Icon(iconWarning).AccessHidden(true).Style(s.Size(14, 14), s.TextColor(s.Palette.Warning), s.NoShrink(true))
 									ui.Text(ev.Reason).Style(s.Width(130), s.TextColor(s.Palette.Warning), s.FontWeight(s.Semibold), s.SingleLine(true)).TooltipTruncated()
-									ui.Text(ev.Namespace + "/" + ev.Object).Style(s.Width(210), stSmallMute, s.SingleLine(true)).TooltipTruncated()
+									ui.Text(ev.Namespace+"/"+ev.Object).Style(s.Width(210), stSmallMute, s.SingleLine(true)).TooltipTruncated()
 									ui.Text(ev.Message).Style(s.Grow(1), stMuted, s.SingleLine(true)).TooltipTruncated()
 									ui.Text(ev.Age).Style(s.Width(50), stSmallMute, s.TextAlign(s.End), s.SingleLine(true))
 								})

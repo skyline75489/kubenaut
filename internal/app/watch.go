@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/skyline75489/kubenaut/internal/kube"
@@ -91,8 +92,22 @@ func (a *App) startWatchers() {
 			a.watch.connecting.Set(true)
 		}
 	})
-	go hub.Run(ctx)
-	go a.runMetricsPoller(ctx, gen)
+	a.safeGo("watch-hub", func() { hub.Run(ctx) })
+	a.safeGo("metrics-poller", func() { a.runMetricsPoller(ctx, gen) })
+}
+
+// StartAutoRefreshFallback starts the low-frequency safety poll used only when
+// live Watch streams are unavailable (ActiveWatches == 0).
+func (a *App) StartAutoRefreshFallback() {
+	a.safeGo("auto-refresh-fallback", func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			if a.AutoRefreshEnabled() && a.ActiveWatchesCount() == 0 {
+				a.Refresh()
+			}
+		}
+	})
 }
 
 func (a *App) stopWatchers() {

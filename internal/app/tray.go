@@ -216,7 +216,9 @@ func (a *App) buildTrayMenu() *mygo.Menu {
 				Label: a.tf("tray.openPF", target.LocalPort, target.Namespace, target.TargetName),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
 					if u := target.LocalURL(); u != "" {
-						_ = mygo.Shell.OpenExternal(u)
+						if err := mygo.Shell.OpenExternal(u); err != nil {
+							a.toast(a.tf("toast.openURLFailed", err.Error()))
+						}
 					}
 				},
 			})

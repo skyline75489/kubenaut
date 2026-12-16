@@ -41,16 +41,16 @@ type Client struct {
 	Server      string
 	DefaultNS   string
 
-	httpClient   *http.Client
-	streamClient *http.Client
-	transport    *http.Transport
-	bearerToken  string
-	basicUser    string
-	basicPass    string
-	execMu       sync.Mutex
-	execCfg      *execPluginConfig
-	cachedTok    string
-	cachedExp    time.Time
+	httpClient    *http.Client
+	streamClient  *http.Client
+	transport     *http.Transport
+	bearerToken   string
+	basicUser     string
+	basicPass     string
+	execMu        sync.Mutex
+	execCfg       *execPluginConfig
+	cachedTok     string
+	cachedExp     time.Time
 	metricsAPIVer string
 
 	merged kubeConfigYAML
@@ -371,13 +371,24 @@ func (c *Client) SwitchContext(targetCtx string) error {
 			tlsCfg.InsecureSkipVerify = cl.Cluster.InsecureSkipTLSVerify
 			var caPEM []byte
 			if cl.Cluster.CAData != "" {
-				caPEM, _ = base64.StdEncoding.DecodeString(cl.Cluster.CAData)
+				decoded, err := base64.StdEncoding.DecodeString(cl.Cluster.CAData)
+				if err != nil {
+					return fmt.Errorf("decode certificate-authority-data for cluster %q: %w", cl.Name, err)
+				}
+				caPEM = decoded
 			} else if cl.Cluster.CAFile != "" {
-				caPEM, _ = os.ReadFile(resolveConfigRelPath(cl.baseDir, cl.Cluster.CAFile))
+				caPath := resolveConfigRelPath(cl.baseDir, cl.Cluster.CAFile)
+				read, err := os.ReadFile(caPath)
+				if err != nil {
+					return fmt.Errorf("read certificate-authority file %q for cluster %q: %w", caPath, cl.Name, err)
+				}
+				caPEM = read
 			}
 			if len(caPEM) > 0 {
 				pool := x509.NewCertPool()
-				pool.AppendCertsFromPEM(caPEM)
+				if !pool.AppendCertsFromPEM(caPEM) {
+					return fmt.Errorf("cluster %q certificate-authority contains no valid PEM certificates", cl.Name)
+				}
 				tlsCfg.RootCAs = pool
 			}
 			break
@@ -393,9 +404,12 @@ func (c *Client) SwitchContext(targetCtx string) error {
 		if u.Name == userName {
 			token = u.User.Token
 			if token == "" && u.User.TokenFile != "" {
-				if b, err := os.ReadFile(resolveConfigRelPath(u.baseDir, u.User.TokenFile)); err == nil {
-					token = strings.TrimSpace(string(b))
+				tokenPath := resolveConfigRelPath(u.baseDir, u.User.TokenFile)
+				b, err := os.ReadFile(tokenPath)
+				if err != nil {
+					return fmt.Errorf("read token file %q for user %q: %w", tokenPath, u.Name, err)
 				}
+				token = strings.TrimSpace(string(b))
 			}
 			if token == "" && u.User.AuthProvider != nil {
 				if cfgMap, ok := u.User.AuthProvider["config"].(map[string]any); ok {
@@ -412,14 +426,32 @@ func (c *Client) SwitchContext(targetCtx string) error {
 
 			var certPEM, keyPEM []byte
 			if u.User.ClientCertData != "" {
-				certPEM, _ = base64.StdEncoding.DecodeString(u.User.ClientCertData)
+				decoded, err := base64.StdEncoding.DecodeString(u.User.ClientCertData)
+				if err != nil {
+					return fmt.Errorf("decode client-certificate-data for user %q: %w", u.Name, err)
+				}
+				certPEM = decoded
 			} else if u.User.ClientCertFile != "" {
-				certPEM, _ = os.ReadFile(resolveConfigRelPath(u.baseDir, u.User.ClientCertFile))
+				certPath := resolveConfigRelPath(u.baseDir, u.User.ClientCertFile)
+				read, err := os.ReadFile(certPath)
+				if err != nil {
+					return fmt.Errorf("read client-certificate file %q for user %q: %w", certPath, u.Name, err)
+				}
+				certPEM = read
 			}
 			if u.User.ClientKeyData != "" {
-				keyPEM, _ = base64.StdEncoding.DecodeString(u.User.ClientKeyData)
+				decoded, err := base64.StdEncoding.DecodeString(u.User.ClientKeyData)
+				if err != nil {
+					return fmt.Errorf("decode client-key-data for user %q: %w", u.Name, err)
+				}
+				keyPEM = decoded
 			} else if u.User.ClientKeyFile != "" {
-				keyPEM, _ = os.ReadFile(resolveConfigRelPath(u.baseDir, u.User.ClientKeyFile))
+				keyPath := resolveConfigRelPath(u.baseDir, u.User.ClientKeyFile)
+				read, err := os.ReadFile(keyPath)
+				if err != nil {
+					return fmt.Errorf("read client-key file %q for user %q: %w", keyPath, u.Name, err)
+				}
+				keyPEM = read
 			}
 			if len(certPEM) > 0 && len(keyPEM) > 0 {
 				cert, err := tls.X509KeyPair(certPEM, keyPEM)

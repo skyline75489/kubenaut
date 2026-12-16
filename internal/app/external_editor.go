@@ -384,7 +384,11 @@ func extractResourceHintFromJSON(rawJSON string) (title, fileHint string) {
 			Namespace string `json:"namespace"`
 		} `json:"metadata"`
 	}
-	_ = json.Unmarshal([]byte(rawJSON), &meta)
+	if err := json.Unmarshal([]byte(rawJSON), &meta); err != nil {
+		// The resource hint is cosmetic; fall back to the generic "Resource" title
+		// when the caller supplied partial or non-JSON content.
+		meta.Kind = ""
+	}
 	kind := meta.Kind
 	if kind == "" {
 		kind = "Resource"
@@ -563,6 +567,7 @@ func (a *App) closeExternalEditSession() {
 			sess.CancelWatch()
 		}
 		if sess.FilePath != "" {
+			// Best-effort temp file cleanup; the edit session is already closing.
 			_ = os.Remove(sess.FilePath)
 		}
 	}
@@ -590,6 +595,7 @@ func (a *App) launchExternalEditor(
 	}
 	filePath := tmpFile.Name()
 	if _, err := tmpFile.WriteString(initialYAML); err != nil {
+		// Best-effort cleanup on write failure.
 		_ = tmpFile.Close()
 		_ = os.Remove(filePath)
 		a.toast("Could not write temp YAML: " + err.Error())
@@ -598,10 +604,19 @@ func (a *App) launchExternalEditor(
 		}
 		return
 	}
-	_ = tmpFile.Close()
+	if err := tmpFile.Close(); err != nil {
+		// Best-effort cleanup on close failure.
+		_ = os.Remove(filePath)
+		a.toast("Could not close temp YAML: " + err.Error())
+		if onFallback != nil {
+			onFallback(initialYAML)
+		}
+		return
+	}
 
 	bin, args, err := BuildExternalEditorCommand(opt, a.customEditorCmd.Peek(), filePath)
 	if err != nil {
+		// Best-effort removal of the temp file that will not be opened.
 		_ = os.Remove(filePath)
 		a.toast("External editor error: " + err.Error())
 		if onFallback != nil {
@@ -616,7 +631,7 @@ func (a *App) launchExternalEditor(
 	}
 	a.toast(a.tf("toast.openedInEditor", title, editorLabel))
 
-	go func() {
+	a.safeGo("external-editor-run", func() {
 		cmd := exec.Command(bin, args...)
 		configureExternalEditorCmd(cmd)
 
@@ -625,6 +640,7 @@ func (a *App) launchExternalEditor(
 		elapsed := time.Since(startedAt)
 
 		if runErr != nil {
+			// Best-effort temp cleanup; the editor process failure is the primary error.
 			_ = os.Remove(filePath)
 			a.toast(fmt.Sprintf("%s failed: %v", editorLabel, runErr))
 			if onFallback != nil {
@@ -635,6 +651,7 @@ func (a *App) launchExternalEditor(
 
 		updatedBytes, readErr := os.ReadFile(filePath)
 		if readErr != nil {
+			// Best-effort temp cleanup after the primary read error.
 			_ = os.Remove(filePath)
 			a.toast("Could not read edited YAML: " + readErr.Error())
 			return
@@ -652,6 +669,7 @@ func (a *App) launchExternalEditor(
 			return
 		}
 
+		// Best-effort temp cleanup; the edited contents are already in memory.
 		_ = os.Remove(filePath)
 		if !changed {
 			a.toast(a.tf("toast.noEditorChanges", editorLabel))
@@ -668,7 +686,7 @@ func (a *App) launchExternalEditor(
 			}
 			return
 		}
-	}()
+	})
 }
 
 func (a *App) openExternalEditSessionDialog(
@@ -701,7 +719,7 @@ func (a *App) openExternalEditSessionDialog(
 	a.extEdit.open.Set(true)
 
 	// Poll the temp file for saves so the dialog lights up as soon as the user hits Ctrl+S.
-	go func() {
+	a.safeGo("external-editor-watch", func() {
 		ticker := time.NewTicker(400 * time.Millisecond)
 		defer ticker.Stop()
 		lastMod := false
@@ -712,6 +730,8 @@ func (a *App) openExternalEditSessionDialog(
 			case <-ticker.C:
 				data, err := os.ReadFile(filePath)
 				if err != nil {
+					// Editors commonly replace files atomically, leaving a brief
+					// gap where the path does not exist; just keep polling.
 					continue
 				}
 				mod := normalizeLineEndings(string(data)) != normalizeLineEndings(originalYAML)
@@ -728,5 +748,5 @@ func (a *App) openExternalEditSessionDialog(
 				}
 			}
 		}
-	}()
+	})
 }

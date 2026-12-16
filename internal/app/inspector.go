@@ -179,7 +179,9 @@ func formatInspectorDoc(kind string, tab int, rawJSON string, clean, reveal bool
 				raw = fmt.Sprintf("<binaryData: %s (%d bytes)>\n\n%s", formatByteSize(matched.Size), matched.Size, matched.Value)
 			} else {
 				raw = matched.Value
-				lang, _ = detectDataLanguage(matched.Key, matched.Value)
+				var langLabel string
+				lang, langLabel = detectDataLanguage(matched.Key, matched.Value)
+				_ = langLabel // display label is not shown in the inspector data view
 			}
 		} else {
 			raw = kube.FormatConfigMapData(rawJSON)
@@ -264,7 +266,7 @@ func (a *App) kubeInspectorBody() {
 		}
 		a.insp.formatting.Set(true)
 		kind, rawJSON := ins.Kind, ins.RawJSON
-		go func() {
+		a.safeGo("inspector-format", func() {
 			text, lang := formatInspectorDoc(kind, tab, rawJSON, clean, reveal, query, cmKey)
 			a.postUI(func() {
 				if a.insp.formatSeq.Load() != seq {
@@ -273,7 +275,7 @@ func (a *App) kubeInspectorBody() {
 				syncEditorBuffer(a.insp.editor, text, lang, a.insp.wrap.Peek())
 				a.insp.formatting.Set(false)
 			})
-		}()
+		})
 	})
 
 	ui.Watch(a.insp.tab.Get, func(_, _ int) {
@@ -455,7 +457,9 @@ func (a *App) kubeInspectorBody() {
 				Label(a.t("a11y.inspectorTabs"))
 		})
 
-		ui.Show(func() bool { return !hasCustomInspectorTabs(a.inspector.Get().Kind) && a.inspector.Get().Kind != "Event" }, func() {
+		ui.Show(func() bool {
+			return !hasCustomInspectorTabs(a.inspector.Get().Kind) && a.inspector.Get().Kind != "Event"
+		}, func() {
 			ui.Segmented(a.insp.tab, a.t("insp.tab.yaml"), a.t("insp.tab.events")).
 				Label(a.t("a11y.inspectorTabs"))
 		})
@@ -876,70 +880,70 @@ func (a *App) kubeInspectorBody() {
 			ui.Show(func() bool { return activeInspectorTabKind(a.inspector.Get(), a.insp.tab.Get()) == tabKindCert }, func() {
 				a.inspectorTLSCertTab()
 			}, func() {
-			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabShell }, func() {
-			ui.DynamicOn(a.exec.sessionID.Get, func(sid int) {
-				term := a.exec.currentTerm()
+				ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabShell }, func() {
+					ui.DynamicOn(a.exec.sessionID.Get, func(sid int) {
+						term := a.exec.currentTerm()
 
-				if sid > 0 && term != nil {
-					terminal.View(term).
-						Style(s.Width(s.Fill), s.Grow(1), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).
-						AutoFocus()
-					return
-				}
+						if sid > 0 && term != nil {
+							terminal.View(term).
+								Style(s.Width(s.Fill), s.Grow(1), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).
+								AutoFocus()
+							return
+						}
 
-				ui.Column().Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
-					ui.Text(a.t("insp.shellHeading")).Role(ui.RoleHeading).Level(3).Style(s.FontWeight(s.Semibold))
-					ui.Show(func() bool { return a.exec.err.Get() != "" }, func() {
-						ui.Text(a.exec.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
-					}, func() {
-						ui.Show(shellDisabled, func() {
-							ui.Text(shellBlockedReason).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Warning), s.FontSize(12))
-						}, func() {
-							ui.Text(a.t("insp.shellHint")).Style(stMuted)
+						ui.Column().Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+							ui.Text(a.t("insp.shellHeading")).Role(ui.RoleHeading).Level(3).Style(s.FontWeight(s.Semibold))
+							ui.Show(func() bool { return a.exec.err.Get() != "" }, func() {
+								ui.Text(a.exec.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+							}, func() {
+								ui.Show(shellDisabled, func() {
+									ui.Text(shellBlockedReason).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Warning), s.FontSize(12))
+								}, func() {
+									ui.Text(a.t("insp.shellHint")).Style(stMuted)
+								})
+							})
+							ui.PrimaryButton(a.t("insp.connectShell")).Disabled(shellDisabled).OnClick(a.startPodExecSession)
 						})
 					})
-					ui.PrimaryButton(a.t("insp.connectShell")).Disabled(shellDisabled).OnClick(a.startPodExecSession)
-				})
-			})
-		}, func() {
-			ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabLogs }, func() {
-				ui.Show(a.logs.loading.Get, func() {
-					ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-						ui.Spinner().Label(a.t("loading.podLogs")).Style(s.Size(20, 20))
-						ui.Text(a.t("loading.podLogs")).Style(stMuted)
-					})
 				}, func() {
-					ui.Box().Role(ui.RoleLog).Label(a.t("a11y.podLogs")).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-						ui.DynamicOn(a.logs.termID.Get, func(lid int) {
-							logTerm := a.logs.currentTerm()
-							if lid > 0 && logTerm != nil {
-								terminal.View(logTerm).
-									Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-								return
-							}
-							ui.ScrollView().FollowEnd().Style(stCodeBox).Children(func() {
-								ui.Text(a.logs.text).Style(stMono).Selectable().PreserveSpaces()
+					ui.Show(func() bool { return a.inspector.Get().Kind == "Pod" && a.insp.tab.Get() == podTabLogs }, func() {
+						ui.Show(a.logs.loading.Get, func() {
+							ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+								ui.Spinner().Label(a.t("loading.podLogs")).Style(s.Size(20, 20))
+								ui.Text(a.t("loading.podLogs")).Style(stMuted)
+							})
+						}, func() {
+							ui.Box().Role(ui.RoleLog).Label(a.t("a11y.podLogs")).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+								ui.DynamicOn(a.logs.termID.Get, func(lid int) {
+									logTerm := a.logs.currentTerm()
+									if lid > 0 && logTerm != nil {
+										terminal.View(logTerm).
+											Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+										return
+									}
+									ui.ScrollView().FollowEnd().Style(stCodeBox).Children(func() {
+										ui.Text(a.logs.text).Style(stMono).Selectable().PreserveSpaces()
+									})
+								})
+							})
+						})
+					}, func() {
+						ui.Show(cm.isCertCardView, func() {
+							a.renderTLSCertCards(func() []kube.TLSCertInfo { return cm.certsMemo.Get().certs })
+						}, func() {
+							ui.Show(func() bool { return a.insp.formatting.Get() || a.insp.rawLoading.Get() }, func() {
+								ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+									ui.Spinner().Label(a.t("loading.formatting")).Style(s.Size(20, 20))
+									ui.Text(a.t("loading.formatting")).Style(stMuted)
+								})
+							}, func() {
+								editor.View(a.insp.editor).Style(stEditorBox, s.Grow(1))
 							})
 						})
 					})
 				})
-			}, func() {
-				ui.Show(cm.isCertCardView, func() {
-					a.renderTLSCertCards(func() []kube.TLSCertInfo { return cm.certsMemo.Get().certs })
-				}, func() {
-					ui.Show(func() bool { return a.insp.formatting.Get() || a.insp.rawLoading.Get() }, func() {
-						ui.Column().Role(ui.RoleStatus).Busy(true).Style(stCodeBox, s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-							ui.Spinner().Label(a.t("loading.formatting")).Style(s.Size(20, 20))
-							ui.Text(a.t("loading.formatting")).Style(stMuted)
-						})
-					}, func() {
-						editor.View(a.insp.editor).Style(stEditorBox, s.Grow(1))
-					})
-				})
 			})
 		})
-	})
-	})
 	})
 }
 
@@ -1258,7 +1262,9 @@ func (a *App) helmInspectorBody() {
 		return a.helmUI.inspTab.Get() < 4 && (a.insp.filterOpen.Get() || strings.TrimSpace(a.insp.filter.Get()) != "")
 	}, a.inspectorFilterBar)
 
-	ui.Show(func() bool { return a.helmUI.loading.Get() || (a.helmUI.inspTab.Get() == 4 && a.helmUI.histLoading.Get()) }, func() {
+	ui.Show(func() bool {
+		return a.helmUI.loading.Get() || (a.helmUI.inspTab.Get() == 4 && a.helmUI.histLoading.Get())
+	}, func() {
 		ui.Row().Role(ui.RoleStatus).Busy(true).Style(s.Padding(12), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Spinner().Label(a.t("insp.helm.loading")).Style(s.Size(16, 16))
 			ui.Text(a.t("insp.helm.loading")).Style(stMuted)
@@ -1297,7 +1303,7 @@ func (a *App) helmInspectorBody() {
 										OnKey(onActivateKey(selectRev)).
 										Children(func() {
 											ui.Text(a.tf("insp.helm.revRow", rv.Revision, rv.Status)).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.SingleLine(true))
-											ui.Text(rv.Chart + " · " + rv.Description).Style(s.FontSize(11), s.SingleLine(true)).TooltipTruncated()
+											ui.Text(rv.Chart+" · "+rv.Description).Style(s.FontSize(11), s.SingleLine(true)).TooltipTruncated()
 										})
 									ui.Button(a.t("insp.helm.rollback")).
 										Label(a.tf("a11y.rollbackRev", rv.Revision)).

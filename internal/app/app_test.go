@@ -32,15 +32,15 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 	crdItem := kube.CRDItem{Name: "certificates.cert-manager.io", Group: "cert-manager.io", Version: "v1", Kind: "Certificate", Plural: "certificates", Scope: "Namespaced", CreatedAt: now, Age: "1d", RawJSON: `{"kind":"CustomResourceDefinition"}`}
 
 	a.snapshot.Set(&kube.ClusterSnapshot{
-		Namespaces:   []string{"All Namespaces", "default", "monitoring"},
-		FetchedAt:    now,
-		Nodes:        []kube.NodeItem{{Name: "worker-1", Status: "Ready", Roles: "worker", CPU: "8", Memory: "16.0 Gi", Version: "v1.32.0", InternalIP: "10.0.0.2", OSImage: "Linux", CreatedAt: now, Age: "1d", RawJSON: `{"kind":"Node"}`}},
-		Pods:         []kube.PodItem{{Name: "broken-job-0", Namespace: "monitoring", Status: "CrashLoopBackOff", Ready: "0/1", Restarts: 7, NodeName: "worker-1", PodIP: "10.244.0.11", ContainersCSV: "worker", CreatedAt: now, Age: "15m", RawJSON: `{"kind":"Pod"}`}},
-		Deployments:  []kube.DeploymentItem{{Name: "api-server", Namespace: "default", Ready: "2/2", ReadyReplicas: 2, DesiredReplicas: 2, UpToDate: 2, Available: 2, CreatedAt: now, Age: "6h", RawJSON: `{"kind":"Deployment"}`}},
-		StatefulSets: []kube.StatefulSetItem{{Name: "postgres", Namespace: "default", Ready: "2/2", ReadyReplicas: 2, DesiredReplicas: 2, CreatedAt: now, Age: "2d", RawJSON: `{"kind":"StatefulSet"}`}},
-		DaemonSets:   []kube.DaemonSetItem{{Name: "node-exporter", Namespace: "monitoring", Desired: 3, Current: 3, Ready: 3, Available: 3, NodeSelector: "kubernetes.io/os=linux", CreatedAt: now, Age: "5d", RawJSON: `{"kind":"DaemonSet"}`}},
-		Jobs:         []kube.JobItem{{Name: "db-seed", Namespace: "default", Status: "Complete", Completions: "1/1", Succeeded: 1, TargetCompletions: 1, Duration: "14s", CreatedAt: now, Age: "1h", RawJSON: `{"kind":"Job"}`}},
-		CronJobs:     []kube.CronJobItem{{Name: "cleanup", Namespace: "default", Schedule: "*/15 * * * *", Suspend: false, Active: 0, LastSchedule: "5m", CreatedAt: now, Age: "3d", RawJSON: `{"kind":"CronJob"}`}},
+		Namespaces:          []string{"All Namespaces", "default", "monitoring"},
+		FetchedAt:           now,
+		Nodes:               []kube.NodeItem{{Name: "worker-1", Status: "Ready", Roles: "worker", CPU: "8", Memory: "16.0 Gi", Version: "v1.32.0", InternalIP: "10.0.0.2", OSImage: "Linux", CreatedAt: now, Age: "1d", RawJSON: `{"kind":"Node"}`}},
+		Pods:                []kube.PodItem{{Name: "broken-job-0", Namespace: "monitoring", Status: "CrashLoopBackOff", Ready: "0/1", Restarts: 7, NodeName: "worker-1", PodIP: "10.244.0.11", ContainersCSV: "worker", CreatedAt: now, Age: "15m", RawJSON: `{"kind":"Pod"}`}},
+		Deployments:         []kube.DeploymentItem{{Name: "api-server", Namespace: "default", Ready: "2/2", ReadyReplicas: 2, DesiredReplicas: 2, UpToDate: 2, Available: 2, CreatedAt: now, Age: "6h", RawJSON: `{"kind":"Deployment"}`}},
+		StatefulSets:        []kube.StatefulSetItem{{Name: "postgres", Namespace: "default", Ready: "2/2", ReadyReplicas: 2, DesiredReplicas: 2, CreatedAt: now, Age: "2d", RawJSON: `{"kind":"StatefulSet"}`}},
+		DaemonSets:          []kube.DaemonSetItem{{Name: "node-exporter", Namespace: "monitoring", Desired: 3, Current: 3, Ready: 3, Available: 3, NodeSelector: "kubernetes.io/os=linux", CreatedAt: now, Age: "5d", RawJSON: `{"kind":"DaemonSet"}`}},
+		Jobs:                []kube.JobItem{{Name: "db-seed", Namespace: "default", Status: "Complete", Completions: "1/1", Succeeded: 1, TargetCompletions: 1, Duration: "14s", CreatedAt: now, Age: "1h", RawJSON: `{"kind":"Job"}`}},
+		CronJobs:            []kube.CronJobItem{{Name: "cleanup", Namespace: "default", Schedule: "*/15 * * * *", Suspend: false, Active: 0, LastSchedule: "5m", CreatedAt: now, Age: "3d", RawJSON: `{"kind":"CronJob"}`}},
 		Services:            []kube.ServiceItem{{Name: "api-svc", Namespace: "default", Type: "ClusterIP", ClusterIP: "10.96.1.5", ExternalIP: "<none>", Ports: "443/TCP", CreatedAt: now, Age: "6h", RawJSON: `{"kind":"Service","spec":{"ports":[{"port":443}]}}`}},
 		Ingresses:           []kube.IngressItem{{Name: "api-ing", Namespace: "default", Class: "nginx", Hosts: "api.example.com", Address: "203.0.113.5", Ports: "80, 443", CreatedAt: now, Age: "6h", RawJSON: `{"kind":"Ingress"}`}},
 		GatewayAPIInstalled: true,
@@ -48,10 +48,10 @@ func TestNativeUIViewsAndReactivity(t *testing.T) {
 		GatewayRoutes:       []kube.GatewayRouteItem{{Key: "HTTPRoute/default/api-route", Kind: "HTTPRoute", Name: "api-route", Namespace: "default", ParentRefs: "prod-gw:https", Hostnames: "api.example.com", Backends: "api-svc:443", Status: "Accepted", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "4h", RawJSON: `{"apiVersion":"gateway.networking.k8s.io/v1","kind":"HTTPRoute"}`}},
 		GatewayClasses:      []kube.GatewayClassItem{{Name: "envoy", Controller: "gateway.envoyproxy.io/gatewayclass-controller", Description: "Envoy Gateway", Status: "Accepted", APIVersion: "gateway.networking.k8s.io/v1", CreatedAt: now, Age: "2d", RawJSON: `{"apiVersion":"gateway.networking.k8s.io/v1","kind":"GatewayClass"}`}},
 		PVCs:                []kube.PVCItem{{Name: "pg-pvc", Namespace: "default", Status: "Bound", Volume: "pv-1", Capacity: "20Gi", AccessModes: "RWO", StorageClass: "gp3", CreatedAt: now, Age: "2d", RawJSON: `{"kind":"PersistentVolumeClaim"}`}},
-		ConfigMaps:   []kube.ConfigMapItem{{Name: "app-cm", Namespace: "default", KeysCount: 1, KeysPreview: "LOG_LEVEL", CreatedAt: now, Age: "1d", RawJSON: cmRaw}},
-		Secrets:      []kube.SecretItem{{Name: "app-secret", Namespace: "default", Type: "Opaque", KeysCount: 1, KeysPreview: "token", CreatedAt: now, Age: "1d", RawJSON: secRaw}},
-		CRDs:         []kube.CRDItem{crdItem},
-		Events:       []kube.EventItem{{Key: "ev-1", Type: "Warning", Reason: "BackOff", Namespace: "monitoring", Object: "Pod/broken-job-0", Count: 7, Message: "Back-off restarting container", Timestamp: now, Age: "1m", RawJSON: `{"kind":"Event"}`}},
+		ConfigMaps:          []kube.ConfigMapItem{{Name: "app-cm", Namespace: "default", KeysCount: 1, KeysPreview: "LOG_LEVEL", CreatedAt: now, Age: "1d", RawJSON: cmRaw}},
+		Secrets:             []kube.SecretItem{{Name: "app-secret", Namespace: "default", Type: "Opaque", KeysCount: 1, KeysPreview: "token", CreatedAt: now, Age: "1d", RawJSON: secRaw}},
+		CRDs:                []kube.CRDItem{crdItem},
+		Events:              []kube.EventItem{{Key: "ev-1", Type: "Warning", Reason: "BackOff", Namespace: "monitoring", Object: "Pod/broken-job-0", Count: 7, Message: "Back-off restarting container", Timestamp: now, Age: "1m", RawJSON: `{"kind":"Event"}`}},
 	})
 	rels := []helm.ReleaseItem{
 		{Name: "prometheus", Namespace: "monitoring", Revision: 3, Status: "deployed", Chart: "kube-prometheus-stack-65.0.0", AppVersion: "v0.77.1", Description: "Upgrade complete", UpdatedAt: now, Age: "3h"},
@@ -472,9 +472,9 @@ func TestVisualCraftIconsEmptyStatesAndAppIcon(t *testing.T) {
 	// 2. Verify programmatic PNG rasterization for window / Dock / Tray icons
 	pngHeader := "\x89PNG\r\n\x1a\n"
 	for name, data := range map[string][]byte{
-		"BrandIconPNG(128)":        BrandIconPNG(128),
-		"TrayIconPNG(64, false)":   TrayIconPNG(64, false),
-		"TrayIconPNG(36, true)":    TrayIconPNG(36, true),
+		"BrandIconPNG(128)":      BrandIconPNG(128),
+		"TrayIconPNG(64, false)": TrayIconPNG(64, false),
+		"TrayIconPNG(36, true)":  TrayIconPNG(36, true),
 	} {
 		if len(data) < 32 || string(data[:8]) != pngHeader {
 			t.Fatalf("%s did not return valid PNG bytes (len=%d)", name, len(data))
@@ -1373,12 +1373,12 @@ func TestInspectorResourceEventsTab(t *testing.T) {
 	a.autoRefresh.Set(false)
 	a.section.Set(sectionPods)
 	a.snapshot.Set(&kube.ClusterSnapshot{
-		Namespaces: []string{"All Namespaces", "default"},
-		FetchedAt:  now,
-		Nodes:      []kube.NodeItem{{Name: "worker-1", Status: "Ready", Roles: "worker", Age: "1d", RawJSON: `{"kind":"Node"}`}},
-		Pods:       []kube.PodItem{{Name: "api-0", Namespace: "default", Status: "CrashLoopBackOff", Ready: "0/1", ContainersCSV: "app", Age: "5m", RawJSON: `{"kind":"Pod"}`}},
+		Namespaces:  []string{"All Namespaces", "default"},
+		FetchedAt:   now,
+		Nodes:       []kube.NodeItem{{Name: "worker-1", Status: "Ready", Roles: "worker", Age: "1d", RawJSON: `{"kind":"Node"}`}},
+		Pods:        []kube.PodItem{{Name: "api-0", Namespace: "default", Status: "CrashLoopBackOff", Ready: "0/1", ContainersCSV: "app", Age: "5m", RawJSON: `{"kind":"Pod"}`}},
 		Deployments: []kube.DeploymentItem{{Name: "api-server", Namespace: "default", Ready: "2/2", ReadyReplicas: 2, DesiredReplicas: 2, Age: "1h", RawJSON: `{"kind":"Deployment"}`}},
-		PVCs:       []kube.PVCItem{{Name: "pg-data", Namespace: "default", Status: "Bound", Age: "2d", RawJSON: `{"kind":"PersistentVolumeClaim"}`}},
+		PVCs:        []kube.PVCItem{{Name: "pg-data", Namespace: "default", Status: "Bound", Age: "2d", RawJSON: `{"kind":"PersistentVolumeClaim"}`}},
 		Events: []kube.EventItem{
 			{Key: "ev-pod-warn", Type: "Warning", Reason: "BackOff", Namespace: "default", Object: "Pod/api-0", InvolvedKind: "Pod", InvolvedName: "api-0", InvolvedNS: "default", Source: "kubelet", Count: 5, Message: "Back-off restarting container", Timestamp: now.Add(-1 * time.Minute), Age: "1m", RawJSON: `{"kind":"Event","reason":"BackOff"}`},
 			{Key: "ev-pod-ok", Type: "Normal", Reason: "Pulled", Namespace: "default", Object: "Pod/api-0", InvolvedKind: "Pod", InvolvedName: "api-0", InvolvedNS: "default", Source: "kubelet", Count: 1, Message: "Container image already present", Timestamp: now.Add(-3 * time.Minute), Age: "3m", RawJSON: `{"kind":"Event","reason":"Pulled"}`},

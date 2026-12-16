@@ -41,6 +41,7 @@ type helmUIState struct {
 	newRepoName *ui.Signal[string]
 	newRepoURL  *ui.Signal[string]
 	repoLoading *ui.Signal[bool]
+	repoErr     *ui.Signal[string]
 }
 
 func newHelmUIState() helmUIState {
@@ -71,6 +72,7 @@ func newHelmUIState() helmUIState {
 		newRepoName: ui.NewSignal(""),
 		newRepoURL:  ui.NewSignal(""),
 		repoLoading: ui.NewSignal(false),
+		repoErr:     ui.NewSignal(""),
 	}
 }
 
@@ -94,7 +96,7 @@ func (a *App) refreshHelmAsync() {
 		}
 	})
 
-	go func() {
+	a.safeGo("helm-releases", func() {
 		defer func() {
 			a.helmUI.refreshMu.Lock()
 			a.helmUI.fetching = false
@@ -113,7 +115,7 @@ func (a *App) refreshHelmAsync() {
 			a.helmUI.err.Set("")
 			a.helmUI.releases.Set(&rels)
 		})
-	}()
+	})
 }
 
 func (a *App) reloadHelmRepos() {
@@ -125,13 +127,18 @@ func (a *App) reloadHelmRepos() {
 		repoFilter = allReposCanonical
 	}
 	query := a.helmUI.chartQuery.Peek()
-	go func() {
-		repos, charts, _ := a.helm.ListReposAndSearchCharts(repoFilter, query, 400)
+	a.safeGo("helm-repos", func() {
+		repos, charts, err := a.helm.ListReposAndSearchCharts(repoFilter, query, 400)
 		a.postUI(func() {
+			if err != nil {
+				a.helmUI.repoErr.Set(err.Error())
+				return
+			}
+			a.helmUI.repoErr.Set("")
 			a.helmUI.repos.Set(&repos)
 			a.helmUI.charts.Set(&charts)
 		})
-	}()
+	})
 }
 
 func (a *App) loadHelmDetail(ns, name string) {
@@ -146,7 +153,7 @@ func (a *App) loadHelmDetail(ns, name string) {
 	hc := a.helm
 	a.helmUI.loading.Set(true)
 	a.helmUI.detail.Set(nil)
-	go func() {
+	a.safeGo("helm-detail", func() {
 		detail, err := hc.GetReleaseLatestDetail(ns, name)
 		a.postUI(func() {
 			if a.contextGen.Load() != gen || a.helmUI.detailSeq.Load() != seq {
@@ -168,7 +175,7 @@ func (a *App) loadHelmDetail(ns, name string) {
 				a.loadHelmHistory()
 			}
 		})
-	}()
+	})
 }
 
 // loadHelmHistory lazily fetches revision history for the inspected Helm release
@@ -195,14 +202,18 @@ func (a *App) loadHelmHistory() {
 
 	a.helmUI.histLoading.Set(true)
 
-	go func() {
+	a.safeGo("helm-history", func() {
 		revs, err := hc.GetReleaseHistory(ns, name, 20)
 		a.postUI(func() {
 			if a.contextGen.Load() != gen || a.helmUI.detailSeq.Load() != detSeq || a.helmUI.histSeq.Load() != seq {
 				return
 			}
 			a.helmUI.histLoading.Set(false)
-			if err != nil || len(revs) == 0 {
+			if err != nil {
+				a.toast(a.tf("toast.helmHistoryLoadFailed", err.Error()))
+				return
+			}
+			if len(revs) == 0 {
 				return
 			}
 			cur := a.helmUI.detail.Peek()
@@ -224,5 +235,5 @@ func (a *App) loadHelmHistory() {
 			a.helmUI.diffRev.Set(diffRev)
 			a.helmUI.detail.Set(&upd)
 		})
-	}()
+	})
 }

@@ -4,8 +4,9 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
 	"runtime"
-	"time"
+	"runtime/debug"
 
 	"github.com/skyline75489/kubenaut/internal/app"
 	"github.com/skyline75489/kubenaut/internal/brand"
@@ -36,6 +37,36 @@ func main() {
 		return
 	}
 
+	if code := runProtected(runApp); code != 0 {
+		os.Exit(code)
+	}
+}
+
+// runProtected runs fn with top-level panic recovery: panics are written to the
+// shared crash log and stderr, and the process exits non-zero without losing
+// the diagnostic stack.
+func runProtected(fn func() error) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			path, writeErr := app.WriteCrashReport("main", r, debug.Stack())
+			fmt.Fprintf(os.Stderr, "%s crashed: %v\n", brand.Name, r)
+			if path != "" {
+				fmt.Fprintf(os.Stderr, "Crash report: %s\n", path)
+			}
+			if writeErr != nil {
+				fmt.Fprintf(os.Stderr, "Failed to write crash report: %v\n", writeErr)
+			}
+			code = 1
+		}
+	}()
+	if err := fn(); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", brand.Name, err)
+		return 1
+	}
+	return 0
+}
+
+func runApp() error {
 	client, err := kube.NewClient(*flagKubeconfig)
 	if err != nil {
 		log.Printf("kubeconfig warning: %v", err)
@@ -78,9 +109,13 @@ func main() {
 		})
 
 		if iconPNG := app.BrandIconPNG(128); len(iconPNG) > 0 {
-			_ = win.SetIcon(iconPNG)
+			if err := win.SetIcon(iconPNG); err != nil {
+				log.Printf("kubenaut: set window icon: %v", err)
+			}
 			if runtime.GOOS == "darwin" {
-				_ = mygo.App.Dock.SetIcon(iconPNG)
+				if err := mygo.App.Dock.SetIcon(iconPNG); err != nil {
+					log.Printf("kubenaut: set dock icon: %v", err)
+				}
 			}
 		}
 		kubeApp.AttachTray(win)
@@ -104,18 +139,8 @@ func main() {
 		})
 
 		// Fallback safety poll only when Watch streams are unavailable (ActiveWatches == 0)
-		go func() {
-			ticker := time.NewTicker(30 * time.Second)
-			defer ticker.Stop()
-			for range ticker.C {
-				if kubeApp.AutoRefreshEnabled() && kubeApp.ActiveWatchesCount() == 0 {
-					kubeApp.Refresh()
-				}
-			}
-		}()
+		kubeApp.StartAutoRefreshFallback()
 	})
 
-	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
-	}
+	return mygo.App.Run()
 }

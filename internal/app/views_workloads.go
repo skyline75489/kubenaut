@@ -489,48 +489,48 @@ func (a *App) podsView() {
 					cellText(p.Age, stMuted)
 				}
 			}).Label(a.t("sec.pods")).RowLabel(func(p kube.PodItem) string {
-			return fmt.Sprintf("%s/%s, %s, %s", p.Namespace, p.Name, p.Status, p.Ready)
-		}).RoundRows().Sort(a.tables.pods.sort).Select(a.tables.pods.sel).CellMenu(func(m *ui.Menu, p kube.PodItem, _ int) {
-			m.Item(a.t("menu.viewLogs")).OnClick(func() {
-				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
-				a.insp.tab.Set(podTabLogs)
-			})
-			openShellItem := m.Item(a.t("menu.openShell"))
-			if !p.CanExec() {
-				st := p.Status
-				if st == "" {
-					st = "Unknown"
-				}
-				openShellItem.Disabled(true).Tooltip(a.tf("insp.shellPodNotRunning", st))
-			} else {
-				openShellItem.OnClick(func() {
+				return fmt.Sprintf("%s/%s, %s, %s", p.Namespace, p.Name, p.Status, p.Ready)
+			}).RoundRows().Sort(a.tables.pods.sort).Select(a.tables.pods.sel).CellMenu(func(m *ui.Menu, p kube.PodItem, _ int) {
+				m.Item(a.t("menu.viewLogs")).OnClick(func() {
 					a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
-					a.insp.tab.Set(podTabShell)
-					a.startPodExecSession()
+					a.insp.tab.Set(podTabLogs)
 				})
-			}
-			m.Item(a.t("menu.portForward")).OnClick(func() {
-				a.openPortForwardModalWithPorts("Pod", p.Namespace, p.Name, p.TargetPorts())
-			})
-			m.Item(a.t("menu.viewYAML")).OnClick(func() {
-				a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
-				a.insp.tab.Set(inspTabYAML)
-			})
-			m.Item(a.t("common.editApply")).OnClick(func() {
-				a.openEditYAMLForResource("", "Pod", p.Namespace, p.Name, p.RawJSON)
-			})
-			m.Separator()
-			m.Item(a.t("menu.copyPodName")).OnClick(func() { a.copyText(p.Name, "Pod") })
-			if p.NodeName != "" {
-				m.Item(a.t("menu.copyNodeName")).OnClick(func() { a.copyText(p.NodeName, "Node") })
-			}
-			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("", "Pod", p.Namespace, p.Name, p.RawJSON) })
-			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Pod", p.Namespace, p.Name, p.RawJSON) })
-			m.Separator()
-			m.Item(a.t("menu.deletePod")).Danger().OnClick(func() {
-				a.confirmDeleteResource("Pod", p.Namespace, p.Name)
-			})
-		}).Style(s.Width(s.Fill), s.Grow(1))
+				openShellItem := m.Item(a.t("menu.openShell"))
+				if !p.CanExec() {
+					st := p.Status
+					if st == "" {
+						st = "Unknown"
+					}
+					openShellItem.Disabled(true).Tooltip(a.tf("insp.shellPodNotRunning", st))
+				} else {
+					openShellItem.OnClick(func() {
+						a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
+						a.insp.tab.Set(podTabShell)
+						a.startPodExecSession()
+					})
+				}
+				m.Item(a.t("menu.portForward")).OnClick(func() {
+					a.openPortForwardModalWithPorts("Pod", p.Namespace, p.Name, p.TargetPorts())
+				})
+				m.Item(a.t("menu.viewYAML")).OnClick(func() {
+					a.openInspector("Pod", p.Namespace, p.Name, p.RawJSON, p.ContainerList(), 0)
+					a.insp.tab.Set(inspTabYAML)
+				})
+				m.Item(a.t("common.editApply")).OnClick(func() {
+					a.openEditYAMLForResource("", "Pod", p.Namespace, p.Name, p.RawJSON)
+				})
+				m.Separator()
+				m.Item(a.t("menu.copyPodName")).OnClick(func() { a.copyText(p.Name, "Pod") })
+				if p.NodeName != "" {
+					m.Item(a.t("menu.copyNodeName")).OnClick(func() { a.copyText(p.NodeName, "Node") })
+				}
+				m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("", "Pod", p.Namespace, p.Name, p.RawJSON) })
+				m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("", "Pod", p.Namespace, p.Name, p.RawJSON) })
+				m.Separator()
+				m.Item(a.t("menu.deletePod")).Danger().OnClick(func() {
+					a.confirmDeleteResource("Pod", p.Namespace, p.Name)
+				})
+			}).Style(s.Width(s.Fill), s.Grow(1))
 			keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.pods.sel)
 		})
 	}, func() {

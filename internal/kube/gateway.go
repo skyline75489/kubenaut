@@ -121,6 +121,7 @@ func (c *Client) discoverGatewayVersions(ctx context.Context) (map[string]string
 		wg.Add(1)
 		go func(idx int, v string) {
 			defer wg.Done()
+			defer recoverGoroutine("gateway-discovery-versions")
 			rb, rerr := c.do(ctx, http.MethodGet, "/apis/"+gatewayAPIGroup+"/"+url.PathEscape(v))
 			if rerr != nil {
 				return
@@ -185,6 +186,7 @@ func (c *Client) probeGatewayV1Fallback(ctx context.Context) (map[string]string,
 		wg.Add(1)
 		go func(plural string, vers []string) {
 			defer wg.Done()
+			defer recoverGoroutine("gateway-v1-fallback-probe")
 			for _, v := range vers {
 				if _, err := c.streamKubeList(ctx, gatewayListPath(v, plural)+"?limit=1", func(dec *json.Decoder, _ stringInterner) error {
 					var skip jsonDiscard
@@ -231,6 +233,7 @@ func (c *Client) fetchGatewaySnapshot(ctx context.Context) gatewayFetchResult {
 		wg.Add(1)
 		go func(ver string) {
 			defer wg.Done()
+			defer recoverGoroutine("gateway-classes")
 			items, rv, err := c.fetchGatewayClasses(ctx, ver)
 			if err != nil {
 				return
@@ -246,6 +249,7 @@ func (c *Client) fetchGatewaySnapshot(ctx context.Context) gatewayFetchResult {
 		wg.Add(1)
 		go func(ver string) {
 			defer wg.Done()
+			defer recoverGoroutine("gateways")
 			items, rv, err := c.fetchGateways(ctx, ver)
 			if err != nil {
 				return
@@ -262,6 +266,7 @@ func (c *Client) fetchGatewaySnapshot(ctx context.Context) gatewayFetchResult {
 			wg.Add(1)
 			go func(sp gatewayRouteSpec, ver string) {
 				defer wg.Done()
+				defer recoverGoroutine("gateway-routes")
 				items, rv, err := c.fetchGatewayRoutes(ctx, ver, sp.plural, sp.kind)
 				if err != nil {
 					return

@@ -136,9 +136,11 @@ func (a *App) closeLogTerminal() {
 	a.logs.termMu.Unlock()
 
 	if conn != nil {
+		// Best-effort cleanup of the log stream terminal.
 		_ = conn.Close()
 	}
 	if term != nil {
+		// Best-effort cleanup; the terminal instance is being discarded.
 		_ = term.Close()
 	}
 	a.logs.termID.Set(0)
@@ -190,6 +192,7 @@ func (a *App) resetLogTerminal() *terminal.Terminal {
 		},
 	})
 	if err != nil {
+		// Best-effort cleanup when terminal initialization fails.
 		_ = conn.Close()
 		return nil
 	}
@@ -204,9 +207,11 @@ func (a *App) resetLogTerminal() *terminal.Terminal {
 	a.logs.termMu.Unlock()
 
 	if oldConn != nil {
+		// Best-effort cleanup after swapping in the new log terminal.
 		_ = oldConn.Close()
 	}
 	if oldTerm != nil {
+		// Best-effort cleanup after swapping in the new log terminal.
 		_ = oldTerm.Close()
 	}
 
@@ -321,7 +326,7 @@ func (a *App) savePodLogsToFile() {
 	}
 
 	title := a.t("insp.saveLogs")
-	go func() {
+	a.safeGo("save-pod-logs", func() {
 		chosen, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:            win,
 			Title:             title,
@@ -349,5 +354,5 @@ func (a *App) savePodLogsToFile() {
 		a.postUI(func() {
 			a.toast(a.tf("toast.savedLogs", filepath.Base(chosen)))
 		})
-	}()
+	})
 }

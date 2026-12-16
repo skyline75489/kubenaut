@@ -21,25 +21,25 @@ type App struct {
 	hasWindow          bool
 
 	// Layout & global UI state
-	sidebarWidth    *ui.Signal[float32]
-	inspectorHeight *ui.Signal[float32]
-	section         *ui.Signal[int]
-	hasClient       *ui.Signal[bool]
-	kubeContext     *ui.Signal[string]
-	activeServer    *ui.Signal[string]
-	contextsList    *ui.Signal[*[]kube.ContextInfo]
-	kubeconfigPaths *ui.Signal[*[]string]
-	kubeconfigErr   *ui.Signal[string]
-	ctxPickerOpen   *ui.Signal[bool]
-	ctxPickerSearch *ui.Signal[string]
-	clusterSwitching *ui.Signal[bool]
-	namespace       *ui.Signal[string]
-	search          *ui.Signal[string]
-	drillReturn     *ui.Signal[*drillReturnState]
-	filterCache     *smartFilterIndex
-	autoRefresh     *ui.Signal[bool]
-	themeMode           *ui.Signal[int]    // 0 = System, 1 = Light, 2 = Dark
-	themePreset         *ui.Signal[string] // preset ID from themePresets
+	sidebarWidth        *ui.Signal[float32]
+	inspectorHeight     *ui.Signal[float32]
+	section             *ui.Signal[int]
+	hasClient           *ui.Signal[bool]
+	kubeContext         *ui.Signal[string]
+	activeServer        *ui.Signal[string]
+	contextsList        *ui.Signal[*[]kube.ContextInfo]
+	kubeconfigPaths     *ui.Signal[*[]string]
+	kubeconfigErr       *ui.Signal[string]
+	ctxPickerOpen       *ui.Signal[bool]
+	ctxPickerSearch     *ui.Signal[string]
+	clusterSwitching    *ui.Signal[bool]
+	namespace           *ui.Signal[string]
+	search              *ui.Signal[string]
+	drillReturn         *ui.Signal[*drillReturnState]
+	filterCache         *smartFilterIndex
+	autoRefresh         *ui.Signal[bool]
+	themeMode           *ui.Signal[int]     // 0 = System, 1 = Light, 2 = Dark
+	themePreset         *ui.Signal[string]  // preset ID from themePresets
 	accentColor         *ui.Signal[string]  // "" (theme default) or accent preset ID
 	uiDensity           *ui.Signal[int]     // 0 = Compact, 1 = Comfortable, 2 = Spacious
 	uiScale             *ui.Signal[float64] // Interface scale percentage: 80..150 (100 = 1.0x)
@@ -68,6 +68,9 @@ type App struct {
 
 	// Preference persistence
 	pref prefPersistence
+
+	// Crash notification hook (tests can intercept the toast text).
+	crashHook func(string)
 
 	// Native System Tray & Window handle (desktop runtime only)
 	sysTray trayState
@@ -123,24 +126,24 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 	detectedEds := DetectExternalEditors()
 
 	a := &App{
-		client:           client,
-		helm:             helmClient,
-		sidebarWidth:     ui.NewSignal[float32](215),
-		inspectorHeight:  ui.NewSignal[float32](270),
-		section:          ui.NewSignal(sectionOverview),
-		hasClient:        ui.NewSignal(client != nil),
-		kubeContext:      ui.NewSignal(""),
-		activeServer:     ui.NewSignal(""),
-		contextsList:     ui.NewSignal(&emptyCtxs),
-		kubeconfigPaths:  ui.NewSignal(&emptyKCPaths),
-		kubeconfigErr:    ui.NewSignal(""),
-		ctxPickerOpen:    ui.NewSignal(false),
-		ctxPickerSearch:  ui.NewSignal(""),
-		clusterSwitching: ui.NewSignal(false),
-		namespace:        ui.NewSignal("All Namespaces"),
-		search:          ui.NewSignal(""),
-		drillReturn:     ui.NewSignal[*drillReturnState](nil),
-		autoRefresh:     ui.NewSignal(true),
+		client:              client,
+		helm:                helmClient,
+		sidebarWidth:        ui.NewSignal[float32](215),
+		inspectorHeight:     ui.NewSignal[float32](270),
+		section:             ui.NewSignal(sectionOverview),
+		hasClient:           ui.NewSignal(client != nil),
+		kubeContext:         ui.NewSignal(""),
+		activeServer:        ui.NewSignal(""),
+		contextsList:        ui.NewSignal(&emptyCtxs),
+		kubeconfigPaths:     ui.NewSignal(&emptyKCPaths),
+		kubeconfigErr:       ui.NewSignal(""),
+		ctxPickerOpen:       ui.NewSignal(false),
+		ctxPickerSearch:     ui.NewSignal(""),
+		clusterSwitching:    ui.NewSignal(false),
+		namespace:           ui.NewSignal("All Namespaces"),
+		search:              ui.NewSignal(""),
+		drillReturn:         ui.NewSignal[*drillReturnState](nil),
+		autoRefresh:         ui.NewSignal(true),
 		themeMode:           ui.NewSignal(0),
 		themePreset:         ui.NewSignal("default"),
 		accentColor:         ui.NewSignal(""),
@@ -213,8 +216,8 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 	return a
 }
 
-func (a *App) SetHasWindow(v bool)             { a.hasWindow = v }
-func (a *App) SetExplicitKubeconfig(p string)  { a.explicitKubeconfig = strings.TrimSpace(p) }
+func (a *App) SetHasWindow(v bool)            { a.hasWindow = v }
+func (a *App) SetExplicitKubeconfig(p string) { a.explicitKubeconfig = strings.TrimSpace(p) }
 func (a *App) SetInitialKubeconfigError(e error) {
 	if e != nil {
 		a.kubeconfigErr.Set(e.Error())

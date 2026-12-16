@@ -30,33 +30,33 @@ type inspectorState struct {
 }
 
 type inspectorUIState struct {
-	tab            *ui.Signal[int]
-	clean          *ui.Signal[bool]
-	wrap           *ui.Signal[bool]
-	filter         *ui.Signal[string]
-	filterOpen     *ui.Signal[bool]
-	actionsOpen    *ui.Signal[bool]
-	logOptsOpen    *ui.Signal[bool]
-	diffOptsOpen   *ui.Signal[bool]
-	formatting     *ui.Signal[bool]
-	formatSeq      atomic.Uint64
-	rawLoading     *ui.Signal[bool]
-	rawSeq         atomic.Uint64
-	events         *ui.Signal[*[]kube.EventItem]
-	eventsLoading  *ui.Signal[bool]
-	eventsErr      *ui.Signal[string]
-	eventsFilter   *ui.Signal[string]
-	eventsWarnOnly *ui.Signal[bool]
-	eventsSort     *ui.Signal[ui.SortOrder]
-	eventsSel      *ui.Signal[string]
-	eventsSeq      atomic.Uint64
-	eventsLoaded   string
-	editor         *editor.State
-	secretReveal   *ui.Signal[bool]
-	cmSelectedKey  *ui.Signal[string]
-	cmCertViewMode *ui.Signal[int]
+	tab             *ui.Signal[int]
+	clean           *ui.Signal[bool]
+	wrap            *ui.Signal[bool]
+	filter          *ui.Signal[string]
+	filterOpen      *ui.Signal[bool]
+	actionsOpen     *ui.Signal[bool]
+	logOptsOpen     *ui.Signal[bool]
+	diffOptsOpen    *ui.Signal[bool]
+	formatting      *ui.Signal[bool]
+	formatSeq       atomic.Uint64
+	rawLoading      *ui.Signal[bool]
+	rawSeq          atomic.Uint64
+	events          *ui.Signal[*[]kube.EventItem]
+	eventsLoading   *ui.Signal[bool]
+	eventsErr       *ui.Signal[string]
+	eventsFilter    *ui.Signal[string]
+	eventsWarnOnly  *ui.Signal[bool]
+	eventsSort      *ui.Signal[ui.SortOrder]
+	eventsSel       *ui.Signal[string]
+	eventsSeq       atomic.Uint64
+	eventsLoaded    string
+	editor          *editor.State
+	secretReveal    *ui.Signal[bool]
+	cmSelectedKey   *ui.Signal[string]
+	cmCertViewMode  *ui.Signal[int]
 	cmKeyPickerOpen *ui.Signal[bool]
-	cmKeySearch    *ui.Signal[string]
+	cmKeySearch     *ui.Signal[string]
 }
 
 func newInspectorUIState() inspectorUIState {
@@ -100,6 +100,8 @@ func (a *App) fetchStateRawJSON(ctx context.Context, ins *inspectorState) (strin
 			if raw, err := a.client.FetchResourceJSON(ctx, "", "Event", ins.Namespace, ins.FallbackEvent.Name); err == nil && raw != "" {
 				return raw, nil
 			}
+			// Fall back to the cached event below when the live lookup fails or
+			// the event has been pruned from the API server.
 		}
 		if ins.FallbackEvent != nil {
 			return kube.SynthesizeEventJSON(*ins.FallbackEvent), nil
@@ -136,7 +138,7 @@ func (a *App) loadInspectorRawJSON() {
 	snapIns := *ins
 	a.insp.rawLoading.Set(true)
 
-	go func() {
+	a.safeGo("inspector-raw-json", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		raw, err := a.fetchStateRawJSON(ctx, &snapIns)
@@ -170,7 +172,7 @@ func (a *App) loadInspectorRawJSON() {
 				a.insp.tab.Set(newIdx)
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) openEventInspector(ev kube.EventItem) {
@@ -348,7 +350,7 @@ func (a *App) loadInspectorEvents() {
 	a.insp.eventsLoading.Set(true)
 	a.insp.eventsErr.Set("")
 
-	go func() {
+	a.safeGo("inspector-events", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		evts, err := cli.FetchResourceEvents(ctx, kind, ns, name)
@@ -363,5 +365,5 @@ func (a *App) loadInspectorEvents() {
 			}
 			a.insp.events.Set(&evts)
 		})
-	}()
+	})
 }

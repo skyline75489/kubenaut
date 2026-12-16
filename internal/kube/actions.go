@@ -118,8 +118,10 @@ func (c *Client) StreamPodLogs(ctx context.Context, namespace, pod, container st
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
+		defer recoverGoroutine("pod-log-stream-close")
 		select {
 		case <-ctx.Done():
+			// Best-effort close to unblock the log stream reader on cancellation.
 			_ = body.Close()
 		case <-done:
 		}
@@ -132,6 +134,7 @@ func (c *Client) StreamPodLogs(ctx context.Context, namespace, pod, container st
 	ch := make(chan readRes, 32)
 	go func() {
 		defer close(ch)
+		defer recoverGoroutine("pod-log-stream-reader")
 		reader := bufio.NewReaderSize(body, 32*1024)
 		buf := make([]byte, 8192)
 		for {
@@ -639,6 +642,8 @@ func JSONToYAML(rawJSON string, stripManagedFields bool) string {
 	if err := enc.Encode(obj); err != nil {
 		return rawJSON
 	}
+	// yaml.Encoder.Close only releases encoder state for in-memory buffers;
+	// the encoded document is already complete in buf.
 	_ = enc.Close()
 	return buf.String()
 }

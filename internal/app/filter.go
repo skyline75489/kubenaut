@@ -327,13 +327,13 @@ type smartFilterIndex struct {
 	secSet     map[nsName]struct{}
 
 	// Owner & label inverted indexes over scopedPods for O(1) workload/service reverse checks
-	ownerSTS               map[nsName]struct{}
-	ownerDS                map[nsName]struct{}
-	ownerJob               map[nsName]struct{}
-	ownerRSByNS            map[string][]string // all ReplicaSet-owned scoped pods
-	ownerRSUnlabeledByNS   map[string][]string // ReplicaSet-owned scoped pods with LabelsKV == ""
-	unlabeledNoOwnerByNS   map[string][]string // OwnerKind == "" && LabelsKV == ""
-	podsByLabel            map[nsLabel][]int   // (ns, "k=v") -> indices into scopedPods
+	ownerSTS             map[nsName]struct{}
+	ownerDS              map[nsName]struct{}
+	ownerJob             map[nsName]struct{}
+	ownerRSByNS          map[string][]string // all ReplicaSet-owned scoped pods
+	ownerRSUnlabeledByNS map[string][]string // ReplicaSet-owned scoped pods with LabelsKV == ""
+	unlabeledNoOwnerByNS map[string][]string // OwnerKind == "" && LabelsKV == ""
+	podsByLabel          map[nsLabel][]int   // (ns, "k=v") -> indices into scopedPods
 
 	// Scope-specific precomputed indexes
 	cronJobSet         map[nsName]struct{} // Jobs owned by cronjob:<val>

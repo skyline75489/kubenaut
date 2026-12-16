@@ -104,6 +104,7 @@ func (a *App) SwitchToContext(ctxName string) {
 	a.metrics.Set(&kube.MetricsSnapshot{})
 	a.helmUI.releases.Set(&emptyRels)
 	a.helmUI.err.Set("")
+	a.helmUI.repoErr.Set("")
 	a.clearActiveCRD()
 	a.drillReturn.Set(nil)
 	a.gwRouteKind.Set(a.t("gw.routes.all"))
@@ -149,7 +150,10 @@ func (a *App) reloadKubeconfigSources(extraPaths []string, preferredCtx string, 
 	}
 
 	if preferredCtx != "" && slices.Contains(newClient.Contexts, preferredCtx) {
-		_ = newClient.SwitchContext(preferredCtx)
+		if err := newClient.SwitchContext(preferredCtx); err != nil {
+			a.kubeconfigErr.Set(err.Error())
+			return fmt.Errorf("switch to context %q: %w", preferredCtx, err)
+		}
 	}
 
 	a.contextGen.Add(1)
@@ -175,6 +179,7 @@ func (a *App) reloadKubeconfigSources(extraPaths []string, preferredCtx string, 
 	a.metrics.Set(&kube.MetricsSnapshot{})
 	a.helmUI.releases.Set(&emptyRels)
 	a.helmUI.err.Set("")
+	a.helmUI.repoErr.Set("")
 	a.clearActiveCRD()
 	a.drillReturn.Set(nil)
 	a.gwRouteKind.Set(a.t("gw.routes.all"))
@@ -263,7 +268,7 @@ func (a *App) RemoveKubeconfigFile(target string) {
 		a.clusterSwitching.Set(false)
 		emptySnap := &kube.ClusterSnapshot{Namespaces: []string{allNamespacesCanonical}}
 		a.snapshot.Set(emptySnap)
-	a.metrics.Set(&kube.MetricsSnapshot{})
+		a.metrics.Set(&kube.MetricsSnapshot{})
 		a.syncClientSignals()
 		a.kubeconfigErr.Set(err.Error())
 		a.refreshTray()
@@ -294,7 +299,7 @@ func (a *App) OpenKubeconfigFileDialog() {
 		}
 	}
 
-	go func() {
+	a.safeGo("open-kubeconfig-dialog", func() {
 		chosen, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:          win,
 			Title:           a.t("onboard.openFile"),
@@ -309,9 +314,12 @@ func (a *App) OpenKubeconfigFileDialog() {
 			return
 		}
 		a.postUI(func() {
-			_ = a.AddKubeconfigFiles(chosen)
+			if err := a.AddKubeconfigFiles(chosen); err != nil {
+				// AddKubeconfigFiles already surfaced the failure via toast and kubeconfigErr.
+				return
+			}
 		})
-	}()
+	})
 }
 
 func (a *App) openPasteKubeconfigModal() {
@@ -807,7 +815,7 @@ func (a *App) Refresh() {
 	a.refreshHelmAsync()
 	a.refreshMetricsAsync()
 
-	go func() {
+	a.safeGo("cluster-refresh", func() {
 		defer func() {
 			cancel()
 			a.refreshMu.Lock()
@@ -858,7 +866,7 @@ func (a *App) Refresh() {
 				a.loadCRDInstances(*curCRD)
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) allNamespaces() []string {

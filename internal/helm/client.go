@@ -470,7 +470,9 @@ func (h *Client) listReleasesStreaming(ns string) ([]ReleaseItem, bool, error) {
 				}
 				gotName = p.Name != ""
 			case "namespace":
-				_ = rdec.Decode(&p.Namespace)
+				if rdec.Decode(&p.Namespace) != nil {
+					return ReleaseItem{}, false
+				}
 			case "version":
 				var v int
 				if rdec.Decode(&v) == nil && v > 0 {
@@ -527,7 +529,9 @@ func (h *Client) listReleasesStreaming(ns string) ([]ReleaseItem, bool, error) {
 					if earlyStop {
 						return formatSummaryPayload(&p, itemNS), true
 					}
-					_, _ = rdec.Token() // consume '}'
+					if _, err := rdec.Token(); err != nil {
+						return ReleaseItem{}, false
+					}
 				}
 			default:
 				var skip jsonDiscard
@@ -590,10 +594,12 @@ func (h *Client) listReleasesStreaming(ns string) ([]ReleaseItem, bool, error) {
 				}
 				continue
 			}
-			hintVer, _ := strconv.Atoi(obj.Metadata.Labels["version"])
+			hintVer, _ := strconv.Atoi(obj.Metadata.Labels["version"]) // absent/non-numeric label just skips the hint
 			if hintVer <= 0 {
 				if i := strings.LastIndex(obj.Metadata.Name, ".v"); i >= 0 {
-					hintVer, _ = strconv.Atoi(obj.Metadata.Name[i+2:])
+					if parsed, err := strconv.Atoi(obj.Metadata.Name[i+2:]); err == nil {
+						hintVer = parsed
+					}
 				}
 			}
 			if relName := obj.Metadata.Labels["name"]; relName != "" && hintVer > 0 {
@@ -677,6 +683,8 @@ func encodeYAMLMap(m map[string]interface{}) string {
 	if err := enc.Encode(m); err != nil {
 		return fmt.Sprintf("# error encoding YAML: %v\n", err)
 	}
+	// Encoder.Close only releases state for this in-memory buffer; the YAML
+	// document has already been flushed into buf by Encode.
 	_ = enc.Close()
 	return buf.String()
 }

@@ -247,15 +247,15 @@ func TestGenerateReadmeScreenshots(t *testing.T) {
 		a.helmUI.loading.Set(false)
 		a.helmUI.diffRev.Set(4)
 		a.helmUI.detail.Set(&helm.ReleaseDetail{
-			Name:         "api-gateway",
-			Namespace:    "production",
-			Revision:     5,
-			Status:       "deployed",
-			ChartName:    "api-gateway",
-			ChartVersion: "2.14.0",
-			AppVersion:   "2.14.0",
-			Updated:      now.Add(-6 * time.Hour).Format(time.RFC3339),
-			Description:  "Upgrade complete",
+			Name:           "api-gateway",
+			Namespace:      "production",
+			Revision:       5,
+			Status:         "deployed",
+			ChartName:      "api-gateway",
+			ChartVersion:   "2.14.0",
+			AppVersion:     "2.14.0",
+			Updated:        now.Add(-6 * time.Hour).Format(time.RFC3339),
+			Description:    "Upgrade complete",
 			UserValuesYAML: "replicaCount: 3\nimage:\n  repository: ghcr.io/acme/api-gateway\n  tag: \"2.14.0\"\nautoscaling:\n  enabled: true\n  minReplicas: 2\n  maxReplicas: 12\nresources:\n  requests:\n    cpu: 250m\n    memory: 256Mi\n  limits:\n    cpu: 1000m\n    memory: 512Mi\n",
 			History: []helm.RevisionItem{
 				{Revision: 5, Status: "deployed", Chart: "api-gateway-2.14.0", Description: "Upgrade complete", UserValuesYAML: "replicaCount: 3\nimage:\n  repository: ghcr.io/acme/api-gateway\n  tag: \"2.14.0\"\nautoscaling:\n  enabled: true\n  minReplicas: 2\n  maxReplicas: 12\nresources:\n  requests:\n    cpu: 250m\n    memory: 256Mi\n  limits:\n    cpu: 1000m\n    memory: 512Mi\n"},

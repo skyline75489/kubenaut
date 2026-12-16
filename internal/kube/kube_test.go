@@ -952,11 +952,11 @@ func TestWatchHubCoWGenerationsAndSmartAgeRefresh(t *testing.T) {
 
 func TestStartPodExecRejectsNonRunningPods(t *testing.T) {
 	pods := map[string]string{
-		"done-job":     `{"metadata":{"name":"done-job","namespace":"prod"},"status":{"phase":"Succeeded","containerStatuses":[{"name":"job","state":{"terminated":{"reason":"Completed"}}}]}}`,
-		"pending-pod":  `{"metadata":{"name":"pending-pod","namespace":"prod"},"status":{"phase":"Pending"}}`,
-		"failed-pod":   `{"metadata":{"name":"failed-pod","namespace":"prod"},"status":{"phase":"Failed","reason":"Evicted"}}`,
-		"term-pod":     `{"metadata":{"name":"term-pod","namespace":"prod","deletionTimestamp":"2026-12-14T10:00:00Z"},"status":{"phase":"Running"}}`,
-		"crash-pod":    `{"metadata":{"name":"crash-pod","namespace":"prod"},"status":{"phase":"Running","containerStatuses":[{"name":"app","state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}`,
+		"done-job":    `{"metadata":{"name":"done-job","namespace":"prod"},"status":{"phase":"Succeeded","containerStatuses":[{"name":"job","state":{"terminated":{"reason":"Completed"}}}]}}`,
+		"pending-pod": `{"metadata":{"name":"pending-pod","namespace":"prod"},"status":{"phase":"Pending"}}`,
+		"failed-pod":  `{"metadata":{"name":"failed-pod","namespace":"prod"},"status":{"phase":"Failed","reason":"Evicted"}}`,
+		"term-pod":    `{"metadata":{"name":"term-pod","namespace":"prod","deletionTimestamp":"2026-12-14T10:00:00Z"},"status":{"phase":"Running"}}`,
+		"crash-pod":   `{"metadata":{"name":"crash-pod","namespace":"prod"},"status":{"phase":"Running","containerStatuses":[{"name":"app","state":{"waiting":{"reason":"CrashLoopBackOff"}}}]}}`,
 	}
 	var execCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

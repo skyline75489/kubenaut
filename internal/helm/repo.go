@@ -194,8 +194,14 @@ func (h *Client) RemoveRepo(name string) error {
 	if !rf.Remove(name) {
 		return nil
 	}
-	_ = os.Remove(filepath.Join(cacheDir, helmpath.CacheIndexFile(name)))
-	_ = os.Remove(filepath.Join(cacheDir, helmpath.CacheChartsFile(name)))
+	for _, cacheFile := range []string{
+		filepath.Join(cacheDir, helmpath.CacheIndexFile(name)),
+		filepath.Join(cacheDir, helmpath.CacheChartsFile(name)),
+	} {
+		if err := os.Remove(cacheFile); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove cached repository file %s: %w", cacheFile, err)
+		}
+	}
 	return rf.WriteFile(cfgPath, 0o644)
 }
 
@@ -207,7 +213,9 @@ func (h *Client) UpdateAllRepos() error {
 	if len(rf.Repositories) == 0 {
 		return nil
 	}
-	_ = os.MkdirAll(cacheDir, 0o755)
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return fmt.Errorf("create chart repository cache directory %s: %w", cacheDir, err)
+	}
 	settings := h.newSettings("default")
 	var errs []string
 	for _, entry := range rf.Repositories {

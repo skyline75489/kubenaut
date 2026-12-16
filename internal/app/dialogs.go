@@ -226,7 +226,7 @@ func (a *App) openEditYAMLForResource(apiVersion, kind, ns, name, rawJSON string
 	}
 	cli := a.client
 	gen := a.contextGen.Load()
-	go func() {
+	a.safeGo("fetch-resource-yaml", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		raw, err := cli.FetchResourceJSON(ctx, apiVersion, kind, ns, name)
@@ -240,7 +240,7 @@ func (a *App) openEditYAMLForResource(apiVersion, kind, ns, name, rawJSON string
 			}
 			a.openEditYAMLModal(raw)
 		})
-	}()
+	})
 }
 
 func (a *App) openEditYAMLForCRInstance(cr kube.CRInstanceItem) {
@@ -254,7 +254,7 @@ func (a *App) openEditYAMLForCRInstance(cr kube.CRInstanceItem) {
 	cli := a.client
 	gen := a.contextGen.Load()
 	crCopy := cr
-	go func() {
+	a.safeGo("fetch-cr-instance-yaml", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		raw, err := cli.FetchCRInstanceJSON(ctx, crCopy)
@@ -268,7 +268,7 @@ func (a *App) openEditYAMLForCRInstance(cr kube.CRInstanceItem) {
 			}
 			a.openEditYAMLModal(raw)
 		})
-	}()
+	})
 }
 
 func (a *App) openEditYAMLForInspector() {
@@ -375,7 +375,7 @@ func (a *App) confirmDeleteResourceWithVersion(apiVersion, kind, ns, name string
 			if a.client == nil {
 				return
 			}
-			go func() {
+			a.safeGo("delete-resource", func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 				defer cancel()
 				if err := a.client.DeleteResourceByAPIVersion(ctx, apiVersion, kind, ns, name); err != nil {
@@ -390,7 +390,7 @@ func (a *App) confirmDeleteResourceWithVersion(apiVersion, kind, ns, name string
 				})
 				a.toast(a.tf("toast.deleted", kind, target))
 				a.Refresh()
-			}()
+			})
 		},
 	)
 }
@@ -409,7 +409,7 @@ func (a *App) confirmDeleteCRDInstance(inst kube.CRInstanceItem) {
 			if a.client == nil {
 				return
 			}
-			go func() {
+			a.safeGo("delete-crd-instance", func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 				defer cancel()
 				if err := a.client.DeleteCRDInstance(ctx, inst); err != nil {
@@ -426,7 +426,7 @@ func (a *App) confirmDeleteCRDInstance(inst kube.CRInstanceItem) {
 					}
 				})
 				a.toast(a.tf("toast.deleted", inst.Kind, target))
-			}()
+			})
 		},
 	)
 }
@@ -441,7 +441,7 @@ func (a *App) confirmRestartWorkload(kind, ns, name string) {
 			if a.client == nil {
 				return
 			}
-			go func() {
+			a.safeGo("restart-workload", func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 				defer cancel()
 				if err := a.client.RestartWorkload(ctx, kind, ns, name); err != nil {
@@ -450,7 +450,7 @@ func (a *App) confirmRestartWorkload(kind, ns, name string) {
 				}
 				a.toast(a.tf("toast.restarted", kind, ns, name))
 				a.Refresh()
-			}()
+			})
 		},
 	)
 }
@@ -483,7 +483,7 @@ func (a *App) setNodeUnschedulableAction(nodeName string, unschedulable bool) {
 	if a.client == nil {
 		return
 	}
-	go func() {
+	a.safeGo("cordon-node", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := a.client.SetNodeUnschedulable(ctx, nodeName, unschedulable); err != nil {
@@ -508,14 +508,14 @@ func (a *App) setNodeUnschedulableAction(nodeName string, unschedulable bool) {
 			a.toast(a.tf("toast.uncordoned", nodeName))
 		}
 		a.Refresh()
-	}()
+	})
 }
 
 func (a *App) triggerCronJobAction(ns, name string) {
 	if a.client == nil {
 		return
 	}
-	go func() {
+	a.safeGo("trigger-cronjob", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		jobName, err := a.client.TriggerCronJob(ctx, ns, name)
@@ -525,14 +525,14 @@ func (a *App) triggerCronJobAction(ns, name string) {
 		}
 		a.toast(a.tf("toast.createdJob", ns, jobName))
 		a.Refresh()
-	}()
+	})
 }
 
 func (a *App) toggleCronJobSuspend(ns, name string, suspend bool) {
 	if a.client == nil {
 		return
 	}
-	go func() {
+	a.safeGo("toggle-cronjob-suspend", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := a.client.SetCronJobSuspend(ctx, ns, name, suspend); err != nil {
@@ -553,7 +553,7 @@ func (a *App) toggleCronJobSuspend(ns, name string, suspend bool) {
 			a.toast(a.tf("toast.resumedCJ", ns, name))
 		}
 		a.Refresh()
-	}()
+	})
 }
 
 func (a *App) confirmRollbackHelm(ns, name string, rev int) {
@@ -566,7 +566,7 @@ func (a *App) confirmRollbackHelm(ns, name string, rev int) {
 			if a.helm == nil {
 				return
 			}
-			go func() {
+			a.safeGo("helm-rollback", func() {
 				if err := a.helm.RollbackRelease(ns, name, rev); err != nil {
 					a.toast("Helm rollback failed: " + err.Error())
 					return
@@ -579,7 +579,7 @@ func (a *App) confirmRollbackHelm(ns, name string, rev int) {
 						a.loadHelmDetail(ns, name)
 					}
 				})
-			}()
+			})
 		},
 	)
 }
@@ -594,7 +594,7 @@ func (a *App) confirmUninstallHelm(ns, name string) {
 			if a.helm == nil {
 				return
 			}
-			go func() {
+			a.safeGo("helm-uninstall", func() {
 				if err := a.helm.UninstallRelease(ns, name, false); err != nil {
 					a.toast("Helm uninstall failed: " + err.Error())
 					return
@@ -607,7 +607,7 @@ func (a *App) confirmUninstallHelm(ns, name string) {
 				})
 				a.toast(a.tf("toast.helmUninstalled", ns, name))
 				a.Refresh()
-			}()
+			})
 		},
 	)
 }
@@ -715,7 +715,7 @@ func (a *App) scaleDialogView() {
 				name := a.dialogs.scale.name.Peek()
 				reps := int(a.dialogs.scale.replicas.Peek())
 				a.dialogs.scale.open.Set(false)
-				go func() {
+				a.safeGo("scale-workload", func() {
 					ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 					defer cancel()
 					if err := a.client.ScaleWorkload(ctx, kind, ns, name, reps); err != nil {
@@ -724,7 +724,7 @@ func (a *App) scaleDialogView() {
 					}
 					a.toast(a.tf("toast.scaled", kind, ns, name, reps))
 					a.Refresh()
-				}()
+				})
 			})
 		})
 	})
@@ -807,7 +807,7 @@ func (a *App) yamlEditDialogView() {
 				raw := a.dialogs.yamlEdit.editor.Buffer.String()
 				a.opBusy.Set(true)
 				a.dialogs.yamlEdit.err.Set("")
-				go func() {
+				a.safeGo("apply-yaml", func() {
 					ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 					defer cancel()
 					err := a.client.ApplyYAML(ctx, raw)
@@ -821,7 +821,7 @@ func (a *App) yamlEditDialogView() {
 						a.toast(a.t("toast.appliedYAML"))
 						a.Refresh()
 					})
-				}()
+				})
 			})
 		})
 	})
@@ -904,7 +904,7 @@ func (a *App) helmModalView() {
 				ver := a.dialogs.helmModal.version.Peek()
 				a.opBusy.Set(true)
 				a.dialogs.helmModal.err.Set("")
-				go func() {
+				a.safeGo("helm-load-default-values", func() {
 					vals, err := a.helm.LoadChartDefaultValues(chartRef, repoURL, ver)
 					a.postUI(func() {
 						a.opBusy.Set(false)
@@ -916,7 +916,7 @@ func (a *App) helmModalView() {
 						a.dialogs.helmModal.valuesEditor.ScrollTo(0)
 						a.dialogs.helmModal.valuesEditor.Refresh()
 					})
-				}()
+				})
 			})
 		})
 
@@ -1032,6 +1032,8 @@ func (a *App) extEditDialogView() {
 				if data, err := os.ReadFile(sess.FilePath); err == nil {
 					cur = string(data)
 				}
+				// If the temp file vanished, fall back to the original YAML so the
+				// user still lands in the built-in editor with valid content.
 				fb := sess.OnFallback
 				a.closeExternalEditSession()
 				if fb != nil {
@@ -1066,7 +1068,7 @@ func (a *App) extEditDialogView() {
 				a.opBusy.Set(true)
 				a.extEdit.err.Set("")
 				onApply := sess.OnApply
-				go func() {
+				a.safeGo("external-editor-apply", func() {
 					err := onApply(edited)
 					a.postUI(func() {
 						a.opBusy.Set(false)
@@ -1076,7 +1078,7 @@ func (a *App) extEditDialogView() {
 						}
 						a.closeExternalEditSession()
 					})
-				}()
+				})
 			})
 		})
 	})
@@ -1100,7 +1102,7 @@ func (a *App) submitHelmModal() {
 	a.opBusy.Set(true)
 	a.dialogs.helmModal.err.Set("")
 
-	go func() {
+	a.safeGo("helm-install-upgrade", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 
@@ -1149,5 +1151,5 @@ func (a *App) submitHelmModal() {
 			}
 			a.Refresh()
 		})
-	}()
+	})
 }

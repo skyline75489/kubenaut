@@ -34,7 +34,7 @@ func (a *App) copyResourceYAML(apiVersion, kind, ns, name, rawJSON string) {
 	}
 	cli := a.client
 	gen := a.contextGen.Load()
-	go func() {
+	a.safeGo("copy-resource-yaml", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		raw, err := cli.FetchResourceJSON(ctx, apiVersion, kind, ns, name)
@@ -48,7 +48,7 @@ func (a *App) copyResourceYAML(apiVersion, kind, ns, name, rawJSON string) {
 			}
 			a.copyText(kube.JSONToYAML(raw, true), "YAML")
 		})
-	}()
+	})
 }
 
 func (a *App) copyResourceJSON(apiVersion, kind, ns, name, rawJSON string) {
@@ -61,7 +61,7 @@ func (a *App) copyResourceJSON(apiVersion, kind, ns, name, rawJSON string) {
 	}
 	cli := a.client
 	gen := a.contextGen.Load()
-	go func() {
+	a.safeGo("copy-resource-json", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		raw, err := cli.FetchResourceJSON(ctx, apiVersion, kind, ns, name)
@@ -75,7 +75,7 @@ func (a *App) copyResourceJSON(apiVersion, kind, ns, name, rawJSON string) {
 			}
 			a.copyText(kube.PrettyJSON(raw), "JSON")
 		})
-	}()
+	})
 }
 
 func (a *App) copyCRInstanceJSON(it kube.CRInstanceItem) {
@@ -88,7 +88,7 @@ func (a *App) copyCRInstanceJSON(it kube.CRInstanceItem) {
 	}
 	cli := a.client
 	gen := a.contextGen.Load()
-	go func() {
+	a.safeGo("copy-cr-json", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		raw, err := cli.FetchCRInstanceJSON(ctx, it)
@@ -102,7 +102,7 @@ func (a *App) copyCRInstanceJSON(it kube.CRInstanceItem) {
 			}
 			a.copyText(kube.PrettyJSON(raw), "JSON")
 		})
-	}()
+	})
 }
 
 func (a *App) copyEventJSON(ev kube.EventItem) {
@@ -113,7 +113,7 @@ func (a *App) copyEventJSON(ev kube.EventItem) {
 	evCopy := ev
 	cli := a.client
 	gen := a.contextGen.Load()
-	go func() {
+	a.safeGo("copy-event-json", func() {
 		raw := ""
 		if cli != nil && evCopy.Name != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -122,6 +122,8 @@ func (a *App) copyEventJSON(ev kube.EventItem) {
 			if err == nil && r != "" {
 				raw = r
 			}
+			// If the live fetch fails, fall back to the locally synthesized event
+			// below so the user can still copy what the table showed.
 		}
 		if raw == "" {
 			raw = kube.SynthesizeEventJSON(evCopy)
@@ -132,7 +134,7 @@ func (a *App) copyEventJSON(ev kube.EventItem) {
 			}
 			a.copyText(kube.PrettyJSON(raw), "Event JSON")
 		})
-	}()
+	})
 }
 
 func (a *App) copyInspectorJSON() {
@@ -163,7 +165,7 @@ func (a *App) copyEventYAML(ev kube.EventItem, clean bool) {
 	evCopy := ev
 	cli := a.client
 	gen := a.contextGen.Load()
-	go func() {
+	a.safeGo("copy-event-yaml", func() {
 		raw := ""
 		if cli != nil && evCopy.Name != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -172,6 +174,7 @@ func (a *App) copyEventYAML(ev kube.EventItem, clean bool) {
 			if err == nil {
 				raw = r
 			}
+			// Fall back to the locally synthesized event when the live fetch fails.
 		}
 		if raw == "" {
 			raw = kube.SynthesizeEventJSON(evCopy)
@@ -182,5 +185,5 @@ func (a *App) copyEventYAML(ev kube.EventItem, clean bool) {
 			}
 			a.copyText(kube.JSONToYAML(raw, clean), "Event YAML")
 		})
-	}()
+	})
 }

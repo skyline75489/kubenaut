@@ -136,10 +136,14 @@ func (a *App) helmReleasesView() {
 				a.toast(a.t("loading.helmValues"))
 				gen := a.contextGen.Load()
 				hc := a.helm
-				go func() {
+				a.safeGo("helm-release-values", func() {
 					vals := ""
+					var loadErr error
 					if hc != nil {
-						if v, err := hc.GetReleaseUserValues(r.Namespace, r.Name); err == nil {
+						v, err := hc.GetReleaseUserValues(r.Namespace, r.Name)
+						if err != nil {
+							loadErr = err
+						} else {
 							vals = v
 						}
 					}
@@ -147,9 +151,12 @@ func (a *App) helmReleasesView() {
 						if a.contextGen.Load() != gen {
 							return
 						}
+						if loadErr != nil {
+							a.toast(a.tf("toast.helmValuesLoadFailed", loadErr.Error()))
+						}
 						a.openUpgradeReleaseModal(r.Namespace, r.Name, vals)
 					})
-				}()
+				})
 			})
 			if r.Revision > 1 {
 				prevRev := r.Revision - 1
@@ -212,7 +219,7 @@ func (a *App) helmReposView() {
 					return
 				}
 				a.helmUI.repoLoading.Set(true)
-				go func() {
+				a.safeGo("helm-update-repos", func() {
 					err := a.helm.UpdateAllRepos()
 					a.postUI(func() {
 						a.helmUI.repoLoading.Set(false)
@@ -223,7 +230,7 @@ func (a *App) helmReposView() {
 						}
 						a.reloadHelmRepos()
 					})
-				}()
+				})
 			})
 			ui.PrimaryButton(a.t("btn.installFromOCI")).OnClick(func() {
 				a.openInstallChartModal("", "", "")
@@ -246,7 +253,7 @@ func (a *App) helmReposView() {
 				return
 			}
 			a.helmUI.repoLoading.Set(true)
-			go func() {
+			a.safeGo("helm-add-repo", func() {
 				err := a.helm.AddOrUpdateRepo(name, repoURL)
 				a.postUI(func() {
 					a.helmUI.repoLoading.Set(false)
@@ -259,8 +266,14 @@ func (a *App) helmReposView() {
 					a.toast(a.tf("toast.helmRepoAdded", name))
 					a.reloadHelmRepos()
 				})
-			}()
+			})
 		})
+	})
+
+	ui.Show(func() bool { return a.helmUI.repoErr.Get() != "" }, func() {
+		ui.Text(func() string { return a.tf("warn.helm", a.helmUI.repoErr.Get()) }).
+			Role(ui.RoleAlert).
+			Style(s.TextColor(s.Palette.Warning), s.FontSize(12))
 	})
 
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
@@ -305,7 +318,10 @@ func (a *App) helmReposView() {
 					m.Item(a.t("menu.copyURL")).OnClick(func() { a.copyText(r.URL, "URL") })
 					m.Separator()
 					m.Item(a.t("menu.removeRepo")).Danger().OnClick(func() {
-						_ = a.helm.RemoveRepo(r.Name)
+						if err := a.helm.RemoveRepo(r.Name); err != nil {
+							a.toast(a.tf("toast.helmRepoRemoveFailed", r.Name, err.Error()))
+							return
+						}
 						if a.helmUI.repoFilter.Peek() == r.Name {
 							a.helmUI.repoFilter.Set(a.t("helm.repos.all"))
 						}

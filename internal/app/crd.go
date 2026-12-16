@@ -36,7 +36,7 @@ func (a *App) loadCRDInstances(crd kube.CRDItem) {
 	client := a.client
 	a.crd.loading.Set(true)
 	a.crd.err.Set("")
-	go func() {
+	a.safeGo("crd-instances", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		items, err := client.FetchCRDInstances(ctx, crd)
@@ -53,7 +53,7 @@ func (a *App) loadCRDInstances(crd kube.CRDItem) {
 			}
 			a.crd.instances.Set(&items)
 		})
-	}()
+	})
 }
 
 func (a *App) clearActiveCRD() {

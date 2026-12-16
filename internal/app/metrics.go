@@ -19,7 +19,7 @@ func (a *App) refreshMetricsAsync() {
 	a.metricsFetching = true
 	a.metricsMu.Unlock()
 
-	go func() {
+	a.safeGo("metrics-refresh", func() {
 		defer func() {
 			a.metricsMu.Lock()
 			a.metricsFetching = false
@@ -38,7 +38,7 @@ func (a *App) refreshMetricsAsync() {
 			}
 			a.metrics.Set(&mCopy)
 		})
-	}()
+	})
 }
 
 // runMetricsPoller refreshes CPU/Memory metrics every 15s only when live watch is

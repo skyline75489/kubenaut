@@ -249,13 +249,21 @@ func (a *App) hpasView() {
 		}).Label(a.t("sec.hpas")).RowLabel(func(h kube.HPAItem) string {
 			return fmt.Sprintf("%s/%s, %s", h.Namespace, h.Name, h.Target)
 		}).RoundRows().Sort(a.tables.hpas.sort).Select(a.tables.hpas.sel).CellMenu(func(m *ui.Menu, h kube.HPAItem, _ int) {
-			m.Item(a.t("common.editApply")).OnClick(func() { a.openEditYAMLForResource("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name, h.RawJSON) })
+			m.Item(a.t("common.editApply")).OnClick(func() {
+				a.openEditYAMLForResource("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name, h.RawJSON)
+			})
 			m.Separator()
 			a.copyNameMenuItem(m, "HPA", h.Name)
-			m.Item(a.t("common.copyYAML")).OnClick(func() { a.copyResourceYAML("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name, h.RawJSON) })
-			m.Item(a.t("common.copyJSON")).OnClick(func() { a.copyResourceJSON("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name, h.RawJSON) })
+			m.Item(a.t("common.copyYAML")).OnClick(func() {
+				a.copyResourceYAML("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name, h.RawJSON)
+			})
+			m.Item(a.t("common.copyJSON")).OnClick(func() {
+				a.copyResourceJSON("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name, h.RawJSON)
+			})
 			m.Separator()
-			m.Item(a.t("common.delete")).Danger().OnClick(func() { a.confirmDeleteResourceWithVersion("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name) })
+			m.Item(a.t("common.delete")).Danger().OnClick(func() {
+				a.confirmDeleteResourceWithVersion("autoscaling/v2", "HorizontalPodAutoscaler", h.Namespace, h.Name)
+			})
 		}).Style(s.Width(s.Fill), s.Grow(1))
 		keepSelectedRowVisible(a, tb, itemsFn, keyFn, a.tables.hpas.sel)
 	}, func() {

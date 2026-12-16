@@ -34,17 +34,17 @@ type NodeItem struct {
 }
 
 type PodItem struct {
-	Name          string
-	Namespace     string
-	Status        string
-	Ready         string
-	ReadyCount    int
-	TotalCount    int
-	Restarts      int
-	NodeName      string
-	PodIP         string
-	CreatedAt     time.Time
-	Age           string
+	Name           string
+	Namespace      string
+	Status         string
+	Ready          string
+	ReadyCount     int
+	TotalCount     int
+	Restarts       int
+	NodeName       string
+	PodIP          string
+	CreatedAt      time.Time
+	Age            string
 	ContainersCSV  string
 	TargetPortsCSV string
 	OwnerKind      string
@@ -259,11 +259,11 @@ type ReplicaSetItem struct {
 }
 
 type HPAItem struct {
-	Name        string
-	Namespace   string
-	Target      string // e.g. "Deployment/web"
-	TargetKind  string
-	TargetName  string
+	Name            string
+	Namespace       string
+	Target          string // e.g. "Deployment/web"
+	TargetKind      string
+	TargetName      string
 	MinReplicas     int
 	MaxReplicas     int
 	Replicas        int
@@ -271,10 +271,10 @@ type HPAItem struct {
 	ScalingLimited  bool
 	ScalingError    string
 	Targets         string // e.g. "cpu: 45%/80%"
-	HelmRelease string
-	CreatedAt   time.Time
-	Age         string
-	RawJSON     string
+	HelmRelease     string
+	CreatedAt       time.Time
+	Age             string
+	RawJSON         string
 }
 
 type PDBItem struct {
@@ -500,7 +500,15 @@ type ClusterSnapshot struct {
 	SyncTotal           int
 	Syncing             bool
 	FetchedAt           time.Time
-	Err                 string
+	// Err is set when a full fetch failed with no usable data at all.
+	Err string
+	// PartialErr summarizes non-fatal per-resource fetch/list or watch stream
+	// failures; data shown for those resources may be stale. Cleared on the
+	// next successful fetch or watch reconnect.
+	PartialErr string
+	// ResourceErrors maps a resource group or watch stream key to its latest
+	// non-fatal error so individual recoveries can clear just their own entry.
+	ResourceErrors map[string]string
 }
 
 func FormatAge(t time.Time) string {

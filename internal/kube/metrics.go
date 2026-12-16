@@ -258,6 +258,7 @@ func (c *Client) fetchMetricsVersion(ctx context.Context, apiVer string) (Metric
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
+		defer recoverGoroutine("fetch-node-metrics")
 		nodes := make(map[string]NodeMetric, 8)
 		_, nodeErr = c.streamKubeList(ctx, nodesPath, func(dec *json.Decoder, intern stringInterner) error {
 			var obj struct {
@@ -294,6 +295,7 @@ func (c *Client) fetchMetricsVersion(ctx context.Context, apiVer string) (Metric
 
 	go func() {
 		defer wg.Done()
+		defer recoverGoroutine("fetch-pod-metrics")
 		pods := make(map[string]PodMetric, 64)
 		_, podErr = c.streamKubeList(ctx, podsPath, func(dec *json.Decoder, intern stringInterner) error {
 			var obj struct {

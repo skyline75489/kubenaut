@@ -171,6 +171,8 @@ func cloneSnapshotForEmit(src *ClusterSnapshot, nsSet map[string]struct{}, synci
 		SyncTotal:           total,
 		Syncing:             syncing,
 		FetchedAt:           time.Now(),
+		PartialErr:          src.PartialErr,
+		ResourceErrors:      src.ResourceErrors,
 	}
 	for k, v := range src.ResourceVersions {
 		out.ResourceVersions[k] = v
@@ -200,13 +202,14 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 	}
 
 	var (
-		mu        sync.Mutex
-		wg        sync.WaitGroup
-		nsSet     = map[string]struct{}{}
-		errs      []string
-		okCount   int
-		doneCount int
-		dirty     bool
+		mu           sync.Mutex
+		wg           sync.WaitGroup
+		nsSet        = map[string]struct{}{}
+		errs         []error
+		resourceErrs = make(map[string]string)
+		okCount      int
+		doneCount    int
+		dirty        bool
 	)
 
 	addNS := func(ns string) {
@@ -222,7 +225,8 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 	}
 	recordErr := func(label string, err error) {
 		mu.Lock()
-		errs = append(errs, label+": "+err.Error())
+		errs = append(errs, fmt.Errorf("%s: %w", label, err))
+		resourceErrs[label] = err.Error()
 		mu.Unlock()
 	}
 
@@ -444,6 +448,7 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 		func() {
 			crds, rv, err := c.fetchCRDs(ctx)
 			if err != nil {
+				recordErr("crds", err)
 				return
 			}
 			recordOK()
@@ -467,6 +472,7 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 		func() {
 			rss, rv, err := c.fetchReplicaSets(ctx)
 			if err != nil {
+				recordErr("replicasets", err)
 				return
 			}
 			recordOK()
@@ -481,6 +487,7 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 		func() {
 			hpas, rv, err := c.fetchHPAs(ctx)
 			if err != nil {
+				recordErr("hpas", err)
 				return
 			}
 			recordOK()
@@ -495,6 +502,7 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 		func() {
 			pdbs, rv, err := c.fetchPDBs(ctx)
 			if err != nil {
+				recordErr("pdbs", err)
 				return
 			}
 			recordOK()
@@ -509,6 +517,7 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 		func() {
 			pvs, rv, err := c.fetchPVs(ctx)
 			if err != nil {
+				recordErr("pvs", err)
 				return
 			}
 			recordOK()
@@ -520,6 +529,7 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 		func() {
 			scs, rv, err := c.fetchStorageClasses(ctx)
 			if err != nil {
+				recordErr("storageclasses", err)
 				return
 			}
 			recordOK()
@@ -540,6 +550,7 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 		progressDone = make(chan struct{})
 		go func() {
 			defer close(progressDone)
+			defer recoverGoroutine("fetch-snapshot-progress")
 			ticker := time.NewTicker(120 * time.Millisecond)
 			defer ticker.Stop()
 			for {
@@ -567,6 +578,7 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 	wg.Add(totalTasks)
 	for _, fn := range tasks {
 		go func(f func()) {
+			defer recoverGoroutine("fetch-snapshot-task")
 			defer func() {
 				mu.Lock()
 				doneCount++
@@ -595,9 +607,20 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 	snap.Syncing = false
 	snap.FetchedAt = time.Now()
 
-	if okCount == 0 && len(errs) > 0 {
-		sort.Strings(errs)
-		snap.Err = errs[0]
+	if len(errs) > 0 {
+		sort.Slice(errs, func(i, j int) bool { return errs[i].Error() < errs[j].Error() })
+		joined := errors.Join(errs...).Error()
+		if len(resourceErrs) > 0 {
+			snap.ResourceErrors = make(map[string]string, len(resourceErrs))
+			for k, v := range resourceErrs {
+				snap.ResourceErrors[k] = v
+			}
+		}
+		if okCount == 0 {
+			snap.Err = joined
+		} else {
+			snap.PartialErr = joined
+		}
 	}
 
 	nss := make([]string, 0, len(nsSet)+1)

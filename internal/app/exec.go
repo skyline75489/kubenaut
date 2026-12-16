@@ -43,6 +43,7 @@ func (a *App) stopPodExecSession() {
 	a.exec.mu.Unlock()
 
 	if conn != nil {
+		// Best-effort cleanup; the session is already being discarded.
 		_ = conn.Close()
 	}
 	if term != nil {
@@ -110,7 +111,7 @@ func (a *App) startPodExecSession() {
 	a.exec.err.Set("")
 	a.exec.status.Set("Connecting...")
 
-	go func() {
+	a.safeGo("pod-exec", func() {
 		if err := terminal.Load(); err != nil {
 			a.postUI(func() {
 				a.exec.status.Set("Error")
@@ -160,6 +161,7 @@ func (a *App) startPodExecSession() {
 			},
 		})
 		if err != nil {
+			// Best-effort cleanup of the half-initialized exec connection.
 			_ = conn.Close()
 			a.postUI(func() {
 				a.exec.status.Set("Error")
@@ -172,6 +174,7 @@ func (a *App) startPodExecSession() {
 			curIns := a.inspector.Peek()
 			if !curIns.Open || curIns.Kind != "Pod" || curIns.Namespace != ns || curIns.Name != pod {
 				term.Close()
+				// Best-effort cleanup when the inspector moved on while connecting.
 				_ = conn.Close()
 				return
 			}
@@ -182,5 +185,5 @@ func (a *App) startPodExecSession() {
 			a.exec.status.Set("Connected")
 			a.exec.sessionID.Update(func(v int) int { return v + 1 })
 		})
-	}()
+	})
 }

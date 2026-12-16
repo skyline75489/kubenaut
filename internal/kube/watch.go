@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"sort"
@@ -50,7 +51,12 @@ func extractObjectMeta(raw json.RawMessage) (ns, name, uid, rv string, statusCod
 		} `json:"metadata"`
 		Code int `json:"code"`
 	}
-	_ = json.Unmarshal(raw, &m)
+	if err := json.Unmarshal(raw, &m); err != nil {
+		// Malformed watch object metadata is skipped by callers (zero metadata
+		// never matches a resource key or DELETE target). Stream-level decode
+		// failures are recorded by runResourceWatch.
+		return "", "", "", "", 0
+	}
 	return m.Metadata.Namespace, m.Metadata.Name, m.Metadata.UID, m.Metadata.ResourceVersion, m.Code
 }
 
@@ -200,6 +206,7 @@ type WatchHub struct {
 	nsGen          uint64
 	cachedNS       []string
 	dirty          bool
+	watchErrs      map[string]string
 	activeWatches  atomic.Int32
 }
 
@@ -238,7 +245,84 @@ func NewWatchHub(
 		events:           newWatchList(func(x EventItem) string { return x.Key }),
 		nsSet:            make(map[string]struct{}),
 		nsDirty:          true,
+		watchErrs:        make(map[string]string),
 	}
+}
+
+func copyResourceErrors(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func joinResourceErrors(m map[string]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	errs := make([]error, 0, len(keys))
+	for _, k := range keys {
+		errs = append(errs, fmt.Errorf("%s: %s", k, m[k]))
+	}
+	return errors.Join(errs...).Error()
+}
+
+func (w *WatchHub) setWatchError(key string, err error) {
+	if err == nil {
+		w.clearWatchError(key)
+		return
+	}
+	msg := err.Error()
+	w.mu.Lock()
+	if w.watchErrs == nil {
+		w.watchErrs = make(map[string]string)
+	}
+	if w.watchErrs[key] != msg {
+		w.watchErrs[key] = msg
+		w.dirty = true
+	}
+	w.mu.Unlock()
+}
+
+func (w *WatchHub) clearWatchError(key string) {
+	w.mu.Lock()
+	changed := false
+	if _, ok := w.watchErrs[key]; ok {
+		delete(w.watchErrs, key)
+		changed = true
+	}
+	if _, ok := w.cur.ResourceErrors[key]; ok {
+		delete(w.cur.ResourceErrors, key)
+		changed = true
+	}
+	if changed {
+		w.dirty = true
+	}
+	w.mu.Unlock()
+}
+
+func (w *WatchHub) mergedResourceErrorsLocked() map[string]string {
+	total := len(w.cur.ResourceErrors) + len(w.watchErrs)
+	if total == 0 {
+		return nil
+	}
+	out := make(map[string]string, total)
+	for k, v := range w.cur.ResourceErrors {
+		out[k] = v
+	}
+	for k, v := range w.watchErrs {
+		out[k] = v
+	}
+	return out
 }
 
 func (w *WatchHub) addNamespaceLocked(ns string) {
@@ -298,6 +382,8 @@ func (w *WatchHub) SyncSnapshot(snap ClusterSnapshot) {
 		Syncing:             snap.Syncing,
 		FetchedAt:           snap.FetchedAt,
 		Err:                 snap.Err,
+		PartialErr:          snap.PartialErr,
+		ResourceErrors:      copyResourceErrors(snap.ResourceErrors),
 	}
 	w.eventsNeedSort = false
 	w.nsSet = make(map[string]struct{}, len(snap.Namespaces))
@@ -343,6 +429,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		defer recoverGoroutine("watch-hub-publisher")
 		coalesceTicker := time.NewTicker(100 * time.Millisecond)
 		ageTicker := time.NewTicker(15 * time.Second)
 		defer coalesceTicker.Stop()
@@ -835,6 +922,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer recoverGoroutine("watch-stream-" + s.key)
 			w.runResourceWatch(ctx, s.key, s.listPath, s.relist, s.apply)
 		}()
 	}
@@ -875,6 +963,10 @@ func (w *WatchHub) runResourceWatch(
 			newRV, err := relist(lctx)
 			cancel()
 			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				w.setWatchError(resKey, fmt.Errorf("list %s: %w", resKey, err))
 				if isPermanentWatchError(err) {
 					return
 				}
@@ -885,6 +977,7 @@ func (w *WatchHub) runResourceWatch(
 				continue
 			}
 			rv = newRV
+			w.clearWatchError(resKey)
 		}
 
 		q := url.Values{}
@@ -898,11 +991,17 @@ func (w *WatchHub) runResourceWatch(
 
 		body, err := w.client.openStream(ctx, watchPath, "application/json")
 		if err != nil {
-			if ctx.Err() != nil || isPermanentWatchError(err) {
+			if ctx.Err() != nil {
 				return
 			}
 			if strings.HasPrefix(err.Error(), "HTTP 410:") {
+				// Expected watch expiry: re-list without flagging stale data.
 				rv = ""
+			} else {
+				w.setWatchError(resKey, fmt.Errorf("watch %s: %w", resKey, err))
+			}
+			if isPermanentWatchError(err) {
+				return
 			}
 			if !sleepContext(ctx, backoff) {
 				return
@@ -912,12 +1011,15 @@ func (w *WatchHub) runResourceWatch(
 		}
 
 		backoff = 600 * time.Millisecond
+		w.clearWatchError(resKey)
 		w.activeWatches.Add(1)
 
 		streamDone := make(chan struct{})
 		go func() {
+			defer recoverGoroutine("watch-stream-close-" + resKey)
 			select {
 			case <-ctx.Done():
+				// Best-effort close to unblock the watch decoder on cancellation.
 				_ = body.Close()
 			case <-streamDone:
 			}
@@ -930,6 +1032,9 @@ func (w *WatchHub) runResourceWatch(
 			if derr := dec.Decode(&env); derr != nil {
 				if !errors.Is(derr, io.EOF) && ctx.Err() == nil {
 					rv = ""
+					// Record the malformed stream error once per failure; the next
+					// successful reconnect or event clears it.
+					w.setWatchError(resKey, fmt.Errorf("decode %s watch event: %w", resKey, derr))
 				}
 				break
 			}
@@ -937,7 +1042,9 @@ func (w *WatchHub) runResourceWatch(
 			if evType == "ERROR" {
 				_, _, _, _, code := extractObjectMeta(env.Object)
 				if code == 403 || code == 401 {
+					w.setWatchError(resKey, fmt.Errorf("watch %s: HTTP %d", resKey, code))
 					close(streamDone)
+					// Best-effort close before tearing down the unauthorized stream.
 					_ = body.Close()
 					w.activeWatches.Add(-1)
 					return
@@ -952,10 +1059,18 @@ func (w *WatchHub) runResourceWatch(
 			if evType == "BOOKMARK" || len(env.Object) == 0 {
 				continue
 			}
+			if !json.Valid(env.Object) {
+				// Skip malformed event payloads instead of dropping the stream; the
+				// warning is deduplicated until the next healthy event/reconnect.
+				w.setWatchError(resKey, fmt.Errorf("skip malformed %s watch event", resKey))
+				continue
+			}
+			w.clearWatchError(resKey)
 			apply(evType, env.Object)
 		}
 
 		close(streamDone)
+		// Best-effort close of the completed watch response body.
 		_ = body.Close()
 		w.activeWatches.Add(-1)
 
@@ -1621,6 +1736,12 @@ func (w *WatchHub) cloneLocked(recomputeAges bool) (ClusterSnapshot, bool) {
 	}
 
 	clone := w.cur
+	clone.ResourceErrors = w.mergedResourceErrorsLocked()
+	if clone.Err == "" {
+		clone.PartialErr = joinResourceErrors(clone.ResourceErrors)
+	} else {
+		clone.PartialErr = ""
+	}
 	clone.Nodes, clone.Gens.Nodes = w.nodes.publish()
 	clone.Pods, clone.Gens.Pods = w.pods.publish()
 	clone.Deployments, clone.Gens.Deployments = w.deployments.publish()

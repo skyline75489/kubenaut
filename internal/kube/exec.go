@@ -84,6 +84,7 @@ func (c *PodExecConn) Resize(cols, rows int) error {
 func (c *PodExecConn) Close() error {
 	c.closeOnce.Do(func() {
 		c.cancel()
+		// Best-effort cleanup: Close only terminates the stdin pipe.
 		_ = c.stdinW.Close()
 	})
 	return nil
@@ -178,6 +179,8 @@ func validatePodRunningForExec(ctx context.Context, client *Client, namespace, p
 		} `json:"status"`
 	}
 	if err := json.Unmarshal(body, &podObj); err != nil {
+		// If the pod status document cannot be parsed, let the API server
+		// validate the exec request instead of blocking on missing fields.
 		return nil
 	}
 	if podObj.Metadata.DeletionTimestamp != nil {
@@ -273,6 +276,7 @@ func StartPodExec(
 
 	go func() {
 		defer close(done)
+		defer recoverGoroutine("pod-exec-stream")
 		streamErr := executor.StreamWithContext(ctx, remotecommand.StreamOptions{
 			Stdin:             stdinR,
 			Stdout:            stdoutW,
@@ -281,8 +285,11 @@ func StartPodExec(
 			TerminalSizeQueue: sq,
 		})
 		if streamErr != nil && ctx.Err() == nil {
+			// Best-effort diagnostic line into the terminal stream; the pipe may
+			// already be closed if the terminal detached.
 			_, _ = fmt.Fprintf(stdoutW, "\r\n\x1b[31m[exec error: %v]\x1b[0m\r\n", streamErr)
 		}
+		// Best-effort pipe cleanup when the exec session ends.
 		_ = stdoutW.Close()
 		_ = stdinW.Close()
 		if onExit != nil {

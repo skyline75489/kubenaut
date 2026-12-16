@@ -278,7 +278,7 @@ func (a *App) prefsAppearanceTab() {
 			Role(ui.RoleRadioGroup).
 			LabelledBy(themeHead).
 			DescribedBy(themeSub).
-			FocusGroup(ui.Horizontal | ui.Vertical).
+			FocusGroup(ui.Horizontal|ui.Vertical).
 			Style(s.Width(s.Fill), s.Gap(8)).
 			Children(func() {
 				for i := 0; i < len(themePresets); i += 2 {
@@ -306,7 +306,7 @@ func (a *App) prefsAppearanceTab() {
 		ui.Row().
 			Role(ui.RoleRadioGroup).
 			LabelledBy(accentHead).
-			FocusGroup(ui.Horizontal | ui.Vertical).
+			FocusGroup(ui.Horizontal|ui.Vertical).
 			Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).
 			Children(func() {
 				for _, ap := range accentPresets {
@@ -637,6 +637,9 @@ func (a *App) prefsAboutTab() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
 			ui.Button(a.t("prefs.aboutCopy")).OnClick(func() {
 				a.copyText(brand.FullVersionString(), a.t("prefs.aboutVersion"))
+			})
+			ui.Button(a.t("prefs.aboutCopyDiagnostics")).OnClick(func() {
+				a.copyText(a.diagnosticsText(), a.t("prefs.aboutDiagnostics"))
 			})
 			ui.Button(a.t("prefs.aboutGitHub")).OnClick(func() {
 				if a.uiCtx != nil {

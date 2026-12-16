@@ -120,7 +120,7 @@ func (a *App) loadPodLogs() {
 		a.logs.text.Set("")
 		a.logs.loading.Set(true)
 		a.logs.streamLive.Set(true)
-		go func() {
+		a.safeGo("pod-logs-stream", func() {
 			logTerm := a.resetLogTerminal()
 			if !isCurrentSeq() {
 				if logTerm != nil {
@@ -190,13 +190,13 @@ func (a *App) loadPodLogs() {
 					}
 				}
 			})
-		}()
+		})
 		return
 	}
 
 	a.logs.text.Set("")
 	a.logs.loading.Set(true)
-	go func() {
+	a.safeGo("pod-logs-fetch", func() {
 		logTerm := a.resetLogTerminal()
 		if !isCurrentSeq() {
 			if logTerm != nil {
@@ -232,5 +232,5 @@ func (a *App) loadPodLogs() {
 				a.logs.text.Set(text)
 			}
 		})
-	}()
+	})
 }

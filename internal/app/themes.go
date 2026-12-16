@@ -10,28 +10,28 @@ import (
 )
 
 type uiPaletteSpec struct {
-	dark       bool
-	bg         string
-	surface    string
-	surfHover  string
-	surfPress  string
-	border     string
-	text       string
-	textMuted  string
-	accent     string
-	danger     string
-	warning    string
-	success    string
-	kw         string
-	prop       string
-	str        string
-	num        string
-	comment    string
-	typ        string
-	fn         string
-	added      string
-	deleted    string
-	modified   string
+	dark      bool
+	bg        string
+	surface   string
+	surfHover string
+	surfPress string
+	border    string
+	text      string
+	textMuted string
+	accent    string
+	danger    string
+	warning   string
+	success   string
+	kw        string
+	prop      string
+	str       string
+	num       string
+	comment   string
+	typ       string
+	fn        string
+	added     string
+	deleted   string
+	modified  string
 }
 
 // ThemePreset defines a cohesive Light + Dark theme family covering the native UI,

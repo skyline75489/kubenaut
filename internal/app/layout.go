@@ -776,13 +776,17 @@ func (a *App) sidebarView() {
 
 			ui.Divider()
 			statusDotColor := func() s.Color {
-				if !a.hasClient.Get() || a.snapshot.Get().Err != "" {
+				sn := a.snapshot.Get()
+				if !a.hasClient.Get() || sn.Err != "" {
 					return s.Palette.Danger
 				}
-				if a.watch.connecting.Get() || a.snapshot.Get().Syncing {
+				if sn.PartialErr != "" {
+					return s.Palette.Warning
+				}
+				if a.watch.connecting.Get() || sn.Syncing {
 					return s.Palette.TextMuted
 				}
-				if a.autoRefresh.Get() && a.snapshot.Get().ActiveWatches > 0 {
+				if a.autoRefresh.Get() && sn.ActiveWatches > 0 {
 					return s.Palette.Success
 				}
 				if !a.autoRefresh.Get() {
@@ -804,6 +808,9 @@ func (a *App) sidebarView() {
 				if sn.Err != "" {
 					return a.t("status.disconnected")
 				}
+				if sn.PartialErr != "" {
+					return a.t("status.partialSync")
+				}
 				if sn.FetchedAt.IsZero() {
 					return a.t("status.connecting")
 				}
@@ -819,7 +826,13 @@ func (a *App) sidebarView() {
 				desc := a.tf("topbar.watchTip", ui.ShortcutText(ui.Cmd, ui.KeyR))
 				st := watchStatusText()
 				sn := a.snapshot.Get()
-				if a.hasClient.Get() && !sn.Syncing && !a.watch.connecting.Get() && sn.Err == "" && !sn.FetchedAt.IsZero() {
+				if sn.PartialErr != "" && sn.Err == "" {
+					ctxName := a.kubeContext.Get()
+					if ctxName == "" {
+						ctxName = "default"
+					}
+					st = a.tf("status.partialDetail", ctxName, sn.PartialErr)
+				} else if a.hasClient.Get() && !sn.Syncing && !a.watch.connecting.Get() && sn.Err == "" && sn.PartialErr == "" && !sn.FetchedAt.IsZero() {
 					ts := sn.FetchedAt.Format("15:04:05")
 					if a.autoRefresh.Get() && sn.ActiveWatches > 0 {
 						st = a.tf("status.watchingDetail", sn.ActiveWatches, ts)
@@ -1013,33 +1026,33 @@ func (a *App) mainSectionHost() {
 
 					a.activeFilterBannerView()
 
-				ui.Show(func() bool { return a.section.Get() == sectionOverview }, a.overviewView)
-				ui.Show(func() bool { return a.section.Get() == sectionNodes }, a.nodesView)
-				ui.Show(func() bool { return a.section.Get() == sectionEvents }, a.eventsView)
-				ui.Show(func() bool { return a.section.Get() == sectionCRDs }, a.crdsView)
-				ui.Show(func() bool { return a.section.Get() == sectionPods }, a.podsView)
-				ui.Show(func() bool { return a.section.Get() == sectionDeployments }, a.deploymentsView)
-				ui.Show(func() bool { return a.section.Get() == sectionReplicaSets }, a.replicaSetsView)
-				ui.Show(func() bool { return a.section.Get() == sectionStatefulSets }, a.statefulSetsView)
-				ui.Show(func() bool { return a.section.Get() == sectionDaemonSets }, a.daemonSetsView)
-				ui.Show(func() bool { return a.section.Get() == sectionJobs }, a.jobsView)
-				ui.Show(func() bool { return a.section.Get() == sectionCronJobs }, a.cronJobsView)
-				ui.Show(func() bool { return a.section.Get() == sectionHPAs }, a.hpasView)
-				ui.Show(func() bool { return a.section.Get() == sectionPDBs }, a.pdbsView)
-				ui.Show(func() bool { return a.section.Get() == sectionServices }, a.servicesView)
-				ui.Show(func() bool { return a.section.Get() == sectionIngresses }, a.ingressesView)
-				ui.Show(func() bool { return a.section.Get() == sectionGateways }, a.gatewaysView)
-				ui.Show(func() bool { return a.section.Get() == sectionPortForwards }, a.portForwardsView)
-				ui.Show(func() bool { return a.section.Get() == sectionPVCs }, a.pvcsView)
-				ui.Show(func() bool { return a.section.Get() == sectionPVs }, a.pvsView)
-				ui.Show(func() bool { return a.section.Get() == sectionStorageClasses }, a.storageClassesView)
-				ui.Show(func() bool { return a.section.Get() == sectionConfigMaps }, a.configMapsView)
-				ui.Show(func() bool { return a.section.Get() == sectionSecrets }, a.secretsView)
-				ui.Show(func() bool { return a.section.Get() == sectionHelmReleases }, a.helmReleasesView)
-				ui.Show(func() bool { return a.section.Get() == sectionHelmRepos }, a.helmReposView)
+					ui.Show(func() bool { return a.section.Get() == sectionOverview }, a.overviewView)
+					ui.Show(func() bool { return a.section.Get() == sectionNodes }, a.nodesView)
+					ui.Show(func() bool { return a.section.Get() == sectionEvents }, a.eventsView)
+					ui.Show(func() bool { return a.section.Get() == sectionCRDs }, a.crdsView)
+					ui.Show(func() bool { return a.section.Get() == sectionPods }, a.podsView)
+					ui.Show(func() bool { return a.section.Get() == sectionDeployments }, a.deploymentsView)
+					ui.Show(func() bool { return a.section.Get() == sectionReplicaSets }, a.replicaSetsView)
+					ui.Show(func() bool { return a.section.Get() == sectionStatefulSets }, a.statefulSetsView)
+					ui.Show(func() bool { return a.section.Get() == sectionDaemonSets }, a.daemonSetsView)
+					ui.Show(func() bool { return a.section.Get() == sectionJobs }, a.jobsView)
+					ui.Show(func() bool { return a.section.Get() == sectionCronJobs }, a.cronJobsView)
+					ui.Show(func() bool { return a.section.Get() == sectionHPAs }, a.hpasView)
+					ui.Show(func() bool { return a.section.Get() == sectionPDBs }, a.pdbsView)
+					ui.Show(func() bool { return a.section.Get() == sectionServices }, a.servicesView)
+					ui.Show(func() bool { return a.section.Get() == sectionIngresses }, a.ingressesView)
+					ui.Show(func() bool { return a.section.Get() == sectionGateways }, a.gatewaysView)
+					ui.Show(func() bool { return a.section.Get() == sectionPortForwards }, a.portForwardsView)
+					ui.Show(func() bool { return a.section.Get() == sectionPVCs }, a.pvcsView)
+					ui.Show(func() bool { return a.section.Get() == sectionPVs }, a.pvsView)
+					ui.Show(func() bool { return a.section.Get() == sectionStorageClasses }, a.storageClassesView)
+					ui.Show(func() bool { return a.section.Get() == sectionConfigMaps }, a.configMapsView)
+					ui.Show(func() bool { return a.section.Get() == sectionSecrets }, a.secretsView)
+					ui.Show(func() bool { return a.section.Get() == sectionHelmReleases }, a.helmReleasesView)
+					ui.Show(func() bool { return a.section.Get() == sectionHelmRepos }, a.helmReposView)
+				})
 			})
 		})
-	})
 }
 
 func (a *App) focusFind() {

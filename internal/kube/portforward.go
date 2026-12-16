@@ -167,7 +167,10 @@ func (m *PortForwardManager) Start(
 	m.mu.Unlock()
 	m.notify()
 
-	go m.runForwardSession(client, id, stopCh)
+	go func() {
+		defer recoverGoroutine("port-forward-session")
+		m.runForwardSession(client, id, stopCh)
+	}()
 	return id, nil
 }
 
@@ -256,6 +259,7 @@ func (m *PortForwardManager) runForwardSession(client *Client, id string, stopCh
 	}
 
 	go func() {
+		defer recoverGoroutine("port-forward-ready")
 		<-readyCh
 		boundLocal := item.LocalPort
 		if ports, perr := fw.GetPorts(); perr == nil && len(ports) > 0 {

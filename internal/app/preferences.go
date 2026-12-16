@@ -1,6 +1,7 @@
 package app
 
 import (
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,10 +17,11 @@ import (
 )
 
 type prefPersistence struct {
-	mu      sync.Mutex
-	store   PrefStore
-	loading bool
-	timer   *time.Timer
+	mu          sync.Mutex
+	store       PrefStore
+	loading     bool
+	timer       *time.Timer
+	lastSaveErr string
 }
 
 func (p *prefPersistence) location() string {
@@ -79,12 +81,12 @@ type UserPreferences struct {
 	WatchEnabled       bool     `json:"watchEnabled"`
 	RestoreLastContext bool     `json:"restoreLastContext"`
 	MinimizeToTray     bool     `json:"minimizeToTray"`
-	LastContext        string `json:"lastContext"`
-	LastNamespace      string `json:"lastNamespace"`
-	PodLogTail         string `json:"podLogTail"`
-	PodLogTimestamps   bool   `json:"podLogTimestamps"`
-	PodLogFollow       bool   `json:"podLogFollow"`
-	PortForwardOpen    bool   `json:"portForwardOpen"`
+	LastContext        string   `json:"lastContext"`
+	LastNamespace      string   `json:"lastNamespace"`
+	PodLogTail         string   `json:"podLogTail"`
+	PodLogTimestamps   bool     `json:"podLogTimestamps"`
+	PodLogFollow       bool     `json:"podLogFollow"`
+	PortForwardOpen    bool     `json:"portForwardOpen"`
 }
 
 var (
@@ -325,7 +327,11 @@ func (a *App) applyPreferencesToSignals(p UserPreferences, restoreCluster bool) 
 		if p.RestoreLastContext {
 			preferred = p.LastContext
 		}
-		_ = a.reloadKubeconfigSources(extraPaths, preferred, false)
+		if err := a.reloadKubeconfigSources(extraPaths, preferred, false); err != nil {
+			// reloadKubeconfigSources already records the issue in kubeconfigErr
+			// for display on the onboarding view; also keep a diagnostic trail.
+			log.Printf("kubenaut: restore kubeconfig sources: %v", err)
+		}
 	}
 
 	if restoreCluster && p.RestoreLastContext {
@@ -394,6 +400,32 @@ func (a *App) SnapshotPreferences() UserPreferences {
 	}.Normalize()
 }
 
+// reportPrefsError surfaces preference persistence failures once per distinct
+// error message so the debounced auto-save cannot spam toasts.
+func (a *App) reportPrefsError(i18nKey string, err error) {
+	if err == nil {
+		return
+	}
+	log.Printf("kubenaut: preferences: %v", err)
+	msg := a.tf(i18nKey, err.Error())
+	a.pref.mu.Lock()
+	same := a.pref.lastSaveErr == msg
+	a.pref.lastSaveErr = msg
+	a.pref.mu.Unlock()
+	if same {
+		return
+	}
+	if a.uiCtx != nil || a.hasWindow {
+		a.toast(msg)
+	}
+}
+
+func (a *App) clearPrefsError() {
+	a.pref.mu.Lock()
+	a.pref.lastSaveErr = ""
+	a.pref.mu.Unlock()
+}
+
 func (a *App) scheduleSavePreferences() {
 	a.pref.mu.Lock()
 	if a.pref.store == nil || a.pref.loading {
@@ -406,7 +438,13 @@ func (a *App) scheduleSavePreferences() {
 	}
 	store := a.pref.store
 	a.pref.timer = time.AfterFunc(200*time.Millisecond, func() {
-		_ = store.Save(snap)
+		a.runGuarded("preferences-save", func() {
+			if err := store.Save(snap); err != nil {
+				a.reportPrefsError("toast.prefsSaveFailed", err)
+				return
+			}
+			a.clearPrefsError()
+		})
 	})
 	a.pref.mu.Unlock()
 }
@@ -423,7 +461,11 @@ func (a *App) FlushPreferences() {
 	a.pref.mu.Unlock()
 
 	if store != nil && !loading {
-		_ = store.Save(a.SnapshotPreferences())
+		if err := store.Save(a.SnapshotPreferences()); err != nil {
+			a.reportPrefsError("toast.prefsSaveFailed", err)
+		} else {
+			a.clearPrefsError()
+		}
 	}
 }
 
@@ -445,14 +487,24 @@ func (a *App) ResetPreferences() {
 	a.pref.loading = false
 	a.pref.mu.Unlock()
 
+	persistFailed := false
 	if store != nil {
-		_ = store.Reset()
-		_ = store.Save(a.SnapshotPreferences())
+		if err := store.Reset(); err != nil {
+			persistFailed = true
+			a.reportPrefsError("toast.prefsResetFailed", err)
+		} else if err := store.Save(a.SnapshotPreferences()); err != nil {
+			persistFailed = true
+			a.reportPrefsError("toast.prefsSaveFailed", err)
+		} else {
+			a.clearPrefsError()
+		}
 	}
 	a.applyActiveTheme()
 	a.applyUIScale()
 	a.refreshTray()
-	a.toast(a.t("toast.prefsReset"))
+	if !persistFailed {
+		a.toast(a.t("toast.prefsReset"))
+	}
 }
 
 // WindowBackgroundColor returns the native startup background matching saved preferences.
