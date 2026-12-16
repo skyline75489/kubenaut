@@ -76,6 +76,7 @@ var (
 	iconWarning     = parseStrokeIcon(`<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>`)
 	iconFilter      = parseStrokeIcon(`<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>`)
 	iconSearch      = parseStrokeIcon(`<circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/>`)
+	iconMenu        = parseStrokeIcon("<line x1=\"4\" y1=\"6\" x2=\"20\" y2=\"6\"/><line x1=\"4\" y1=\"12\" x2=\"20\" y2=\"18\"/><line x1=\"4\" y1=\"18\" x2=\"20\" y2=\"18\"/>")
 	iconCopy        = parseStrokeIcon(`<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`)
 	iconMore        = parseStrokeIcon(`<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>`)
 	iconSliders     = parseStrokeIcon(`<line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>`)
@@ -153,7 +154,7 @@ func allAppIcons() []*ui.SVG {
 		iconServices, iconIngresses, iconGateways, iconPortForwards, iconPVCs, iconPVs, iconStorageClasses,
 		iconConfigMaps, iconSecrets, iconHelmReleases, iconHelmRepos,
 		iconRefresh, iconSettings, iconCheck, iconWarning, iconFilter,
-		iconSearch, iconCopy, iconMore, iconSliders, iconClose,
+		iconSearch, iconMenu, iconCopy, iconMore, iconSliders, iconClose,
 		iconChevronDown, iconChevronUp, iconFolderOpen, iconClipboard,
 		iconPalette, iconTerminal, iconInfo, iconDownload,
 	}

@@ -124,6 +124,13 @@ func (a *App) View() {
 		}
 	})
 
+	// Close nav drawer when viewport expands (e.g. rotating tablet from portrait to landscape)
+	ui.Watch(a.layoutSizeClass, func(class, _ layoutClass) {
+		if class == layoutExpanded && a.navDrawerOpen.Peek() {
+			a.navDrawerOpen.Set(false)
+		}
+	})
+
 	// Clear drill-down return state when user manually removes the smart filter token.
 	ui.Watch(a.search.Get, func(cur, _ string) {
 		if ret := a.drillReturn.Peek(); ret != nil && !parseSmartQuery(cur).HasScope() {
@@ -184,19 +191,28 @@ func (a *App) View() {
 		a.pfModalView()
 		a.prefsDialogView()
 
+		a.navDrawerView()
+
 		ui.Column().Style(stRoot).Children(func() {
 			a.topBarView()
 
-			ui.Split(a.sidebarWidth, a.sidebarView, a.rightWorkspaceView).
-				Limits(ui.SplitLimits{FirstMin: 170, FirstMax: 330, SecondMin: 360}).
-				Reset(215).
-				Style(s.Width(s.Fill), s.Grow(1))
+			ui.Show(func() bool { return a.layoutSizeClass() == layoutExpanded }, func() {
+				ui.Split(a.sidebarWidth, a.sidebarView, a.rightWorkspaceView).
+					Limits(ui.SplitLimits{FirstMin: 170, FirstMax: 330, SecondMin: 360}).
+					Reset(215).
+					Style(s.Width(s.Fill), s.Grow(1))
+			}, func() {
+				ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(a.rightWorkspaceView)
+			})
 		})
 	})
 }
 
 func (a *App) topBarView() {
 	bar := ui.Current().TitleBar()
+	isExpanded := func() bool { return a.layoutSizeClass() == layoutExpanded }
+	isCompact := func() bool { return a.layoutSizeClass() == layoutCompact }
+
 	ui.Row().
 		Role(ui.RoleBanner).
 		Label(a.t("a11y.topBar")).
@@ -211,9 +227,26 @@ func (a *App) topBarView() {
 			)
 		})).
 		Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
-				ui.Image(iconBrand).AccessHidden(true).Style(s.Size(22, 22), s.NoShrink(true))
-				ui.Text(brand.Name).Style(stTitle, s.SingleLine(true))
+			// Hamburger menu button: only show when not expanded
+			ui.Show(func() bool { return !isExpanded() }, func() {
+				ui.Button("").
+					Label(a.t("topbar.menu")).
+					Tooltip(a.t("topbar.menu")).
+					Style(stIconBtn).
+					OnClick(func() { a.navDrawerOpen.Set(!a.navDrawerOpen.Peek()) }).
+					Children(func() {
+						ui.Icon(iconMenu).AccessHidden(true).Style(s.Size(16, 16))
+					})
+			})
+
+			// Brand row: expanded = brand + name; medium = brand icon only; compact = omitted
+			ui.Show(func() bool { return !isCompact() }, func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+					ui.Image(iconBrand).AccessHidden(true).Style(s.Size(22, 22), s.NoShrink(true))
+					ui.Show(isExpanded, func() {
+						ui.Text(brand.Name).Style(stTitle, s.SingleLine(true))
+					})
+				})
 			})
 
 			a.contextSwitcherView()
@@ -230,7 +263,7 @@ func (a *App) topBarView() {
 				statusPill(a.t("ctx.protected"), s.Palette.Warning)
 			})
 
-			ui.Show(func() bool { return a.activeServer.Get() != "" }, func() {
+			ui.Show(func() bool { return isExpanded() && a.activeServer.Get() != "" }, func() {
 				ui.Text(a.activeServer).Style(stSmallMute, s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.MaxWidth(170)).TooltipTruncated()
 			})
 
@@ -255,21 +288,33 @@ func (a *App) topBarView() {
 				}).Tooltip(a.t("topbar.forwardsTip"))
 			})
 
-			ui.Select(a.namespace, a.allNamespaces).
-				Label(a.t("a11y.namespaceFilter")).
-				Style(s.Width(145), s.MinWidth(85), s.Shrink(1)).
-				Tooltip(a.t("topbar.filterNSTip"))
+			ui.Show(func() bool { return !isCompact() }, func() {
+				ui.Select(a.namespace, a.allNamespaces).
+					Label(a.t("a11y.namespaceFilter")).
+					Style(s.Width(145), s.MinWidth(85), s.Shrink(1)).
+					Tooltip(a.t("topbar.filterNSTip"))
 
-			a.searchField(
-				a.search,
-				a.tf("topbar.searchPh", ui.ShortcutText(ui.Cmd, ui.KeyK)),
-				a.t("a11y.searchResources"),
-				s.Width(195), s.MinWidth(95), s.Shrink(1),
-			).
-				Tooltip(a.t("topbar.searchTip")).
-				KeyShortcuts(ui.Cmd, ui.KeyK).
-				KeyShortcuts(ui.Cmd, ui.KeyF).
-				Ref(&a.searchEl)
+				a.searchField(
+					a.search,
+					a.tf("topbar.searchPh", ui.ShortcutText(ui.Cmd, ui.KeyK)),
+					a.t("a11y.searchResources"),
+					s.Width(195), s.MinWidth(95), s.Shrink(1),
+				).
+					Tooltip(a.t("topbar.searchTip")).
+					KeyShortcuts(ui.Cmd, ui.KeyK).
+					KeyShortcuts(ui.Cmd, ui.KeyF).
+					Ref(&a.searchEl)
+			}, func() {
+				// Compact: show search/filter toggle button instead of inline select+search
+				ui.Button("").
+					Label(a.t("topbar.toggleSearch")).
+					Tooltip(a.t("topbar.toggleSearch")).
+					Style(stIconBtn).
+					OnClick(func() { a.compactSearchOpen.Set(!a.compactSearchOpen.Peek()) }).
+					Children(func() {
+						ui.Icon(iconSearch).AccessHidden(true).Style(s.Size(16, 16))
+					})
+			})
 
 			ui.Button("").
 				Label(a.t("common.refresh")).
@@ -299,6 +344,60 @@ func (a *App) topBarView() {
 					ui.Icon(iconSettings).AccessHidden(true).Style(s.Size(15, 15))
 				})
 		})
+
+	// Compact filter bar: only show below the top bar when compact and (search open or has text)
+	ui.Show(func() bool {
+		return isCompact() && (a.compactSearchOpen.Get() || a.search.Get() != "")
+	}, func() {
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Padding(6, 12),
+			s.Gap(8),
+			s.Align(s.Center),
+			s.Background(s.Palette.Surface),
+			s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(s.Palette.Border),
+			s.NoShrink(true),
+		).Children(func() {
+			ui.Select(a.namespace, a.allNamespaces).
+				Label(a.t("a11y.namespaceFilter")).
+				Style(s.Width(130), s.MinWidth(90), s.Shrink(1))
+			a.searchField(
+				a.search,
+				a.tf("topbar.searchPh", ui.ShortcutText(ui.Cmd, ui.KeyK)),
+				a.t("a11y.searchResources"),
+				s.Grow(1), s.MinWidth(0),
+			).Ref(&a.searchEl)
+		})
+	})
+}
+
+func (a *App) navDrawerView() {
+	ui.Show(a.navDrawerOpen, func() {
+		ui.Overlay(func() {
+			ui.Box().
+				Modal().
+				OverlayShortcut(0, ui.KeyEscape, func() { a.navDrawerOpen.Set(false) }).
+				OnClick(func() { a.navDrawerOpen.Set(false) }).
+				Style(
+					s.Position(s.Absolute),
+					s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+					s.Background(s.RGBA(0, 0, 0, 0.4)),
+				).
+				Children(func() {
+					ui.Box().
+						OnClick(func() {}).
+						Style(
+							s.Position(s.Absolute),
+							s.Left(0), s.Top(0), s.Bottom(0),
+							s.Width(272),
+							s.Background(s.Palette.Surface),
+							s.Shadow(s.BoxShadow{Blur: 16, Color: s.RGBA(0, 0, 0, 0.25)}),
+						).
+						Children(a.sidebarView)
+				})
+		})
+	})
 }
 
 func (a *App) sidebarView() {
@@ -317,7 +416,7 @@ func (a *App) sidebarView() {
 					Children(func() {
 						navBtn := func(id int, label string, countFn func() int) {
 							isActive := func() bool { return a.section.Get() == id }
-							activate := func() { a.selectSection(id) }
+							activate := func() { a.selectSection(id); a.navDrawerOpen.Set(false) }
 							ui.Row().
 								Role(ui.RoleOption).
 								Focusable().
@@ -1059,6 +1158,10 @@ func (a *App) focusFind() {
 	if ins.Open && ins.Kind == "Pod" && a.insp.tab.Peek() == podTabLogs && a.logs.findEl.Valid() {
 		a.logs.findEl.Focus()
 		return
+	}
+	// If in compact mode and compact search is not open, open it first (safe no-op on desktop)
+	if a.layoutSizeClass() == layoutCompact && !a.compactSearchOpen.Peek() {
+		a.compactSearchOpen.Set(true)
 	}
 	a.searchEl.Focus()
 }

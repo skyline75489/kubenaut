@@ -120,3 +120,109 @@ func TestResponsivePrefsAndDialogsAcrossViewports(t *testing.T) {
 		})
 	}
 }
+
+func TestResponsiveNavigationDrawerAndTopBar(t *testing.T) {
+	t.Run("expanded-desktop", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 1280, 820)
+		tester.Frame()
+
+		if _, ok := tester.AccessByRole(ui.RoleButton, a.t("topbar.menu")); ok {
+			t.Fatalf("expected no hamburger menu button at 1280x820 expanded layout")
+		}
+		if !tester.HasText(a.t("nav.overview")) || !tester.HasText(a.t("nav.pods")) {
+			t.Fatalf("expected permanent sidebar nav items visible at 1280x820")
+		}
+		settingsBtn, ok := tester.AccessByRole(ui.RoleButton, a.t("topbar.settings"))
+		if !ok || settingsBtn.Bounds.X+settingsBtn.Bounds.W > 1281 {
+			t.Fatalf("expected Settings button within 1280px bounds, got ok=%v bounds=%+v", ok, settingsBtn.Bounds)
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+
+	t.Run("medium-tablet-portrait", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 768, 1024)
+		tester.Frame()
+
+		menuBtn, ok := tester.AccessByRole(ui.RoleButton, a.t("topbar.menu"))
+		if !ok {
+			t.Fatalf("expected hamburger menu button at 768x1024 medium layout")
+		}
+		settingsBtn, ok := tester.AccessByRole(ui.RoleButton, a.t("topbar.settings"))
+		if !ok || settingsBtn.Bounds.X+settingsBtn.Bounds.W > 769 {
+			t.Fatalf("expected Settings button within 768px bounds, got ok=%v bounds=%+v", ok, settingsBtn.Bounds)
+		}
+
+		tester.ClickAt(menuBtn.Bounds.Center())
+		tester.Frame()
+		if !a.navDrawerOpen.Peek() {
+			t.Fatalf("expected navDrawerOpen=true after clicking menu button")
+		}
+		if !tester.HasText(a.t("nav.pods")) {
+			t.Fatalf("expected Pods nav item inside open drawer")
+		}
+		tester.Click(a.t("nav.pods"))
+		tester.Frame()
+		if a.section.Peek() != sectionPods {
+			t.Fatalf("expected sectionPods after clicking Pods in drawer, got %d", a.section.Peek())
+		}
+		if a.navDrawerOpen.Peek() {
+			t.Fatalf("expected drawer to close after selecting a section")
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+
+	t.Run("compact-phone", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 412, 915)
+		tester.Frame()
+
+		for _, label := range []string{
+			a.t("topbar.menu"),
+			a.t("topbar.toggleSearch"),
+			a.t("common.refresh"),
+			a.t("topbar.settings"),
+		} {
+			btn, ok := tester.AccessByRole(ui.RoleButton, label)
+			if !ok {
+				t.Fatalf("expected top bar button %q at 412x915", label)
+			}
+			if btn.Bounds.X+btn.Bounds.W > 413 {
+				t.Fatalf("top bar button %q overflows 412px width: %+v", label, btn.Bounds)
+			}
+		}
+
+		searchToggle, _ := tester.AccessByRole(ui.RoleButton, a.t("topbar.toggleSearch"))
+		tester.ClickAt(searchToggle.Bounds.Center())
+		tester.Frame()
+		if !a.compactSearchOpen.Peek() {
+			t.Fatalf("expected compactSearchOpen=true after clicking search toggle")
+		}
+
+		menuBtn, _ := tester.AccessByRole(ui.RoleButton, a.t("topbar.menu"))
+		tester.ClickAt(menuBtn.Bounds.Center())
+		tester.Frame()
+		if !tester.HasText(a.t("nav.nodes")) {
+			t.Fatalf("expected Nodes nav item inside open drawer at 412x915")
+		}
+		tester.Click(a.t("nav.nodes"))
+		tester.Frame()
+		if a.section.Peek() != sectionNodes || a.navDrawerOpen.Peek() {
+			t.Fatalf("expected sectionNodes and drawer closed, got section=%d open=%v", a.section.Peek(), a.navDrawerOpen.Peek())
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+}

@@ -208,6 +208,8 @@ var enMessages = map[string]string{
 	"topbar.watchTipOff":  "Live Watch: Off (%s)\n%s",
 	"topbar.settings":     "Settings",
 	"topbar.settingsTip":  "Open Preferences & Themes (%s)",
+	"topbar.menu":         "Navigation menu",
+	"topbar.toggleSearch": "Search & filter",
 	"ns.all":              "All Namespaces",
 	"banner.noKubeconfig": "No kubeconfig loaded. Set $KUBECONFIG, place a config at ~/.kube/config, or pass -kubeconfig <path>.",
 
@@ -1043,6 +1045,8 @@ var zhCNMessages = map[string]string{
 	"topbar.watchTipOff":  "实时监听：已暂停（%s）\n%s",
 	"topbar.settings":     "设置",
 	"topbar.settingsTip":  "打开偏好设置与主题 (%s)",
+	"topbar.menu":         "导航菜单",
+	"topbar.toggleSearch": "搜索与筛选",
 	"ns.all":              "全部命名空间",
 	"banner.noKubeconfig": "未找到 kubeconfig。请设置 $KUBECONFIG、将配置放入 ~/.kube/config，或通过 -kubeconfig <路径> 指定。",
 

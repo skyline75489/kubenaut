@@ -64,6 +64,8 @@ type App struct {
 	minimizeToTray      *ui.Signal[bool]
 	prefsOpen           *ui.Signal[bool]
 	prefsTab            *ui.Signal[int]
+	navDrawerOpen       *ui.Signal[bool]
+	compactSearchOpen   *ui.Signal[bool]
 	searchEl            ui.Element
 	topBarEl            ui.Element
 	ctxSwitcherEl       ui.Element
@@ -153,6 +155,8 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		ctxPickerOpen:       ui.NewSignal(false),
 		ctxPickerSearch:     ui.NewSignal(""),
 		clusterSwitching:    ui.NewSignal(false),
+		navDrawerOpen:       ui.NewSignal(false),
+		compactSearchOpen:   ui.NewSignal(false),
 		namespace:           ui.NewSignal("All Namespaces"),
 		search:              ui.NewSignal(""),
 		drillReturn:         ui.NewSignal[*drillReturnState](nil),
