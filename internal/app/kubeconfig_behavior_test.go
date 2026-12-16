@@ -5,7 +5,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/skyline75489/kubenaut/internal/kube"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -244,4 +248,92 @@ func TestPreferencesNormalizeRoundTripReset(t *testing.T) {
 		t.Fatalf("ResetPreferences did not restore defaults: readOnly=%v protected=%q preset=%q scale=%.0f",
 			a.readOnly.Peek(), a.protectedContexts.Peek(), a.themePreset.Peek(), a.uiScale.Peek())
 	}
+}
+
+// TestSwitchToContextFailureReArmsLiveUpdates covers the failed-switch path:
+// SwitchToContext tears down watchers/refresh before calling
+// kube.Client.SwitchContext; when the switch fails (here: a user whose
+// token-file is missing, so validation fails before any state mutation) the
+// old context stays active and the error branch must re-arm live updates so
+// the app does not sit with dead watch streams and stale data.
+func TestSwitchToContextFailureReArmsLiveUpdates(t *testing.T) {
+	var (
+		mu   sync.Mutex
+		hits int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"List","apiVersion":"v1","metadata":{"resourceVersion":"1"},"items":[]}`))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	kcPath := filepath.Join(dir, "kubeconfig")
+	// ctx-broken references user u-broken whose tokenFile does not exist, so
+	// kube.Client.SwitchContext("ctx-broken") fails during validation while
+	// ctx-good (the current context) remains fully functional.
+	kc := "apiVersion: v1\nkind: Config\ncurrent-context: ctx-good\n" +
+		"clusters:\n- name: cl\n  cluster:\n    server: " + srv.URL + "\n" +
+		"contexts:\n" +
+		"- name: ctx-good\n  context:\n    cluster: cl\n    user: u-good\n" +
+		"- name: ctx-broken\n  context:\n    cluster: cl\n    user: u-broken\n" +
+		"users:\n- name: u-good\n  user:\n    token: t\n" +
+		"- name: u-broken\n  user:\n    tokenFile: missing-token-file\n"
+	if err := os.WriteFile(kcPath, []byte(kc), 0o600); err != nil {
+		t.Fatalf("write kubeconfig: %v", err)
+	}
+	cli, err := kube.NewClient(kcPath)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	// Sanity: the broken target must actually fail SwitchContext on its own.
+	if err := cli.SwitchContext("ctx-broken"); err == nil {
+		t.Fatalf("expected SwitchContext(ctx-broken) to fail on missing token file")
+	}
+	if cur, _ := cli.ActiveContext(); cur != "ctx-good" {
+		t.Fatalf("expected client to remain on ctx-good after failed switch, got %q", cur)
+	}
+
+	a := New(cli, nil)
+	a.autoRefresh.Set(false)
+	// Mount a tester so postUI routes through the test host instead of
+	// mygo.RunOnMain, which blocks without a running event loop.
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+
+	mu.Lock()
+	before := hits
+	mu.Unlock()
+
+	a.SwitchToContext("ctx-broken")
+
+	// Failed switch must leave the original context active and untouched.
+	if cur, _ := a.client.ActiveContext(); cur != "ctx-good" {
+		t.Fatalf("expected client to stay on ctx-good after failed switch, got %q", cur)
+	}
+	if a.kubeContext.Peek() != "ctx-good" {
+		t.Fatalf("expected kubeContext signal unchanged, got %q", a.kubeContext.Peek())
+	}
+
+	// The pre-switch teardown stopped watchers/refresh; the error branch must
+	// re-arm a refresh against the still-active context. Poll the fake API
+	// server until at least one new request arrives (no fixed sleeps).
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		got := hits
+		mu.Unlock()
+		if got > before {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	got := hits
+	mu.Unlock()
+	t.Fatalf("expected fallback Refresh to re-fetch after failed context switch (hits before=%d after=%d)", before, got)
 }

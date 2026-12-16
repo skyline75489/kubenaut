@@ -99,9 +99,30 @@ func TestReadOnlyModeBlocksMutations(t *testing.T) {
 		t.Fatalf("expected Helm modal to stay closed in read-only mode")
 	}
 
-	if err := a.applyEditedYAML("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n  namespace: default\n"); err == nil {
+	err := a.applyEditedYAML("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n  namespace: default\n")
+	if err == nil {
 		t.Fatalf("expected applyEditedYAML to return error in read-only mode")
 	}
+	// The error must be a fully formatted message: no leftover %s placeholders,
+	// and it must name the blocked action (EN).
+	editApply := a.t("common.editApply")
+	if strings.Contains(err.Error(), "%!") || strings.Contains(err.Error(), "%s") {
+		t.Fatalf("expected formatted read-only error without placeholders, got %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), editApply) {
+		t.Fatalf("expected read-only error to mention %q, got %q", editApply, err.Error())
+	}
+	// Same check in zh-CN.
+	a.language.Set(langZHCN)
+	err = a.applyEditedYAML("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n  namespace: default\n")
+	if err == nil {
+		t.Fatalf("expected applyEditedYAML to return error in read-only mode (zh-CN)")
+	}
+	if strings.Contains(err.Error(), "%!") || strings.Contains(err.Error(), "%s") ||
+		!strings.Contains(err.Error(), a.t("common.editApply")) {
+		t.Fatalf("expected formatted zh-CN read-only error mentioning %q, got %q", a.t("common.editApply"), err.Error())
+	}
+	a.language.Set(langAuto)
 	if hits != 0 {
 		t.Fatalf("expected 0 HTTP requests while read-only mode is enabled, got %d", hits)
 	}
@@ -130,7 +151,9 @@ func TestComputeConfirmRequireText(t *testing.T) {
 		t.Errorf("Pod prod destructive: got %q, want %q", got, "aws-prod-1")
 	}
 
-	// Non-destructive mutations never require typing, even for Node cordon or Helm rollback in prod.
+	// Non-destructive confirmations never require typing. (Cordon and Helm
+	// rollback wrappers pass destructive=true, so they are covered by the
+	// protected-context rules above.)
 	for _, kind := range []string{"Node", "HelmRelease", "Deployment"} {
 		if got := a.computeConfirmRequireText(kind, "target", "aws-prod-1", false); got != "" {
 			t.Errorf("kind=%s non-destructive prod: got %q, want empty", kind, got)

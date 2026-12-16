@@ -32,7 +32,7 @@ func TestConfirmDialogFlowFlags(t *testing.T) {
 	a.dialogs.confirm.open.Set(false)
 
 	a.confirmCordonNode("node-1")
-	if d := a.dialogs.confirm.data; d.Destructive != false || d.RequireText != "" ||
+	if d := a.dialogs.confirm.data; d.Destructive != true || d.RequireText != "prod-eu-1" ||
 		d.ContextName != "prod-eu-1" {
 		t.Fatalf("cordon flags wrong: Destructive=%v RequireText=%q", d.Destructive, d.RequireText)
 	}
@@ -45,7 +45,7 @@ func TestConfirmDialogFlowFlags(t *testing.T) {
 	a.dialogs.confirm.open.Set(false)
 
 	a.confirmRollbackHelm("default", "release", 2)
-	if d := a.dialogs.confirm.data; d.Destructive != false || d.RequireText != "" {
+	if d := a.dialogs.confirm.data; d.Destructive != true || d.RequireText != "prod-eu-1" {
 		t.Fatalf("rollback flags wrong: Destructive=%v RequireText=%q", d.Destructive, d.RequireText)
 	}
 	a.dialogs.confirm.open.Set(false)

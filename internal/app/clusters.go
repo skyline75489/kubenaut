@@ -87,6 +87,14 @@ func (a *App) SwitchToContext(ctxName string) {
 
 	if err := a.client.SwitchContext(ctxName); err != nil {
 		a.toast(a.tf("toast.switchCtxFailed", err.Error()))
+		// The switch failed but the previous context is still active: the
+		// teardown above stopped watchers/refresh, so re-arm live updates to
+		// keep the old cluster's data fresh instead of leaving the app stale.
+		if a.autoRefresh.Peek() {
+			a.startWatchers()
+		} else {
+			a.Refresh()
+		}
 		return
 	}
 	if a.helm != nil {

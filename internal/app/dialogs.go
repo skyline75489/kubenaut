@@ -225,7 +225,7 @@ func (a *App) applyEditedYAML(edited string) error {
 		return fmt.Errorf("%s", a.t("dlg.pf.errNoCluster"))
 	}
 	if a.blockIfReadOnly(a.t("common.editApply")) {
-		return fmt.Errorf("%s", a.t("toast.readOnlyBlocked"))
+		return fmt.Errorf("%s", a.tf("toast.readOnlyBlocked", a.t("common.editApply")))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -512,7 +512,7 @@ func (a *App) confirmCordonNode(nodeName string) {
 		a.tf("dlg.cordon.title", nodeName),
 		a.t("dlg.cordon.msg"),
 		a.t("dlg.cordon.action"),
-		false,
+		true,
 		func() {
 			a.setNodeUnschedulableAction(nodeName, true)
 		},
@@ -619,7 +619,7 @@ func (a *App) confirmRollbackHelm(ns, name string, rev int) {
 		a.tf("dlg.helmRollback.title", ns, name, rev),
 		a.t("dlg.helmRollback.msg"),
 		a.tf("dlg.helmRollback.action", rev),
-		false,
+		true,
 		func() {
 			if a.helm == nil {
 				return
