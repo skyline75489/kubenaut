@@ -1019,10 +1019,11 @@ func (a *App) mainSectionHost() {
 					return a.hasClient.Get() && !snapshotHasAnyData(sn) && (a.watch.connecting.Get() || a.loading.Get())
 				}, a.clusterConnectingView, func() {
 					ui.Show(func() bool { return a.snapshot.Get().Err != "" }, func() {
-						ui.Row().Role(ui.RoleAlert).Style(stPanelCard, s.Align(s.Center), s.Gap(10)).Children(func() {
+						ui.Row().Role(ui.RoleAlert).Style(stPanelCard, s.Align(s.Start), s.Gap(10)).Children(func() {
 							ui.Text(func() string { return a.tf("banner.clusterAPIError", a.snapshot.Get().Err) }).
-								Style(s.Grow(1), s.TextColor(s.Palette.Danger))
-							ui.Button(a.t("common.retry")).OnClick(a.Refresh)
+								Style(s.Grow(1), s.MinWidth(0), s.MaxLines(2), s.BreakAll(true), s.TextColor(s.Palette.Danger)).
+								TooltipTruncated()
+							ui.Button(a.t("common.retry")).Style(s.NoShrink(true)).OnClick(a.Refresh)
 						})
 					})
 

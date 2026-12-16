@@ -3132,6 +3132,104 @@ func TestAutoDetectedProviderBadge(t *testing.T) {
 	}
 }
 
+func TestClusterAPIErrorBannerClampsLongError(t *testing.T) {
+	a := New(nil, nil)
+	a.hasClient.Set(true)
+	a.section.Set(sectionOverview)
+	a.namespace.Set("All Namespaces")
+
+	longToken := "https://api.prod.example.invalid:6443/apis/apps/v1/deployments?limit=500&continue=very-long-token-" + strings.Repeat("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 40)
+	longNoSpaceToken := strings.Repeat("ZXCVBNM9876543210abcdefghijklmnopqrstuvwxyz", 120)
+	longErr := strings.Join([]string{
+		"nodes: Get \"" + longToken + "\": dial tcp 10.0.0.1:6443: i/o timeout",
+		"pods: Get \"" + longToken + "\": dial tcp 10.0.0.1:6443: i/o timeout",
+		"deployments: Get \"" + longToken + "\": context deadline exceeded",
+		"services: Get \"" + longToken + "\": x509: certificate signed by unknown authority",
+		"events: Get \"" + longToken + "\": EOF",
+		"replicasets: " + longNoSpaceToken,
+	}, "\n")
+	if len(longErr) < 4000 {
+		t.Fatalf("test setup: expected realistically large error, got %d bytes", len(longErr))
+	}
+	if !strings.Contains(longErr, "\n") {
+		t.Fatalf("test setup: expected newlines in error")
+	}
+	if strings.Contains(longNoSpaceToken, " ") {
+		t.Fatalf("test setup: expected unbroken token")
+	}
+
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Namespaces: []string{"All Namespaces", "default"},
+		Nodes:      []kube.NodeItem{{Name: "n1", Status: "Ready"}},
+		Err:        longErr,
+	})
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	tester.Frame()
+
+	// RoleAlert banner must exist and stay compact (2 lines + padding), not take over the viewport.
+	var alert ui.AccessInfo
+	foundAlert := false
+	for _, n := range tester.AccessAll() {
+		if n.Role == ui.RoleAlert {
+			alert = n
+			foundAlert = true
+			break
+		}
+	}
+	if !foundAlert {
+		t.Fatalf("expected RoleAlert for cluster API error banner")
+	}
+	if h := alert.Bounds.H; h <= 0 || h > 120 {
+		t.Fatalf("expected compact alert banner height (<=120px), got %.1f", h)
+	}
+	if alert.Bounds.Y < 0 || alert.Bounds.Y > 820 {
+		t.Fatalf("expected alert banner within viewport, got y=%.1f", alert.Bounds.Y)
+	}
+
+	// Overview content must remain visible below the banner.
+	overviewTitle := a.t("overview.title")
+	foundOverview := false
+	for _, n := range tester.AccessAll() {
+		if n.Role == ui.RoleHeading && strings.Contains(n.Name, overviewTitle) {
+			foundOverview = true
+			if n.Bounds.Y < alert.Bounds.Y {
+				t.Fatalf("overview heading rendered above alert banner (y=%.1f alertY=%.1f)", n.Bounds.Y, alert.Bounds.Y)
+			}
+			if n.Bounds.Y > 800 {
+				t.Fatalf("overview heading pushed off-screen (y=%.1f)", n.Bounds.Y)
+			}
+			break
+		}
+	}
+	if !foundOverview {
+		t.Fatalf("expected overview heading %q to remain visible", overviewTitle)
+	}
+
+	// The banner still shows the error prefix and Retry action; the compact
+	// RoleAlert height above proves MaxLines clamped the layout (the full text is
+	// still present in the model for TooltipTruncated(), but not rendered tall).
+	visible := strings.Join(tester.Texts(), "\n")
+	if !strings.Contains(visible, "nodes: Get") {
+		t.Fatalf("expected visible alert prefix containing error start")
+	}
+	if !strings.Contains(visible, a.t("common.retry")) {
+		t.Fatalf("expected retry button to remain visible")
+	}
+
+	// Best-effort: hover the alert text to exercise the tooltip path (the full
+	// error is exposed via TooltipTruncated() in source; tooltip overlay exposure
+	// varies by harness build).
+	b := alert.Bounds
+	tester.MoveTo(ui.Point{X: b.X + 24, Y: b.Y + b.H/2})
+	tester.Advance(700 * time.Millisecond)
+	tester.Frame()
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}
+
 func TestContextSwitcherServerVersionPill(t *testing.T) {
 	a := New(nil, nil)
 	a.hasClient.Set(true)
