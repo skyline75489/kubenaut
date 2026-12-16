@@ -743,13 +743,7 @@ func (a *App) contextSwitcherView() {
 
 // noClusterView renders a clean onboarding screen when no kubeconfig or context is available.
 func (a *App) noClusterView() {
-	ui.Column().Style(
-		s.Width(s.Fill),
-		s.Grow(1),
-		s.Align(s.Center),
-		s.Justify(s.Center),
-		s.Padding(28),
-	).Children(func() {
+	card := func() {
 		ui.Column().Style(
 			s.Width(520),
 			s.MaxWidth(s.Fill),
@@ -792,6 +786,25 @@ func (a *App) noClusterView() {
 				ui.Text(a.tf("onboard.defaultPaths", defPath)).Style(stSmallMute, stMono, s.SingleLine(true)).TooltipTruncated()
 			}
 		})
+	}
+
+	// Short viewports (e.g. a phone in landscape) cannot fit the onboarding
+	// card vertically; let it scroll instead of clipping the action buttons.
+	ui.Show(func() bool {
+		h := a.viewportSize().Height
+		return h > 0 && h < 560
+	}, func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(16, 16)).Children(card)
+		})
+	}, func() {
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Grow(1),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			s.Padding(28),
+		).Children(card)
 	})
 }
 
@@ -873,7 +886,7 @@ func (a *App) pasteKubeconfigDialogView() {
 		}
 	})
 	ui.Dialog(a.dialogs.kcPaste.open, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(680))
+		panel.Style(stModal, a.responsiveModalWidth(680), a.modalInsets())
 		ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Grow(1), s.MinHeight(0)).Children(func() {
 			titleEl := ui.Text(a.t("dlg.kc.title")).Role(ui.RoleHeading).Level(1).Style(s.FontSize(16), s.FontWeight(s.Bold))
 			panel.LabelledBy(titleEl)

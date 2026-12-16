@@ -59,6 +59,34 @@ func (a *App) responsiveModalWidth(desired float32) s.Attr {
 	return s.Dynamic(func() s.Attr { return s.Width(clampModalWidth(desired, a.viewportSize().Width)) })
 }
 
+// modalInsets keeps dialogs centered inside the safe area (status bar, cutout,
+// on-screen keyboard, home indicator) on mobile while leaving desktop inset
+// behavior unchanged (92% max height, no margins).
+func (a *App) modalInsets() s.Attr {
+	return s.Dynamic(func() s.Attr {
+		if a.uiCtx == nil {
+			return s.MaxHeight(s.Percent(92))
+		}
+		in := a.uiCtx.SafeArea().Get()
+		if in.Top == 0 && in.Bottom == 0 {
+			return s.MaxHeight(s.Percent(92))
+		}
+		h := a.viewportSize().Height
+		if h <= 0 {
+			return s.MaxHeight(s.Percent(92))
+		}
+		avail := h - in.Top - in.Bottom - 48
+		if avail < 160 {
+			avail = 160
+		}
+		return s.Of(
+			s.MaxHeight(avail),
+			s.MarginTop(in.Top),
+			s.MarginBottom(in.Bottom),
+		)
+	})
+}
+
 // compactWrap enables flex wrapping on toolbars/headers only on Compact (< 600 DIP)
 // viewports, leaving Medium and Expanded single-row layouts untouched.
 func (a *App) compactWrap() s.Attr {

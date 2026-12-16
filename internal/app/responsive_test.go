@@ -84,6 +84,15 @@ func TestResponsivePrefsAndDialogsAcrossViewports(t *testing.T) {
 			if !tester.HasText(a.t("prefs.languageLabel")) {
 				t.Fatalf("expected Language label in General tab at %.0fx%.0f", tc.w, tc.h)
 			}
+			if tc.want == layoutCompact {
+				subRect, ok := tester.Find(a.t("prefs.languageSub"))
+				if !ok {
+					t.Fatalf("expected Language description in compact Preferences")
+				}
+				if subRect.W < 150 || subRect.H > 48 {
+					t.Fatalf("compact Language description squeezed: %+v", subRect)
+				}
+			}
 			doneBtn, ok := tester.AccessByRole(ui.RoleButton, a.t("common.done"))
 			if !ok {
 				t.Fatalf("expected Done button in Preferences at %.0fx%.0f", tc.w, tc.h)
@@ -103,6 +112,15 @@ func TestResponsivePrefsAndDialogsAcrossViewports(t *testing.T) {
 			if !tester.HasText(a.t("prefs.safetyHead")) {
 				t.Fatalf("expected Cluster/Safety tab content at %.0fx%.0f", tc.w, tc.h)
 			}
+			if tc.want == layoutCompact {
+				kcSubRect, ok := tester.Find(a.t("prefs.kubeconfigsSub"))
+				if !ok {
+					t.Fatalf("expected kubeconfig sources description in compact Preferences")
+				}
+				if kcSubRect.W < 150 || kcSubRect.H > 70 {
+					t.Fatalf("compact kubeconfig sources description squeezed: %+v", kcSubRect)
+				}
+			}
 			a.prefsOpen.Set(false)
 			tester.Frame()
 
@@ -118,6 +136,56 @@ func TestResponsivePrefsAndDialogsAcrossViewports(t *testing.T) {
 				t.Fatalf("unexpected untracked reads at %.0fx%.0f: %v", tc.w, tc.h, u)
 			}
 		})
+	}
+}
+
+func TestModalStaysAboveKeyboardInsets(t *testing.T) {
+	a := New(nil, nil)
+	a.autoRefresh.Set(false)
+	a.language.Set("en")
+	tester := ui.NewTester(a.View, 412, 915)
+	tester.Frame()
+
+	a.prefsOpen.Set(true)
+	tester.Frame()
+	tester.SetInsets(24, 0, 300, 0)
+
+	found := false
+	for _, info := range tester.AccessAll() {
+		if info.Role != ui.RoleDialog {
+			continue
+		}
+		found = true
+		if info.Bounds.Y < 23 {
+			t.Fatalf("dialog starts under top safe area inset: %+v", info.Bounds)
+		}
+		if info.Bounds.Y+info.Bounds.H > 916-300 {
+			t.Fatalf("dialog extends behind on-screen keyboard: %+v", info.Bounds)
+		}
+	}
+	if !found {
+		t.Fatalf("expected an open Preferences dialog")
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected untracked reads: %v", u)
+	}
+}
+
+func TestNoClusterViewShortViewportScrollable(t *testing.T) {
+	a := New(nil, nil)
+	a.autoRefresh.Set(false)
+	a.language.Set("en")
+	tester := ui.NewTester(a.View, 785, 353)
+	tester.Frame()
+
+	if !tester.HasText(a.t("onboard.title")) {
+		t.Fatalf("expected onboarding title in short landscape viewport")
+	}
+	if !tester.HasText(a.t("onboard.pasteYAML")) {
+		t.Fatalf("expected Paste YAML action in short landscape viewport")
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected untracked reads: %v", u)
 	}
 }
 
@@ -175,6 +243,28 @@ func TestResponsiveNavigationDrawerAndTopBar(t *testing.T) {
 		}
 		if a.navDrawerOpen.Peek() {
 			t.Fatalf("expected drawer to close after selecting a section")
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+
+	t.Run("compact-phone-safe-area-drawer", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 412, 915)
+		tester.Frame()
+		tester.SetInsets(32, 0, 16, 0)
+		a.navDrawerOpen.Set(true)
+		tester.Frame()
+
+		rect, ok := tester.Find(a.t("nav.overview"))
+		if !ok {
+			t.Fatalf("expected Overview item in open drawer with safe-area insets")
+		}
+		if rect.Y < 32 {
+			t.Fatalf("expected drawer nav content below 32px top safe-area inset, got y=%.1f", rect.Y)
 		}
 		if u := tester.Untracked(); len(u) > 0 {
 			t.Fatalf("unexpected untracked reads: %v", u)

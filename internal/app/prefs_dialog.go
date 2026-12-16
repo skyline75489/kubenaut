@@ -35,6 +35,25 @@ func (a *App) prefsSections() []prefsNavSection {
 	}
 }
 
+// prefsSettingRow lays out a setting's label/description beside its control on
+// Medium/Expanded viewports, preserving the desktop and tablet layout. On
+// Compact (< 600 DIP) viewports the control stacks below the label column so
+// fixed-width selects, steppers, and segmented controls never squeeze the
+// description text into a one-character-wide column.
+func (a *App) prefsSettingRow(wideGap float32, labelFn, controlFn func()) {
+	ui.Show(func() bool { return a.layoutSizeClass() == layoutCompact }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8)).Children(func() {
+			labelFn()
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(controlFn)
+		})
+	}, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(wideGap)).Children(func() {
+			labelFn()
+			controlFn()
+		})
+	})
+}
+
 func (a *App) prefsDialogView() {
 	isNarrowPrefs := func() bool {
 		w := a.viewportSize().Width
@@ -42,7 +61,7 @@ func (a *App) prefsDialogView() {
 	}
 
 	ui.Dialog(a.prefsOpen, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(760), s.Padding(0), s.Gap(0), s.Overflow(s.Clip))
+		panel.Style(stModal, a.responsiveModalWidth(760), a.modalInsets(), s.Padding(0), s.Gap(0), s.Overflow(s.Clip))
 
 		sections := a.prefsSections()
 		renderSectionBody := func() {
@@ -220,12 +239,13 @@ func (a *App) prefsGeneralTab() {
 	// Language selector
 	ui.Column().Style(stPanelCard).Children(func() {
 		ui.Text(a.t("prefs.languageHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			var langLbl, langSub ui.Element
+		var langLbl, langSub ui.Element
+		a.prefsSettingRow(12, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				langLbl = ui.Text(a.t("prefs.languageLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				langSub = ui.Text(a.t("prefs.languageSub")).Style(stSmallMute)
 			})
+		}, func() {
 			langLabels := make([]string, len(languageOptions))
 			for i, o := range languageOptions {
 				langLabels[i] = o.Label
@@ -278,8 +298,8 @@ func (a *App) prefsAppearanceTab() {
 	// Interface & Font Scale (native GPU-sharp UI zoom)
 	ui.Column().Style(stPanelCard).Children(func() {
 		ui.Text(a.t("prefs.scaleHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-			var scaleLbl, scaleSub ui.Element
+		var scaleLbl, scaleSub ui.Element
+		a.prefsSettingRow(10, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				scaleLbl = ui.Text(a.t("prefs.scaleLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				scaleSub = ui.Text(a.tf(
@@ -289,6 +309,7 @@ func (a *App) prefsAppearanceTab() {
 					ui.ShortcutText(ui.Cmd, ui.Key0),
 				)).Style(stSmallMute)
 			})
+		}, func() {
 			ui.Text(func() string {
 				return fmt.Sprintf("%.0f%%", normalizeUIScale(a.uiScale.Get()))
 			}).Style(stMono, stSmallMute, s.Width(44), s.TextAlign(s.End), s.NoShrink(true))
@@ -307,12 +328,13 @@ func (a *App) prefsAppearanceTab() {
 	ui.Column().Style(stPanelCard, s.Gap(10)).Children(func() {
 		ui.Text(a.t("prefs.modeDensityHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			var modeLbl, modeSub ui.Element
+		var modeLbl, modeSub ui.Element
+		a.prefsSettingRow(12, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				modeLbl = ui.Text(a.t("prefs.modeLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				modeSub = ui.Text(a.t("prefs.modeSub")).Style(stSmallMute)
 			})
+		}, func() {
 			ui.Segmented(a.themeMode, a.t("prefs.modeAuto"), a.t("prefs.modeLight"), a.t("prefs.modeDark")).
 				LabelledBy(modeLbl).
 				DescribedBy(modeSub).
@@ -321,12 +343,13 @@ func (a *App) prefsAppearanceTab() {
 
 		ui.Divider()
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			var densLbl, densSub ui.Element
+		var densLbl, densSub ui.Element
+		a.prefsSettingRow(12, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				densLbl = ui.Text(a.t("prefs.densityLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				densSub = ui.Text(a.t("prefs.densitySub")).Style(stSmallMute)
 			})
+		}, func() {
 			ui.Segmented(a.uiDensity, a.t("prefs.densityCompact"), a.t("prefs.densityComfortable"), a.t("prefs.densitySpacious")).
 				LabelledBy(densLbl).
 				DescribedBy(densSub).
@@ -514,11 +537,12 @@ func (a *App) themePresetCard(preset ThemePreset) {
 func (a *App) prefsClusterTab() {
 	// Kubeconfig sources
 	ui.Column().Style(stPanelCard).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		a.prefsSettingRow(8, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Text(a.t("prefs.kubeconfigsHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 				ui.Text(a.t("prefs.kubeconfigsSub")).Style(stSmallMute)
 			})
+		}, func() {
 			ui.Button(a.t("ctx.reloadShort")).Style(s.NoShrink(true)).OnClick(a.RescanKubeconfigs)
 			ui.Button(a.t("prefs.addKubeconfig")).Style(s.NoShrink(true)).OnClick(a.OpenKubeconfigFileDialog)
 		})
@@ -554,12 +578,13 @@ func (a *App) prefsClusterTab() {
 	ui.Column().Style(stPanelCard).Children(func() {
 		ui.Text(a.t("prefs.logDefaultsHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			var tailLbl, tailSub ui.Element
+		var tailLbl, tailSub ui.Element
+		a.prefsSettingRow(12, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				tailLbl = ui.Text(a.t("prefs.tailLinesLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				tailSub = ui.Text(a.t("prefs.tailLinesSub")).Style(stSmallMute)
 			})
+		}, func() {
 			ui.Select(a.logs.tail, validTailOptions).LabelledBy(tailLbl).DescribedBy(tailSub).Style(s.Width(100), s.NoShrink(true))
 		})
 
@@ -608,12 +633,13 @@ func (a *App) prefsEditorTab() {
 		ui.Text(a.t("prefs.yamlEditorHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
 
 		if supportsExternalEditors() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-				var edLbl, edSub ui.Element
+			var edLbl, edSub ui.Element
+			a.prefsSettingRow(8, func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					edLbl = ui.Text(a.t("prefs.yamlEditorLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 					edSub = ui.Text(a.t("prefs.yamlEditorSub")).Style(stSmallMute)
 				})
+			}, func() {
 				ui.Select(a.externalEditorLabel, a.editorSelectOptions).
 					LabelledBy(edLbl).
 					DescribedBy(edSub).
@@ -651,12 +677,13 @@ func (a *App) prefsEditorTab() {
 			ui.Divider()
 		}
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			var efLbl, efSub ui.Element
+		var efLbl, efSub ui.Element
+		a.prefsSettingRow(12, func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				efLbl = ui.Text(a.t("prefs.editorFontLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 				efSub = ui.Text(a.t("prefs.editorFontSub")).Style(stSmallMute)
 			})
+		}, func() {
 			ui.Text(func() string {
 				return fmt.Sprintf("%.1f px", a.editorFontSize.Get())
 			}).Style(stMono, stSmallMute, s.Width(52), s.TextAlign(s.End), s.NoShrink(true))
@@ -681,8 +708,12 @@ func (a *App) prefsEditorTab() {
 		ui.Checkbox(a.insp.clean, a.t("prefs.hideManaged"))
 		ui.Checkbox(a.helmUI.diffExpand, a.t("prefs.expandDiff"))
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			diffLbl := ui.Text(a.t("prefs.diffLayout")).Style(s.FontSize(13), s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0))
+		var diffLbl ui.Element
+		a.prefsSettingRow(12, func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				diffLbl = ui.Text(a.t("prefs.diffLayout")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+			})
+		}, func() {
 			ui.Segmented(a.helmUI.diffLayout, a.t("prefs.diffSplit"), a.t("prefs.diffUnified")).LabelledBy(diffLbl).Style(s.NoShrink(true))
 		})
 	})
@@ -691,23 +722,25 @@ func (a *App) prefsEditorTab() {
 	if supportsInteractiveTerminal() {
 		ui.Column().Style(stPanelCard, s.Gap(10)).Children(func() {
 			ui.Text(a.t("prefs.podShellHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-				var shLbl, shSub ui.Element
+			var shLbl, shSub ui.Element
+			a.prefsSettingRow(12, func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					shLbl = ui.Text(a.t("prefs.shellProfileLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 					shSub = ui.Text(a.t("prefs.shellProfileSub")).Style(stSmallMute)
 				})
+			}, func() {
 				ui.Select(a.exec.shell, validShellOptions).LabelledBy(shLbl).DescribedBy(shSub).Style(s.Width(170), s.NoShrink(true))
 			})
 
 			ui.Divider()
 
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-				var tfLbl, tfSub ui.Element
+			var tfLbl, tfSub ui.Element
+			a.prefsSettingRow(12, func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					tfLbl = ui.Text(a.t("prefs.termFontLabel")).Style(s.FontSize(13), s.FontWeight(s.Medium))
 					tfSub = ui.Text(a.t("prefs.termFontSub")).Style(stSmallMute)
 				})
+			}, func() {
 				ui.Text(func() string {
 					return fmt.Sprintf("%.0f px", a.termFontSize.Get())
 				}).Style(stMono, stSmallMute, s.Width(52), s.TextAlign(s.End), s.NoShrink(true))

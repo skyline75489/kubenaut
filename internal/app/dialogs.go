@@ -716,7 +716,7 @@ func (a *App) confirmDialogView() {
 	ui.Show(a.dialogs.confirm.open, func() {
 		data := a.dialogs.confirm.data
 		ui.Dialog(a.dialogs.confirm.open, func(panel ui.Element) {
-			panel.Style(stModal, a.responsiveModalWidth(440))
+			panel.Style(stModal, a.responsiveModalWidth(440), a.modalInsets())
 			titleEl := ui.Text(data.Title).Role(ui.RoleHeading).Level(1).Style(stTitle)
 			panel.LabelledBy(titleEl)
 
@@ -762,7 +762,7 @@ func (a *App) confirmDialogView() {
 
 func (a *App) pfModalView() {
 	ui.Dialog(a.pf.modalOpen, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(480))
+		panel.Style(stModal, a.responsiveModalWidth(480), a.modalInsets())
 		titleEl := ui.Text(a.t("dlg.pf.title")).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
 		ui.Text(a.t("dlg.pf.sub")).Style(stMuted)
@@ -847,7 +847,7 @@ func (a *App) pfModalView() {
 
 func (a *App) scaleDialogView() {
 	ui.Dialog(a.dialogs.scale.open, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(390))
+		panel.Style(stModal, a.responsiveModalWidth(390), a.modalInsets())
 		titleEl := ui.Text(func() string {
 			return a.tf("dlg.scale.title", a.dialogs.scale.kind.Get(), a.dialogs.scale.ns.Get(), a.dialogs.scale.name.Get())
 		}).Role(ui.RoleHeading).Level(1).Style(stTitle)
@@ -886,7 +886,7 @@ func (a *App) yamlEditDialogView() {
 		}
 	})
 	ui.Dialog(a.dialogs.yamlEdit.open, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(800))
+		panel.Style(stModal, a.responsiveModalWidth(800), a.modalInsets())
 		titleEl := ui.Text(a.t("dlg.yaml.title")).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
 		a.contextBannerView(a.dialogs.yamlEdit.ctxName, a.dialogs.yamlEdit.ctxServer)
@@ -994,7 +994,7 @@ func (a *App) helmModalView() {
 		}
 	})
 	ui.Dialog(a.dialogs.helmModal.open, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(760))
+		panel.Style(stModal, a.responsiveModalWidth(760), a.modalInsets())
 
 		titleEl := ui.Text(func() string {
 			if a.dialogs.helmModal.isUpgrade.Get() {
@@ -1152,7 +1152,7 @@ func (a *App) helmModalView() {
 
 func (a *App) extEditDialogView() {
 	ui.Dialog(a.extEdit.open, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(540))
+		panel.Style(stModal, a.responsiveModalWidth(540), a.modalInsets())
 
 		titleEl := ui.Text(func() string {
 			return a.tf("dlg.ext.title", a.extEdit.title.Get(), a.extEdit.editor.Get())

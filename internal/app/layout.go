@@ -393,6 +393,13 @@ func (a *App) navDrawerView() {
 							s.Width(272),
 							s.Background(s.Palette.Surface),
 							s.Shadow(s.BoxShadow{Blur: 16, Color: s.RGBA(0, 0, 0, 0.25)}),
+							// Keep drawer content clear of the Android status bar,
+							// cutout, and gesture/home indicator while the surface
+							// itself still paints edge-to-edge.
+							s.Dynamic(func() s.Attr {
+								in := a.uiCtx.SafeArea().Get()
+								return s.Padding(in.Top, 0, in.Bottom, 0)
+							}),
 						).
 						Children(a.sidebarView)
 				})
