@@ -518,6 +518,9 @@ func (a *App) contextSwitcherView() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Text(a.t("ctx.switcherTitle")).Role(ui.RoleHeading).Level(2).Style(stHeadTxt, s.Grow(1))
 				ui.Badge(func() string { return fmt.Sprintf("%d", len(*a.contextsList.Get())) })
+				ui.Show(func() bool { return strings.TrimSpace(a.snapshot.Get().ServerVersion) != "" }, func() {
+					subtlePill(func() string { return a.snapshot.Get().ServerVersion }, nil).Tooltip(a.t("ctx.versionTip"))
+				})
 				inspIconButton(iconRefresh, a.t("ctx.reloadShort"), a.t("ctx.reload"), a.RescanKubeconfigs)
 			})
 

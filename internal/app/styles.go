@@ -238,9 +238,11 @@ func statusCell(status string) {
 }
 
 // subtlePill renders a quiet, low-contrast metadata pill (used for auto-detected
-// cluster provider hints, ConfigMap format/size badges, etc.).
-func subtlePill(labelFn func() string, invertedFn func() bool) {
-	ui.Text(labelFn).Style(s.Dynamic(func() s.Attr {
+// cluster provider hints, server version hints, ConfigMap format/size badges,
+// etc.) and returns the element so callers may chain extra attributes like
+// .Tooltip(...).
+func subtlePill(labelFn func() string, invertedFn func() bool) ui.Element {
+	return ui.Text(labelFn).Style(s.Dynamic(func() s.Attr {
 		base := s.Of(
 			s.Padding(1, 6),
 			s.Radius(999),

@@ -509,6 +509,11 @@ type ClusterSnapshot struct {
 	// ResourceErrors maps a resource group or watch stream key to its latest
 	// non-fatal error so individual recoveries can clear just their own entry.
 	ResourceErrors map[string]string
+	// ServerVersion is the API server's semantic version as reported by
+	// GET /version, e.g. "v1.32.2". It stays empty when the probe fails or
+	// the endpoint is unreachable; that failure is never treated as a fetch
+	// error, so the version simply is not shown.
+	ServerVersion string
 }
 
 func FormatAge(t time.Time) string {

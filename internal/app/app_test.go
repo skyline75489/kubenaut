@@ -3132,6 +3132,46 @@ func TestAutoDetectedProviderBadge(t *testing.T) {
 	}
 }
 
+func TestContextSwitcherServerVersionPill(t *testing.T) {
+	a := New(nil, nil)
+	a.hasClient.Set(true)
+	a.kubeContext.Set("default")
+	a.activeServer.Set("https://127.0.0.1:6443")
+	ctxs := []kube.ContextInfo{
+		{Name: "default", Cluster: "default", Server: "https://127.0.0.1:6443"},
+		{Name: "prod-eks", Cluster: "prod-eks", Server: "https://eks.us-east-1.amazonaws.com"},
+	}
+	a.contextsList.Set(&ctxs)
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		ServerVersion: "v1.32.2",
+		Nodes:         []kube.NodeItem{{Name: "n1", Status: "Ready"}},
+	})
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	tester.Frame()
+
+	// Open the context switcher popover: the version pill renders next to the
+	// context-count badge in the popover header.
+	a.ctxPickerOpen.Set(true)
+	tester.Frame()
+	if !tester.HasText("v1.32.2") {
+		t.Fatalf("expected Kubernetes server version pill in context switcher popover")
+	}
+
+	// Snapshot without a version (e.g. silent /version probe failure) hides the pill.
+	a.snapshot.Set(&kube.ClusterSnapshot{
+		Nodes: []kube.NodeItem{{Name: "n1", Status: "Ready"}},
+	})
+	tester.Frame()
+	if tester.HasText("v1.32.2") {
+		t.Fatalf("expected server version pill to disappear when snapshot has no version")
+	}
+
+	if untracked := tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("untracked signal reads: %v", untracked)
+	}
+}
+
 func TestConfigMapDataKeySelectorSyntaxAndCerts(t *testing.T) {
 	a := New(nil, nil)
 	certPEM := makeTestCertPEMString(t, "cm-ca.internal")

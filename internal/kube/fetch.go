@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -139,6 +140,33 @@ func (c *Client) FetchSnapshot(ctx context.Context) ClusterSnapshot {
 	return c.FetchSnapshotProgressive(ctx, nil)
 }
 
+// fetchServerVersion queries GET /version for the API server's semantic
+// version. It prefers the trimmed gitVersion (e.g. "v1.32.2") and falls back
+// to major.minor with any trailing "+" stripped from minor (e.g. major "1"
+// with minor "32+" yields "v1.32"). A payload that cannot be parsed yields an
+// empty string without an error; transport/HTTP failures are returned as-is.
+func (c *Client) fetchServerVersion(ctx context.Context) (string, error) {
+	body, err := c.do(ctx, http.MethodGet, "/version")
+	if err != nil {
+		return "", err
+	}
+	var v struct {
+		GitVersion string `json:"gitVersion"`
+		Major      string `json:"major"`
+		Minor      string `json:"minor"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return "", nil
+	}
+	if gv := strings.TrimSpace(v.GitVersion); gv != "" {
+		return gv, nil
+	}
+	if v.Major != "" && v.Minor != "" {
+		return "v" + v.Major + "." + strings.TrimSuffix(v.Minor, "+"), nil
+	}
+	return "", nil
+}
+
 func cloneSnapshotForEmit(src *ClusterSnapshot, nsSet map[string]struct{}, syncing bool, done, total int) ClusterSnapshot {
 	// Resource slices on src are assigned once per fetcher and never mutated in place,
 	// so sharing slice headers avoids redundant deep copies every 120ms during sync.
@@ -166,6 +194,7 @@ func cloneSnapshotForEmit(src *ClusterSnapshot, nsSet map[string]struct{}, synci
 		Secrets:             src.Secrets,
 		CRDs:                src.CRDs,
 		Events:              src.Events,
+		ServerVersion:       src.ServerVersion,
 		ResourceVersions:    make(map[string]string, len(src.ResourceVersions)),
 		SyncDone:            done,
 		SyncTotal:           total,
@@ -536,6 +565,19 @@ func (c *Client) FetchSnapshotProgressive(ctx context.Context, onProgress func(C
 			mu.Lock()
 			snap.StorageClasses = scs
 			snap.ResourceVersions["storageclasses"] = rv
+			mu.Unlock()
+		},
+		func() {
+			// Best-effort /version probe: failures (403/500/proxy stripping)
+			// are intentionally silent — no recordErr/recordOK — so restricted
+			// clusters never surface a spurious error for the version pill.
+			ver, _ := c.fetchServerVersion(ctx)
+			if ver == "" {
+				return
+			}
+			mu.Lock()
+			snap.ServerVersion = ver
+			dirty = true
 			mu.Unlock()
 		},
 	}

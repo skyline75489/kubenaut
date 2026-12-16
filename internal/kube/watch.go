@@ -375,6 +375,7 @@ func (w *WatchHub) SyncSnapshot(snap ClusterSnapshot) {
 	w.cur = ClusterSnapshot{
 		GatewayAPIInstalled: snap.GatewayAPIInstalled,
 		GatewayAPIVersions:  snap.GatewayAPIVersions,
+		ServerVersion:       snap.ServerVersion,
 		ResourceVersions:    snap.ResourceVersions,
 		ActiveWatches:       snap.ActiveWatches,
 		SyncDone:            snap.SyncDone,
