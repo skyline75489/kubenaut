@@ -314,9 +314,89 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
 
+  build-android:
+    name: Package Android (APK & AAB)
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Ensure Android SDK Platform 36, Build-Tools & NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMGR="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "${SDKMGR}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
+          yes | "${SDKMGR}" --sdk_root="${SDK_ROOT}" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018" >> "${GITHUB_ENV}"
+
+      - name: Configure Android release signing (when secrets are set)
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${ANDROID_KEYSTORE_BASE64}" && -n "${ANDROID_KEY_ALIAS}" ]]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/android-upload.jks"
+            jq --arg ks "${RUNNER_TEMP}/android-upload.jks" --arg alias "${ANDROID_KEY_ALIAS}" \
+              '.android.keystore = $ks | .android.keyAlias = $alias' mygo.json > mygo.json.tmp
+            mv mygo.json.tmp mygo.json
+            echo "Android release keystore configured."
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret configured; building debug-signed APK/AAB."
+          fi
+
+      - name: Build Android APK & AAB
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MYGO_ANDROID_KEYSTORE_PASSWORD }}
+          MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.MYGO_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          COMMIT="$(git rev-parse --short=7 HEAD)"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          MYGO_VER="$(go list -m -f '{{.Version}}' github.com/egoist/mygo)"
+          PKG="github.com/skyline75489/kubenaut/internal/brand"
+          export MYGO_LDFLAGS="-X ${PKG}.Version=${VERSION} -X ${PKG}.Commit=${COMMIT} -X ${PKG}.BuildDate=${BUILD_DATE}"
+
+          go run "github.com/egoist/mygo/cmd/mygo@${MYGO_VER}" build -platform android -version "${VERSION}"
+
+          mkdir -p release-assets
+          cp dist/android/*.apk dist/android/*.aab release-assets/
+          ls -lh release-assets/
+
+      - name: Generate SLSA build provenance attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: "release-assets/*"
+
+      - name: Upload Android assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: asset-android
+          path: release-assets/*
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: [build-windows, build-linux, build-macos]
+    needs: [build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
