@@ -15,9 +15,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"k8s.io/apimachinery/pkg/util/httpstream"
 	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/transport/spdy"
+	"k8s.io/streaming/pkg/httpstream"
 )
 
 type PortForwardItem struct {
@@ -241,10 +241,10 @@ func (m *PortForwardManager) runForwardSession(client *Client, id string, stopCh
 		m.setError(id, err)
 		return
 	}
-	spdyDialer := spdy.NewDialer(upgrader, &http.Client{Transport: transport}, http.MethodPost, pfURL)
+	spdyDialer := spdy.NewDialerForStreaming(upgrader, &http.Client{Transport: transport}, http.MethodPost, pfURL)
 	var dialer httpstream.Dialer = spdyDialer
-	if wsDialer, wsErr := portforward.NewSPDYOverWebsocketDialer(pfURL, restCfg); wsErr == nil {
-		dialer = portforward.NewFallbackDialer(wsDialer, spdyDialer, func(err error) bool {
+	if wsDialer, wsErr := portforward.NewSPDYOverWebsocketDialerForStreaming(pfURL, restCfg); wsErr == nil {
+		dialer = portforward.NewFallbackDialerForStreaming(wsDialer, spdyDialer, func(err error) bool {
 			return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
 		})
 	}
@@ -252,7 +252,7 @@ func (m *PortForwardManager) runForwardSession(client *Client, id string, stopCh
 	readyCh := make(chan struct{})
 	var errBuf bytes.Buffer
 	portSpec := fmt.Sprintf("%d:%d", item.LocalPort, targetPodPort)
-	fw, err := portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{portSpec}, stopCh, readyCh, io.Discard, &errBuf)
+	fw, err := portforward.NewOnAddressesForStreaming(dialer, []string{"127.0.0.1"}, []string{portSpec}, stopCh, readyCh, io.Discard, &errBuf)
 	if err != nil {
 		m.setError(id, err)
 		return
