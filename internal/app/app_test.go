@@ -3132,11 +3132,12 @@ func TestAutoDetectedProviderBadge(t *testing.T) {
 	}
 }
 
-func TestClusterAPIErrorBannerClampsLongError(t *testing.T) {
+func TestClusterUnreachableViewReplacesClusterSections(t *testing.T) {
 	a := New(nil, nil)
 	a.hasClient.Set(true)
 	a.section.Set(sectionOverview)
 	a.namespace.Set("All Namespaces")
+	a.activeServer.Set("https://api.prod.example.invalid:6443")
 
 	longToken := "https://api.prod.example.invalid:6443/apis/apps/v1/deployments?limit=500&continue=very-long-token-" + strings.Repeat("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 40)
 	longNoSpaceToken := strings.Repeat("ZXCVBNM9876543210abcdefghijklmnopqrstuvwxyz", 120)
@@ -3151,23 +3152,25 @@ func TestClusterAPIErrorBannerClampsLongError(t *testing.T) {
 	if len(longErr) < 4000 {
 		t.Fatalf("test setup: expected realistically large error, got %d bytes", len(longErr))
 	}
-	if !strings.Contains(longErr, "\n") {
-		t.Fatalf("test setup: expected newlines in error")
-	}
-	if strings.Contains(longNoSpaceToken, " ") {
-		t.Fatalf("test setup: expected unbroken token")
-	}
 
 	a.snapshot.Set(&kube.ClusterSnapshot{
 		Namespaces: []string{"All Namespaces", "default"},
-		Nodes:      []kube.NodeItem{{Name: "n1", Status: "Ready"}},
 		Err:        longErr,
 	})
 
 	tester := ui.NewTester(a.View, 1280, 820)
 	tester.Frame()
 
-	// RoleAlert banner must exist and stay compact (2 lines + padding), not take over the viewport.
+	assertNoBrokenFormat := func() {
+		t.Helper()
+		for _, txt := range tester.Texts() {
+			if strings.Contains(txt, "%!") || strings.Contains(txt, "%s") {
+				t.Fatalf("found broken format placeholder in visible text: %q", txt)
+			}
+		}
+	}
+
+	// RoleAlert exists and stays bounded within the viewport.
 	var alert ui.AccessInfo
 	foundAlert := false
 	for _, n := range tester.AccessAll() {
@@ -3178,52 +3181,113 @@ func TestClusterAPIErrorBannerClampsLongError(t *testing.T) {
 		}
 	}
 	if !foundAlert {
-		t.Fatalf("expected RoleAlert for cluster API error banner")
+		t.Fatalf("expected RoleAlert for cluster unreachable view")
 	}
-	if h := alert.Bounds.H; h <= 0 || h > 120 {
-		t.Fatalf("expected compact alert banner height (<=120px), got %.1f", h)
+	if h := alert.Bounds.H; h <= 0 || h > 480 {
+		t.Fatalf("expected compact bounded error view height (<=480px), got %.1f", h)
 	}
-	if alert.Bounds.Y < 0 || alert.Bounds.Y > 820 {
-		t.Fatalf("expected alert banner within viewport, got y=%.1f", alert.Bounds.Y)
-	}
-
-	// Overview content must remain visible below the banner.
-	overviewTitle := a.t("overview.title")
-	foundOverview := false
-	for _, n := range tester.AccessAll() {
-		if n.Role == ui.RoleHeading && strings.Contains(n.Name, overviewTitle) {
-			foundOverview = true
-			if n.Bounds.Y < alert.Bounds.Y {
-				t.Fatalf("overview heading rendered above alert banner (y=%.1f alertY=%.1f)", n.Bounds.Y, alert.Bounds.Y)
-			}
-			if n.Bounds.Y > 800 {
-				t.Fatalf("overview heading pushed off-screen (y=%.1f)", n.Bounds.Y)
-			}
-			break
-		}
-	}
-	if !foundOverview {
-		t.Fatalf("expected overview heading %q to remain visible", overviewTitle)
+	if alert.Bounds.X < 0 || alert.Bounds.Y < 0 || alert.Bounds.X+alert.Bounds.W > 1300 || alert.Bounds.Y+alert.Bounds.H > 840 {
+		t.Fatalf("expected error view within viewport, got %+v", alert.Bounds)
 	}
 
-	// The banner still shows the error prefix and Retry action; the compact
-	// RoleAlert height above proves MaxLines clamped the layout (the full text is
-	// still present in the model for TooltipTruncated(), but not rendered tall).
 	visible := strings.Join(tester.Texts(), "\n")
-	if !strings.Contains(visible, "nodes: Get") {
-		t.Fatalf("expected visible alert prefix containing error start")
+	if !strings.Contains(visible, a.t("error.clusterUnreachableTitle")) {
+		t.Fatalf("expected unreachable title")
 	}
 	if !strings.Contains(visible, a.t("common.retry")) {
-		t.Fatalf("expected retry button to remain visible")
+		t.Fatalf("expected retry button")
+	}
+	if !strings.Contains(visible, "nodes: Get") {
+		t.Fatalf("expected error details prefix")
+	}
+	if !strings.Contains(visible, "https://api.prod.example.invalid:6443") {
+		t.Fatalf("expected active server to be shown")
+	}
+	assertNoBrokenFormat()
+
+	// Overview content is hidden when cluster is unreachable (EN).
+	a.section.Set(sectionOverview)
+	tester.Frame()
+	tester.Frame()
+	if tester.HasText(a.t("overview.title")) {
+		t.Fatalf("expected overview title hidden in EN unreachable state")
+	}
+	if tester.HasText(a.t("overview.applyYAML")) {
+		t.Fatalf("expected overview Apply YAML button hidden in unreachable state")
+	}
+	if tester.HasText(a.t("overview.installHelm")) {
+		t.Fatalf("expected overview Install Helm button hidden in unreachable state")
+	}
+	if tester.HasText(a.t("overview.card.nodes")) {
+		t.Fatalf("expected overview card nodes hidden in unreachable state")
+	}
+	if tester.HasText(a.t("overview.card.pods")) {
+		t.Fatalf("expected overview card pods hidden in unreachable state")
+	}
+	if tester.HasText(a.t("overview.podsAttention")) {
+		t.Fatalf("expected overview podsAttention hidden in unreachable state")
+	}
+	if tester.HasText(a.t("overview.noWarnings")) {
+		t.Fatalf("expected overview noWarnings hidden in unreachable state")
+	}
+	if got := a.currentSectionTitle(); got != a.t("error.clusterUnreachableTitle") {
+		t.Fatalf("expected overview unreachable landmark title, got %q", got)
+	}
+	if _, ok := tester.AccessByRole(ui.RoleMain, a.t("error.clusterUnreachableTitle")); !ok {
+		t.Fatalf("expected RoleMain landmark named %q in unreachable overview state", a.t("error.clusterUnreachableTitle"))
 	}
 
-	// Best-effort: hover the alert text to exercise the tooltip path (the full
-	// error is exposed via TooltipTruncated() in source; tooltip overlay exposure
-	// varies by harness build).
-	b := alert.Bounds
-	tester.MoveTo(ui.Point{X: b.X + 24, Y: b.Y + b.H/2})
-	tester.Advance(700 * time.Millisecond)
+	// Other cluster sections are replaced too.
+	a.section.Set(sectionPods)
 	tester.Frame()
+	tester.Frame()
+	if !tester.HasText(a.t("error.clusterUnreachableTitle")) {
+		t.Fatalf("expected unreachable view on Pods section")
+	}
+	if tester.HasText(a.t("empty.pods")) {
+		t.Fatalf("expected pods empty state to be hidden in unreachable state")
+	}
+	if got := a.currentSectionTitle(); got != a.t("error.clusterUnreachableTitle") {
+		t.Fatalf("expected pods unreachable landmark title, got %q", got)
+	}
+	if _, ok := tester.AccessByRole(ui.RoleMain, a.t("error.clusterUnreachableTitle")); !ok {
+		t.Fatalf("expected RoleMain landmark named %q in unreachable pods state", a.t("error.clusterUnreachableTitle"))
+	}
+
+	// Helm Repos remain browsable offline (actual view content, not just heading).
+	a.section.Set(sectionHelmRepos)
+	tester.Frame()
+	tester.Frame()
+	if tester.HasText(a.t("error.clusterUnreachableTitle")) {
+		t.Fatalf("expected Helm Repos to remain visible while cluster is unreachable")
+	}
+	if !tester.HasText(a.t("sec.helmRepos")) {
+		t.Fatalf("expected Helm Repos section heading to be visible")
+	}
+	if !tester.HasText(a.t("helm.addRepo")) {
+		t.Fatalf("expected Helm Repos add-repo form to be visible while cluster is unreachable")
+	}
+	if !tester.HasText(a.t("btn.installFromOCI")) {
+		t.Fatalf("expected Helm Repos Install from OCI action to be visible while cluster is unreachable")
+	}
+	if got := a.currentSectionTitle(); got != a.t("sec.helmRepos") {
+		t.Fatalf("expected Helm Repos landmark title, got %q", got)
+	}
+	if _, ok := tester.AccessByRole(ui.RoleMain, a.t("sec.helmRepos")); !ok {
+		t.Fatalf("expected RoleMain landmark named %q in Helm Repos state", a.t("sec.helmRepos"))
+	}
+
+	// zh-CN rendering.
+	a.section.Set(sectionOverview)
+	a.language.Set("zh-CN")
+	tester.Frame()
+	if !tester.HasText(a.t("error.clusterUnreachableTitle")) {
+		t.Fatalf("expected zh-CN unreachable title")
+	}
+	if tester.HasText(a.t("overview.title")) {
+		t.Fatalf("expected overview title hidden in zh-CN unreachable state")
+	}
+	assertNoBrokenFormat()
 
 	if untracked := tester.Untracked(); len(untracked) > 0 {
 		t.Fatalf("untracked signal reads: %v", untracked)

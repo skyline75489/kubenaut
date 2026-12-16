@@ -340,8 +340,10 @@ func (a *App) sidebarView() {
 									}))
 									ui.Text(label).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true))
 									if countFn != nil {
-										ui.Badge(func() string {
-											return fmt.Sprintf("%d", countFn())
+										ui.Show(func() bool { return a.snapshot.Get().Err == "" }, func() {
+											ui.Badge(func() string {
+												return fmt.Sprintf("%d", countFn())
+											})
 										})
 									}
 								})
@@ -1018,41 +1020,35 @@ func (a *App) mainSectionHost() {
 					sn := a.snapshot.Get()
 					return a.hasClient.Get() && !snapshotHasAnyData(sn) && (a.watch.connecting.Get() || a.loading.Get())
 				}, a.clusterConnectingView, func() {
-					ui.Show(func() bool { return a.snapshot.Get().Err != "" }, func() {
-						ui.Row().Role(ui.RoleAlert).Style(stPanelCard, s.Align(s.Start), s.Gap(10)).Children(func() {
-							ui.Text(func() string { return a.tf("banner.clusterAPIError", a.snapshot.Get().Err) }).
-								Style(s.Grow(1), s.MinWidth(0), s.MaxLines(2), s.BreakAll(true), s.TextColor(s.Palette.Danger)).
-								TooltipTruncated()
-							ui.Button(a.t("common.retry")).Style(s.NoShrink(true)).OnClick(a.Refresh)
-						})
+					ui.Show(func() bool {
+						return a.snapshot.Get().Err != "" && a.section.Get() != sectionHelmRepos
+					}, a.clusterErrorView, func() {
+						a.activeFilterBannerView()
+
+						ui.Show(func() bool { return a.section.Get() == sectionOverview }, a.overviewView)
+						ui.Show(func() bool { return a.section.Get() == sectionNodes }, a.nodesView)
+						ui.Show(func() bool { return a.section.Get() == sectionEvents }, a.eventsView)
+						ui.Show(func() bool { return a.section.Get() == sectionCRDs }, a.crdsView)
+						ui.Show(func() bool { return a.section.Get() == sectionPods }, a.podsView)
+						ui.Show(func() bool { return a.section.Get() == sectionDeployments }, a.deploymentsView)
+						ui.Show(func() bool { return a.section.Get() == sectionReplicaSets }, a.replicaSetsView)
+						ui.Show(func() bool { return a.section.Get() == sectionStatefulSets }, a.statefulSetsView)
+						ui.Show(func() bool { return a.section.Get() == sectionJobs }, a.jobsView)
+						ui.Show(func() bool { return a.section.Get() == sectionCronJobs }, a.cronJobsView)
+						ui.Show(func() bool { return a.section.Get() == sectionHPAs }, a.hpasView)
+						ui.Show(func() bool { return a.section.Get() == sectionPDBs }, a.pdbsView)
+						ui.Show(func() bool { return a.section.Get() == sectionServices }, a.servicesView)
+						ui.Show(func() bool { return a.section.Get() == sectionIngresses }, a.ingressesView)
+						ui.Show(func() bool { return a.section.Get() == sectionGateways }, a.gatewaysView)
+						ui.Show(func() bool { return a.section.Get() == sectionPortForwards }, a.portForwardsView)
+						ui.Show(func() bool { return a.section.Get() == sectionPVCs }, a.pvcsView)
+						ui.Show(func() bool { return a.section.Get() == sectionPVs }, a.pvsView)
+						ui.Show(func() bool { return a.section.Get() == sectionStorageClasses }, a.storageClassesView)
+						ui.Show(func() bool { return a.section.Get() == sectionConfigMaps }, a.configMapsView)
+						ui.Show(func() bool { return a.section.Get() == sectionSecrets }, a.secretsView)
+						ui.Show(func() bool { return a.section.Get() == sectionHelmReleases }, a.helmReleasesView)
+						ui.Show(func() bool { return a.section.Get() == sectionHelmRepos }, a.helmReposView)
 					})
-
-					a.activeFilterBannerView()
-
-					ui.Show(func() bool { return a.section.Get() == sectionOverview }, a.overviewView)
-					ui.Show(func() bool { return a.section.Get() == sectionNodes }, a.nodesView)
-					ui.Show(func() bool { return a.section.Get() == sectionEvents }, a.eventsView)
-					ui.Show(func() bool { return a.section.Get() == sectionCRDs }, a.crdsView)
-					ui.Show(func() bool { return a.section.Get() == sectionPods }, a.podsView)
-					ui.Show(func() bool { return a.section.Get() == sectionDeployments }, a.deploymentsView)
-					ui.Show(func() bool { return a.section.Get() == sectionReplicaSets }, a.replicaSetsView)
-					ui.Show(func() bool { return a.section.Get() == sectionStatefulSets }, a.statefulSetsView)
-					ui.Show(func() bool { return a.section.Get() == sectionDaemonSets }, a.daemonSetsView)
-					ui.Show(func() bool { return a.section.Get() == sectionJobs }, a.jobsView)
-					ui.Show(func() bool { return a.section.Get() == sectionCronJobs }, a.cronJobsView)
-					ui.Show(func() bool { return a.section.Get() == sectionHPAs }, a.hpasView)
-					ui.Show(func() bool { return a.section.Get() == sectionPDBs }, a.pdbsView)
-					ui.Show(func() bool { return a.section.Get() == sectionServices }, a.servicesView)
-					ui.Show(func() bool { return a.section.Get() == sectionIngresses }, a.ingressesView)
-					ui.Show(func() bool { return a.section.Get() == sectionGateways }, a.gatewaysView)
-					ui.Show(func() bool { return a.section.Get() == sectionPortForwards }, a.portForwardsView)
-					ui.Show(func() bool { return a.section.Get() == sectionPVCs }, a.pvcsView)
-					ui.Show(func() bool { return a.section.Get() == sectionPVs }, a.pvsView)
-					ui.Show(func() bool { return a.section.Get() == sectionStorageClasses }, a.storageClassesView)
-					ui.Show(func() bool { return a.section.Get() == sectionConfigMaps }, a.configMapsView)
-					ui.Show(func() bool { return a.section.Get() == sectionSecrets }, a.secretsView)
-					ui.Show(func() bool { return a.section.Get() == sectionHelmReleases }, a.helmReleasesView)
-					ui.Show(func() bool { return a.section.Get() == sectionHelmRepos }, a.helmReposView)
 				})
 			})
 		})

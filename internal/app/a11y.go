@@ -33,6 +33,9 @@ func (a *App) announce(msg string) {
 
 // currentSectionTitle returns the localized heading for the currently selected section.
 func (a *App) currentSectionTitle() string {
+	if a.snapshot.Get().Err != "" && a.section.Get() != sectionHelmRepos {
+		return a.t("error.clusterUnreachableTitle")
+	}
 	switch a.section.Get() {
 	case sectionOverview:
 		return a.t("overview.title")

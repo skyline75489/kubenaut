@@ -752,6 +752,40 @@ func (a *App) clusterConnectingView() {
 	})
 }
 
+func (a *App) clusterErrorView() {
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Grow(1),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Padding(28),
+	).Children(func() {
+		ui.Column().Role(ui.RoleAlert).Style(
+			s.Width(600),
+			s.MaxWidth(s.Fill),
+			s.Padding(24, 26),
+			s.Gap(12),
+			s.Align(s.Center),
+			s.Radius(12),
+			s.Background(s.Palette.Surface),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border),
+		).Children(func() {
+			ui.Icon(iconWarning).AccessHidden(true).Style(s.Size(30, 30), s.TextColor(s.Palette.Danger))
+			ui.Text(a.t("error.clusterUnreachableTitle")).Role(ui.RoleHeading).Level(1).Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextAlign(s.Center))
+			ui.Text(a.tf("error.clusterUnreachableSub", brand.Name)).Style(stMuted, s.MaxWidth(460), s.TextAlign(s.Center))
+			ui.Show(func() bool { return a.activeServer.Get() != "" }, func() {
+				ui.Text(a.activeServer).Style(stMono, stSmallMute, s.SingleLine(true), s.MaxWidth(460), s.TextAlign(s.Center)).TooltipTruncated()
+			})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(6), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(6)).Children(func() {
+				ui.Text(a.t("error.errorDetailsTitle")).Style(stHeadTxt, s.TextAlign(s.Start))
+				ui.Text(func() string { return a.snapshot.Get().Err }).Style(stMono, s.FontSize(11), s.TextColor(s.Palette.Danger), s.MaxLines(4), s.BreakAll(true), s.MinWidth(0)).TooltipTruncated()
+			})
+			ui.PrimaryButton(a.t("common.retry")).Disabled(func() bool { return a.loading.Get() }).OnClick(a.Refresh).Style(s.NoShrink(true))
+		})
+	})
+}
+
 // pasteKubeconfigDialogView renders a modal allowing users to paste a kubeconfig YAML directly into the application.
 func (a *App) pasteKubeconfigDialogView() {
 	ui.Watch(a.dialogs.kcPaste.open.Get, func(open, wasOpen bool) {
