@@ -12,6 +12,10 @@ import (
 
 func (a *App) View() {
 	a.uiCtx = ui.Current()
+	// Snapshot the OS locale on the UI thread so background goroutines can
+	// read it race-free via osLocaleCache in resolvedLangPeek() instead of
+	// calling ui.Untrack off-thread (which raced the reactive tracker).
+	a.osLocaleCache.Store(a.uiCtx.Locale())
 	ui.OnCleanup(func() {
 		a.FlushPreferences()
 		a.closeExternalEditSession()

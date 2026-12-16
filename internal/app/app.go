@@ -20,6 +20,13 @@ type App struct {
 	uiCtx              *ui.Context
 	hasWindow          bool
 
+	// osLocaleCache holds the OS locale string ("") observed on the UI thread.
+	// It lets resolvedLangPeek() answer from background goroutines without
+	// calling ui.Untrack (which mutates the reactive tracker) or touching
+	// reactive state off the UI thread — both of which race with concurrent
+	// callers. Updated on the UI thread inside resolvedLang() and View().
+	osLocaleCache atomic.Value // string
+
 	// Layout & global UI state
 	sidebarWidth        *ui.Signal[float32]
 	inspectorHeight     *ui.Signal[float32]

@@ -1507,78 +1507,6 @@ func (idx *smartFilterIndex) matchHelmRelease(r helm.ReleaseItem) bool {
 	return matchesTerms(idx.q.Terms, r.Name, r.Namespace, r.Status, r.Chart, r.AppVersion, r.Description)
 }
 
-func (a *App) matchNode(sn *kube.ClusterSnapshot, n kube.NodeItem) bool {
-	return a.filterIndex(sn).matchNode(n)
-}
-
-func (a *App) matchPod(sn *kube.ClusterSnapshot, p kube.PodItem) bool {
-	return a.filterIndex(sn).matchPod(p)
-}
-
-func (a *App) matchDeployment(sn *kube.ClusterSnapshot, d kube.DeploymentItem) bool {
-	return a.filterIndex(sn).matchDeployment(d)
-}
-
-func (a *App) matchStatefulSet(sn *kube.ClusterSnapshot, st kube.StatefulSetItem) bool {
-	return a.filterIndex(sn).matchStatefulSet(st)
-}
-
-func (a *App) matchDaemonSet(sn *kube.ClusterSnapshot, ds kube.DaemonSetItem) bool {
-	return a.filterIndex(sn).matchDaemonSet(ds)
-}
-
-func (a *App) matchJob(sn *kube.ClusterSnapshot, j kube.JobItem) bool {
-	return a.filterIndex(sn).matchJob(j)
-}
-
-func (a *App) matchCronJob(sn *kube.ClusterSnapshot, cj kube.CronJobItem) bool {
-	return a.filterIndex(sn).matchCronJob(cj)
-}
-
-func (a *App) matchService(sn *kube.ClusterSnapshot, sv kube.ServiceItem) bool {
-	return a.filterIndex(sn).matchService(sv)
-}
-
-func (a *App) matchIngress(sn *kube.ClusterSnapshot, ing kube.IngressItem) bool {
-	return a.filterIndex(sn).matchIngress(ing)
-}
-
-func (a *App) matchGateway(sn *kube.ClusterSnapshot, gw kube.GatewayItem) bool {
-	return a.filterIndex(sn).matchGateway(gw)
-}
-
-func (a *App) matchGatewayRoute(sn *kube.ClusterSnapshot, rt kube.GatewayRouteItem) bool {
-	return a.filterIndex(sn).matchGatewayRoute(rt)
-}
-
-func (a *App) matchGatewayClass(sn *kube.ClusterSnapshot, gc kube.GatewayClassItem) bool {
-	return a.filterIndex(sn).matchGatewayClass(gc)
-}
-
-func (a *App) matchPortForward(sn *kube.ClusterSnapshot, pf kube.PortForwardItem) bool {
-	return a.filterIndex(sn).matchPortForward(pf)
-}
-
-func (a *App) matchPVC(sn *kube.ClusterSnapshot, pvc kube.PVCItem) bool {
-	return a.filterIndex(sn).matchPVC(pvc)
-}
-
-func (a *App) matchConfigMap(sn *kube.ClusterSnapshot, cm kube.ConfigMapItem) bool {
-	return a.filterIndex(sn).matchConfigMap(cm)
-}
-
-func (a *App) matchSecret(sn *kube.ClusterSnapshot, sec kube.SecretItem) bool {
-	return a.filterIndex(sn).matchSecret(sec)
-}
-
-func (a *App) matchEvent(sn *kube.ClusterSnapshot, ev kube.EventItem) bool {
-	return a.filterIndex(sn).matchEvent(ev)
-}
-
-func (a *App) matchHelmRelease(sn *kube.ClusterSnapshot, r helm.ReleaseItem) bool {
-	return a.filterIndex(sn).matchHelmRelease(r)
-}
-
 func scopeKindToK8sKind(scopeKind string) string {
 	switch scopeKind {
 	case "node":
@@ -1764,20 +1692,4 @@ func (a *App) activeFilterBannerView() {
 				ui.Button(a.t("filter.clear")).Style(s.NoShrink(true)).OnClick(a.clearSmartFilter)
 			})
 	})
-}
-
-func (a *App) matches(ns string, fields ...string) bool {
-	if !a.matchesNS(ns) {
-		return false
-	}
-	q := parseSmartQuery(a.search.Get())
-	if q.HasScope() {
-		return matchesTerms(append([]string{strings.ToLower(q.ScopeValue)}, q.Terms...), fields...)
-	}
-	return matchesTerms(q.Terms, fields...)
-}
-
-func (a *App) matchesNS(ns string) bool {
-	selNS := a.namespace.Get()
-	return isAllNamespaces(selNS) || ns == "" || ns == selNS
 }

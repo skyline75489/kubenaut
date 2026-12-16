@@ -457,6 +457,7 @@ func (h *Client) listReleasesStreaming(ns string) ([]ReleaseItem, bool, error) {
 		p.Version = hintVer
 		var gotName, gotInfo, gotChartMeta bool
 
+	fieldLoop:
 		for rdec.More() {
 			kt, err := rdec.Token()
 			if err != nil {
@@ -536,7 +537,7 @@ func (h *Client) listReleasesStreaming(ns string) ([]ReleaseItem, bool, error) {
 			default:
 				var skip jsonDiscard
 				if rdec.Decode(&skip) != nil {
-					break
+					break fieldLoop
 				}
 			}
 			if gotName && gotInfo && gotChartMeta && p.Version > 0 {

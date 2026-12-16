@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -75,8 +74,26 @@ func (a *App) activeLangKey() string {
 	if pref == langEN {
 		return langEN
 	}
-	if a.uiCtx != nil {
-		if loc := a.uiCtx.Locale(); loc != "" {
+	// Refresh the OS-locale cache from the UI thread (this getter runs there)
+	// so background resolvedLangPeek() callers read a current value.
+	return a.resolvedLang()
+}
+
+func (a *App) resolvedLangPeek() string {
+	pref := normalizeLanguagePref(a.language.Peek())
+	if pref == langZHCN {
+		return langZHCN
+	}
+	if pref == langEN {
+		return langEN
+	}
+	// Read the OS locale from the UI-thread-populated atomic cache. Do NOT
+	// call ui.Untrack(a.uiCtx.Locale) here: Untrack mutates the reactive
+	// tracker and this path runs on background goroutines concurrently,
+	// racing with the UI thread's own tracking (DATA RACE in
+	// mygo/internal/reactive.Untrack).
+	if v, ok := a.osLocaleCache.Load().(string); ok {
+		if loc := v; loc != "" {
 			if isChineseLocaleTag(loc) {
 				return langZHCN
 			}
@@ -91,28 +108,15 @@ func (a *App) activeLangKey() string {
 	return langEN
 }
 
-func (a *App) resolvedLangPeek() string {
-	pref := normalizeLanguagePref(a.language.Peek())
-	if pref == langZHCN {
-		return langZHCN
-	}
-	if pref == langEN {
-		return langEN
-	}
+// resolvedLang refreshes the OS-locale cache from the UI thread and returns
+// the resolved language. Callers on the UI thread (View, reactive Effects/
+// Watches, and handlers) use this instead of resolvedLangPeek so the atomic
+// cache stays current without touching reactive state off-thread.
+func (a *App) resolvedLang() string {
 	if a.uiCtx != nil {
-		if loc := ui.Untrack(a.uiCtx.Locale); loc != "" {
-			if isChineseLocaleTag(loc) {
-				return langZHCN
-			}
-			return langEN
-		}
+		a.osLocaleCache.Store(a.uiCtx.Locale())
 	}
-	if a.hasWindow {
-		if isChineseLocaleTag(mygo.App.Locale()) {
-			return langZHCN
-		}
-	}
-	return langEN
+	return a.resolvedLangPeek()
 }
 
 func (a *App) applyActiveLocale() {

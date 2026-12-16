@@ -818,7 +818,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 		}
 	}
 
-	for _, st := range []struct {
+	streams = append(streams, []struct {
 		key      string
 		listPath string
 		relist   func(context.Context) (string, error)
@@ -913,9 +913,7 @@ func (w *WatchHub) Run(ctx context.Context) {
 			},
 			apply: w.applyStorageClassEvent,
 		},
-	} {
-		streams = append(streams, st)
-	}
+	}...)
 
 	for _, st := range streams {
 		s := st
