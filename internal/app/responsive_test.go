@@ -1,0 +1,122 @@
+package app
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestClassifyViewportWidth(t *testing.T) {
+	tests := []struct {
+		width float32
+		want  layoutClass
+	}{
+		{0, layoutExpanded},
+		{-10, layoutExpanded},
+		{360, layoutCompact},
+		{412, layoutCompact},
+		{599, layoutCompact},
+		{600, layoutMedium},
+		{768, layoutMedium},
+		{899, layoutMedium},
+		{900, layoutExpanded},
+		{1280, layoutExpanded},
+	}
+	for _, tt := range tests {
+		if got := classifyViewportWidth(tt.width); got != tt.want {
+			t.Errorf("classifyViewportWidth(%.0f) = %v, want %v", tt.width, got, tt.want)
+		}
+	}
+}
+
+func TestClampModalWidth(t *testing.T) {
+	tests := []struct {
+		desired  float32
+		viewport float32
+		want     float32
+	}{
+		{760, 0, 760},
+		{760, 1280, 760},
+		{440, 1280, 440},
+		{760, 768, 744},
+		{440, 768, 440},
+		{760, 412, 388},
+		{440, 412, 388},
+		{390, 412, 388},
+		{440, 200, 260},
+	}
+	for _, tt := range tests {
+		if got := clampModalWidth(tt.desired, tt.viewport); got != tt.want {
+			t.Errorf("clampModalWidth(%.0f, %.0f) = %.0f, want %.0f", tt.desired, tt.viewport, got, tt.want)
+		}
+	}
+}
+
+func TestResponsivePrefsAndDialogsAcrossViewports(t *testing.T) {
+	cases := []struct {
+		name string
+		w, h float32
+		want layoutClass
+	}{
+		{"expanded-desktop", 1280, 820, layoutExpanded},
+		{"medium-tablet-portrait", 768, 1024, layoutMedium},
+		{"compact-phone", 412, 915, layoutCompact},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := New(nil, nil)
+			a.autoRefresh.Set(false)
+			a.language.Set("en")
+			tester := ui.NewTester(a.View, tc.w, tc.h)
+			tester.Frame()
+
+			if got := ui.Untrack(a.layoutSizeClass); got != tc.want {
+				t.Fatalf("layoutSizeClass at %.0fx%.0f = %v, want %v", tc.w, tc.h, got, tc.want)
+			}
+
+			a.prefsOpen.Set(true)
+			a.prefsTab.Set(prefsTabGeneral)
+			tester.Frame()
+			if !tester.HasText(a.t("prefs.title")) {
+				t.Fatalf("expected Preferences title at %.0fx%.0f", tc.w, tc.h)
+			}
+			if !tester.HasText(a.t("prefs.languageLabel")) {
+				t.Fatalf("expected Language label in General tab at %.0fx%.0f", tc.w, tc.h)
+			}
+			doneBtn, ok := tester.AccessByRole(ui.RoleButton, a.t("common.done"))
+			if !ok {
+				t.Fatalf("expected Done button in Preferences at %.0fx%.0f", tc.w, tc.h)
+			}
+			if doneBtn.Bounds.X+doneBtn.Bounds.W > tc.w+1 || doneBtn.Bounds.Y+doneBtn.Bounds.H > tc.h+1 {
+				t.Fatalf("Done button overflows viewport %.0fx%.0f: %+v", tc.w, tc.h, doneBtn.Bounds)
+			}
+
+			a.prefsTab.Set(prefsTabAppearance)
+			tester.Frame()
+			if !tester.HasText(a.t("prefs.scaleHead")) {
+				t.Fatalf("expected Appearance tab content at %.0fx%.0f", tc.w, tc.h)
+			}
+
+			a.prefsTab.Set(prefsTabCluster)
+			tester.Frame()
+			if !tester.HasText(a.t("prefs.safetyHead")) {
+				t.Fatalf("expected Cluster/Safety tab content at %.0fx%.0f", tc.w, tc.h)
+			}
+			a.prefsOpen.Set(false)
+			tester.Frame()
+
+			a.askConfirm("Delete Pod", "Delete pod web-0?", "Delete", true, func() {})
+			tester.Frame()
+			if !tester.HasText("Delete Pod") || !tester.HasText("Delete") {
+				t.Fatalf("expected Confirm dialog at %.0fx%.0f", tc.w, tc.h)
+			}
+			a.dialogs.confirm.open.Set(false)
+			tester.Frame()
+
+			if u := tester.Untracked(); len(u) > 0 {
+				t.Fatalf("unexpected untracked reads at %.0fx%.0f: %v", tc.w, tc.h, u)
+			}
+		})
+	}
+}

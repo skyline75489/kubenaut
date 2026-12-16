@@ -36,95 +36,159 @@ func (a *App) prefsSections() []prefsNavSection {
 }
 
 func (a *App) prefsDialogView() {
+	isNarrowPrefs := func() bool {
+		w := a.viewportSize().Width
+		return w > 0 && w < 760
+	}
+
 	ui.Dialog(a.prefsOpen, func(panel ui.Element) {
-		panel.Style(stModal, s.Width(760), s.Padding(0), s.Gap(0), s.Overflow(s.Clip))
+		panel.Style(stModal, a.responsiveModalWidth(760), s.Padding(0), s.Gap(0), s.Overflow(s.Clip))
 
 		sections := a.prefsSections()
-
-		// Main split: left navigation sidebar + right scrollable section content
-		ui.Row().Style(s.Width(s.Fill), s.Basis(440), s.MinHeight(220), s.Grow(1), s.Shrink(1)).Children(func() {
-			// Left Sidebar Navigation
-			ui.Column().Style(
-				s.Width(174),
-				s.Height(s.Fill),
-				s.NoShrink(true),
-				s.Padding(14, 10, 12, 10),
-				s.Gap(10),
-				s.Background(s.Palette.Background),
-				s.BorderWidth(0, 1, 0, 0),
-				s.BorderColor(s.Palette.Border),
-			).Children(func() {
-				titleEl := ui.Text(a.t("prefs.title")).
-					Role(ui.RoleHeading).
-					Level(1).
-					Style(stTitle, s.Padding(0, 8), s.SingleLine(true))
-				panel.LabelledBy(titleEl)
-
-				ui.Column().
-					Role(ui.RoleListBox).
-					Label(a.t("a11y.prefsSections")).
-					FocusGroup(ui.Vertical).
-					Style(s.Width(s.Fill), s.Grow(1), s.Gap(3)).
-					Children(func() {
-						for _, sec := range sections {
-							item := sec
-							isActive := func() bool { return a.prefsTab.Get() == item.id }
-							choose := func() { a.prefsTab.Set(item.id) }
-							ui.Row().
-								Role(ui.RoleOption).
-								Focusable().
-								Selected(isActive).
-								Style(s.Dynamic(func() s.Attr {
-									if isActive() {
-										return stNavAct
-									}
-									return stNavItem
-								})).
-								OnClick(choose).
-								OnKey(onActivateKey(choose)).
-								Children(func() {
-									ui.Icon(item.icon).AccessHidden(true).Style(s.Size(15, 15), s.NoShrink(true), s.Dynamic(func() s.Attr {
-										if isActive() {
-											return s.TextColor(s.Palette.AccentText)
-										}
-										return s.TextColor(s.Palette.TextMuted)
-									}))
-									ui.Text(item.label).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true))
-								})
-						}
-					})
+		renderSectionBody := func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(14, 18, 16, 20)).Children(func() {
+					ui.Show(func() bool { return a.prefsTab.Get() == prefsTabGeneral }, a.prefsGeneralTab)
+					ui.Show(func() bool { return a.prefsTab.Get() == prefsTabAppearance }, a.prefsAppearanceTab)
+					ui.Show(func() bool { return a.prefsTab.Get() == prefsTabCluster }, a.prefsClusterTab)
+					ui.Show(func() bool { return a.prefsTab.Get() == prefsTabEditor }, a.prefsEditorTab)
+					ui.Show(func() bool { return a.prefsTab.Get() == prefsTabAbout }, a.prefsAboutTab)
+				})
 			})
+		}
 
-			// Right Section Pane
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-				// Active Section Header
-				ui.Row().Style(
+		// Main body: stacked header + tab strip when < 760 DIPs; exact 2-column split when >= 760 DIPs.
+		ui.Show(isNarrowPrefs, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Basis(440), s.MinHeight(160), s.Grow(1), s.Shrink(1)).Children(func() {
+				ui.Column().Style(
 					s.Width(s.Fill),
-					s.Align(s.Center),
+					s.NoShrink(true),
+					s.Padding(12, 14, 10, 14),
 					s.Gap(8),
-					s.Padding(13, 20, 11, 20),
+					s.Background(s.Palette.Background),
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(s.Palette.Border),
-					s.NoShrink(true),
 				).Children(func() {
-					ui.Text(func() string {
-						idx := a.prefsTab.Get()
-						if idx >= 0 && idx < len(sections) {
-							return sections[idx].label
-						}
-						return sections[0].label
-					}).Role(ui.RoleHeading).Level(2).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true))
+					titleEl := ui.Text(a.t("prefs.title")).
+						Role(ui.RoleHeading).
+						Level(1).
+						Style(stTitle, s.SingleLine(true))
+					panel.LabelledBy(titleEl)
+
+					ui.Row().
+						Role(ui.RoleListBox).
+						Label(a.t("a11y.prefsSections")).
+						FocusGroup(ui.Horizontal).
+						Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).
+						Children(func() {
+							for _, sec := range sections {
+								item := sec
+								isActive := func() bool { return a.prefsTab.Get() == item.id }
+								choose := func() { a.prefsTab.Set(item.id) }
+								ui.Row().
+									Role(ui.RoleOption).
+									Focusable().
+									Selected(isActive).
+									Style(s.Dynamic(func() s.Attr {
+										if isActive() {
+											return s.Of(stNavAct, s.Width(s.Auto), s.Padding(6, 10))
+										}
+										return s.Of(stNavItem, s.Width(s.Auto), s.Padding(6, 10))
+									})).
+									OnClick(choose).
+									OnKey(onActivateKey(choose)).
+									Children(func() {
+										ui.Icon(item.icon).AccessHidden(true).Style(s.Size(14, 14), s.NoShrink(true), s.Dynamic(func() s.Attr {
+											if isActive() {
+												return s.TextColor(s.Palette.AccentText)
+											}
+											return s.TextColor(s.Palette.TextMuted)
+										}))
+										ui.Text(item.label).Style(s.FontSize(12), s.FontWeight(s.Medium), s.SingleLine(true))
+									})
+							}
+						})
 				})
 
-				// Scrollable Section Body
-				ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(14, 18, 16, 20)).Children(func() {
-						ui.Show(func() bool { return a.prefsTab.Get() == prefsTabGeneral }, a.prefsGeneralTab)
-						ui.Show(func() bool { return a.prefsTab.Get() == prefsTabAppearance }, a.prefsAppearanceTab)
-						ui.Show(func() bool { return a.prefsTab.Get() == prefsTabCluster }, a.prefsClusterTab)
-						ui.Show(func() bool { return a.prefsTab.Get() == prefsTabEditor }, a.prefsEditorTab)
-						ui.Show(func() bool { return a.prefsTab.Get() == prefsTabAbout }, a.prefsAboutTab)
+				renderSectionBody()
+			})
+		}, func() {
+			// Wide viewport: exact existing 2-column split (left sidebar + right scrollable section content)
+			ui.Row().Style(s.Width(s.Fill), s.Basis(440), s.MinHeight(220), s.Grow(1), s.Shrink(1)).Children(func() {
+				// Left Sidebar Navigation
+				ui.Column().Style(
+					s.Width(174),
+					s.Height(s.Fill),
+					s.NoShrink(true),
+					s.Padding(14, 10, 12, 10),
+					s.Gap(10),
+					s.Background(s.Palette.Background),
+					s.BorderWidth(0, 1, 0, 0),
+					s.BorderColor(s.Palette.Border),
+				).Children(func() {
+					titleEl := ui.Text(a.t("prefs.title")).
+						Role(ui.RoleHeading).
+						Level(1).
+						Style(stTitle, s.Padding(0, 8), s.SingleLine(true))
+					panel.LabelledBy(titleEl)
+
+					ui.Column().
+						Role(ui.RoleListBox).
+						Label(a.t("a11y.prefsSections")).
+						FocusGroup(ui.Vertical).
+						Style(s.Width(s.Fill), s.Grow(1), s.Gap(3)).
+						Children(func() {
+							for _, sec := range sections {
+								item := sec
+								isActive := func() bool { return a.prefsTab.Get() == item.id }
+								choose := func() { a.prefsTab.Set(item.id) }
+								ui.Row().
+									Role(ui.RoleOption).
+									Focusable().
+									Selected(isActive).
+									Style(s.Dynamic(func() s.Attr {
+										if isActive() {
+											return stNavAct
+										}
+										return stNavItem
+									})).
+									OnClick(choose).
+									OnKey(onActivateKey(choose)).
+									Children(func() {
+										ui.Icon(item.icon).AccessHidden(true).Style(s.Size(15, 15), s.NoShrink(true), s.Dynamic(func() s.Attr {
+											if isActive() {
+												return s.TextColor(s.Palette.AccentText)
+											}
+											return s.TextColor(s.Palette.TextMuted)
+										}))
+										ui.Text(item.label).Style(s.Grow(1), s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true))
+									})
+							}
+						})
+				})
+
+				// Right Section Pane
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+					// Active Section Header
+					ui.Row().Style(
+						s.Width(s.Fill),
+						s.Align(s.Center),
+						s.Gap(8),
+						s.Padding(13, 20, 11, 20),
+						s.BorderWidth(0, 0, 1, 0),
+						s.BorderColor(s.Palette.Border),
+						s.NoShrink(true),
+					).Children(func() {
+						ui.Text(func() string {
+							idx := a.prefsTab.Get()
+							if idx >= 0 && idx < len(sections) {
+								return sections[idx].label
+							}
+							return sections[0].label
+						}).Role(ui.RoleHeading).Level(2).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true))
 					})
+
+					renderSectionBody()
 				})
 			})
 		})
@@ -141,7 +205,9 @@ func (a *App) prefsDialogView() {
 		).Children(func() {
 			ui.Button(a.t("prefs.resetDefaults")).OnClick(a.ResetPreferences)
 			ui.Spacer()
-			ui.Text(a.t("prefs.autoSaveHint")).Style(stSmallMute, s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+			ui.Show(func() bool { return !isNarrowPrefs() }, func() {
+				ui.Text(a.t("prefs.autoSaveHint")).Style(stSmallMute, s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+			})
 			ui.PrimaryButton(a.t("common.done")).OnClick(func() {
 				a.FlushPreferences()
 				a.prefsOpen.Set(false)

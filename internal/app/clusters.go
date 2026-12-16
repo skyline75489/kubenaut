@@ -873,7 +873,7 @@ func (a *App) pasteKubeconfigDialogView() {
 		}
 	})
 	ui.Dialog(a.dialogs.kcPaste.open, func(panel ui.Element) {
-		panel.Style(stModal, s.Width(680))
+		panel.Style(stModal, a.responsiveModalWidth(680))
 		ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Grow(1), s.MinHeight(0)).Children(func() {
 			titleEl := ui.Text(a.t("dlg.kc.title")).Role(ui.RoleHeading).Level(1).Style(s.FontSize(16), s.FontWeight(s.Bold))
 			panel.LabelledBy(titleEl)
