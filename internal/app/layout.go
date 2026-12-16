@@ -99,6 +99,8 @@ func (a *App) View() {
 		_ = a.logs.timestamps.Get()
 		_ = a.logs.follow.Get()
 		_ = a.pf.modalAutoOpen.Get()
+		_ = a.readOnly.Get()
+		_ = a.protectedContexts.Get()
 		if !prefsEffectMounted {
 			prefsEffectMounted = true
 			return
@@ -166,24 +168,8 @@ func (a *App) View() {
 			v.Style(s.Position(s.Absolute), s.Right(16), s.Bottom(16), s.Align(s.End))
 		})
 
-		// Confirmation Dialog
-		ui.Show(a.dialogs.confirm.open, func() {
-			ui.AlertDialog(
-				a.dialogs.confirm.open,
-				func() string { return a.dialogs.confirm.data.Title },
-				func() string { return a.dialogs.confirm.data.Message },
-				ui.AlertButton{Label: a.t("common.cancel")},
-				ui.AlertButton{
-					Label:       a.dialogs.confirm.data.ActionLabel,
-					Destructive: a.dialogs.confirm.data.Destructive,
-					OnClick: func() {
-						if a.dialogs.confirm.data.OnConfirm != nil {
-							a.dialogs.confirm.data.OnConfirm()
-						}
-					},
-				},
-			)
-		})
+		// Confirmation Dialog (type-to-confirm capable, context-aware)
+		a.confirmDialogView()
 
 		// Feature Modals
 		a.scaleDialogView()
@@ -227,6 +213,18 @@ func (a *App) topBarView() {
 			})
 
 			a.contextSwitcherView()
+
+			// Read-only mode badge
+			ui.Show(a.readOnly.Get, func() {
+				statusPill(a.t("prefs.readOnly"), s.Palette.Warning)
+			})
+
+			// Protected context pill
+			ui.Show(func() bool {
+				return matchContextPatterns(a.protectedContexts.Get(), a.kubeContext.Get())
+			}, func() {
+				statusPill(a.t("ctx.protected"), s.Palette.Warning)
+			})
 
 			ui.Show(func() bool { return a.activeServer.Get() != "" }, func() {
 				ui.Text(a.activeServer).Style(stSmallMute, s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.MaxWidth(170)).TooltipTruncated()

@@ -87,6 +87,10 @@ type UserPreferences struct {
 	PodLogTimestamps   bool     `json:"podLogTimestamps"`
 	PodLogFollow       bool     `json:"podLogFollow"`
 	PortForwardOpen    bool     `json:"portForwardOpen"`
+
+	// Safety & Mutations
+	ReadOnlyMode      bool   `json:"readOnlyMode"`
+	ProtectedContexts string `json:"protectedContexts"`
 }
 
 var (
@@ -122,6 +126,8 @@ func DefaultPreferences() UserPreferences {
 		PodLogTimestamps:   false,
 		PodLogFollow:       false,
 		PortForwardOpen:    true,
+		ReadOnlyMode:       false,
+		ProtectedContexts:  "",
 	}
 }
 
@@ -319,6 +325,8 @@ func (a *App) applyPreferencesToSignals(p UserPreferences, restoreCluster bool) 
 	a.logs.timestamps.Set(p.PodLogTimestamps)
 	a.logs.follow.Set(p.PodLogFollow)
 	a.pf.modalAutoOpen.Set(p.PortForwardOpen)
+	a.readOnly.Set(p.ReadOnlyMode)
+	a.protectedContexts.Set(p.ProtectedContexts)
 	extraPaths := append([]string(nil), p.KubeconfigPaths...)
 	a.kubeconfigPaths.Set(&extraPaths)
 
@@ -397,6 +405,8 @@ func (a *App) SnapshotPreferences() UserPreferences {
 		PodLogTimestamps:   a.logs.timestamps.Peek(),
 		PodLogFollow:       a.logs.follow.Peek(),
 		PortForwardOpen:    a.pf.modalAutoOpen.Peek(),
+		ReadOnlyMode:       a.readOnly.Peek(),
+		ProtectedContexts:  a.protectedContexts.Peek(),
 	}.Normalize()
 }
 

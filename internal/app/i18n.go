@@ -952,6 +952,37 @@ var enMessages = map[string]string{
 	"toast.helmValuesLoadFailed":  "Failed to load current Helm release values: %s",
 	"toast.helmHistoryLoadFailed": "Failed to load Helm release history: %s",
 	"toast.openURLFailed":         "Failed to open URL: %s",
+
+	// Context banner / protected contexts
+	"ctx.banner":       "Context: %s · %s",
+	"ctx.protected":    "Protected context",
+	"ctx.protectedTip": "This context matches a protected pattern. Destructive mutations require typing the context name to confirm.",
+
+	// Read-only mode
+	"toast.readOnlyBlocked": "Read-only mode is on — %s is blocked.",
+	"rbac.readOnlyTooltip":  "Read-only mode is enabled — mutations are blocked",
+
+	// RBAC preflight
+	"rbac.notPermitted": "Not permitted: %s",
+
+	// Type-to-confirm
+	"confirm.requireText":    `Type "%s" to confirm`,
+	"confirm.requireTextCtx": `Type context name "%s" to confirm`,
+	"confirm.placeholder":    "Type here to confirm",
+	"confirm.protectedBadge": "Protected",
+	"confirm.proceed":        "Proceed",
+
+	// Apply YAML dry-run
+	"apply.dryRunFailed":  "Server-side dry-run failed: %s",
+	"apply.dryRunSkipped": "Apply aborted — server-side dry-run did not pass.",
+
+	// Preferences: Safety & Mutations
+	"prefs.safetyHead":           "Safety & Mutations",
+	"prefs.safetySub":            "Guardrails for cluster-mutating actions",
+	"prefs.readOnly":             "Read-only mode",
+	"prefs.readOnlySub":          "Block all cluster mutations (delete, scale, restart, apply, Helm). Inspection only.",
+	"prefs.protectedContexts":    "Protected context patterns",
+	"prefs.protectedContextsSub": "Comma-separated globs (*, ?) matched against the active context name, e.g. prod,*-cluster",
 }
 
 // zhCNMessages follows the official Kubernetes Chinese Localization Style Guide
@@ -1750,4 +1781,35 @@ var zhCNMessages = map[string]string{
 	"toast.helmValuesLoadFailed":  "加载当前 Helm Release 配置值失败：%s",
 	"toast.helmHistoryLoadFailed": "加载 Helm Release 修订历史失败：%s",
 	"toast.openURLFailed":         "打开链接失败：%s",
+
+	// Context banner / protected contexts
+	"ctx.banner":       "上下文: %s · %s",
+	"ctx.protected":    "受保护上下文",
+	"ctx.protectedTip": "此上下文匹配受保护模式。破坏性变更需键入上下文名称以确认。",
+
+	// Read-only mode
+	"toast.readOnlyBlocked": "只读模式已开启 — %s 已被阻止。",
+	"rbac.readOnlyTooltip":  "只读模式已启用 — 变更被阻止",
+
+	// RBAC preflight
+	"rbac.notPermitted": "未获允许: %s",
+
+	// Type-to-confirm
+	"confirm.requireText":    `键入 "%s" 以确认`,
+	"confirm.requireTextCtx": `键入上下文名称 "%s" 以确认`,
+	"confirm.placeholder":    "在此键入以确认",
+	"confirm.protectedBadge": "受保护",
+	"confirm.proceed":        "继续",
+
+	// Apply YAML dry-run
+	"apply.dryRunFailed":  "服务器端干运行验证失败: %s",
+	"apply.dryRunSkipped": "应用已中止 — 服务器端干运行未通过。",
+
+	// Preferences: Safety & Mutations
+	"prefs.safetyHead":           "安全与变更",
+	"prefs.safetySub":            "集群变更操作的防护栏",
+	"prefs.readOnly":             "只读模式",
+	"prefs.readOnlySub":          "阻止所有集群变更（删除、缩放、重启、应用、Helm）。仅供检查。",
+	"prefs.protectedContexts":    "受保护上下文模式",
+	"prefs.protectedContextsSub": "逗号分隔的 glob 模式（*, ?），与活动上下文名称匹配，例如 prod,*-cluster",
 }

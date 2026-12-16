@@ -597,47 +597,57 @@ func (a *App) kubeInspectorBody() {
 					})
 					hasTop = true
 				case "Deployment", "StatefulSet":
-					m.Item(a.t("insp.scale")).OnClick(func() {
-						cur := a.inspector.Peek()
+					cur := a.inspector.Peek()
+					gvr := "deployments"
+					if ins.Kind == "StatefulSet" {
+						gvr = "statefulsets"
+					}
+					dis, reason := a.actionDisabledReason("patch", "apps", gvr, cur.Namespace, cur.Name)
+					m.Item(a.t("insp.scale")).Disabled(dis).Tooltip(reason).OnClick(func() {
 						a.openScaleModal(cur.Kind, cur.Namespace, cur.Name, cur.Replicas)
 					})
-					m.Item(a.t("insp.restart")).OnClick(func() {
-						cur := a.inspector.Peek()
+					m.Item(a.t("insp.restart")).Disabled(dis).Tooltip(reason).OnClick(func() {
 						a.confirmRestartWorkload(cur.Kind, cur.Namespace, cur.Name)
 					})
 					hasTop = true
 				case "ReplicaSet":
-					m.Item(a.t("insp.scale")).OnClick(func() {
-						cur := a.inspector.Peek()
+					cur := a.inspector.Peek()
+					dis, reason := a.actionDisabledReason("patch", "apps", "replicasets", cur.Namespace, cur.Name)
+					m.Item(a.t("insp.scale")).Disabled(dis).Tooltip(reason).OnClick(func() {
 						a.openScaleModal(cur.Kind, cur.Namespace, cur.Name, cur.Replicas)
 					})
 					hasTop = true
 				case "DaemonSet":
-					m.Item(a.t("insp.restart")).OnClick(func() {
-						cur := a.inspector.Peek()
+					cur := a.inspector.Peek()
+					dis, reason := a.actionDisabledReason("patch", "apps", "daemonsets", cur.Namespace, cur.Name)
+					m.Item(a.t("insp.restart")).Disabled(dis).Tooltip(reason).OnClick(func() {
 						a.confirmRestartWorkload(cur.Kind, cur.Namespace, cur.Name)
 					})
 					hasTop = true
 				case "CronJob":
-					m.Item(a.t("menu.triggerJob")).OnClick(func() {
-						cur := a.inspector.Peek()
+					cur := a.inspector.Peek()
+					dis, reason := a.actionDisabledReason("create", "batch", "jobs", cur.Namespace, "")
+					m.Item(a.t("menu.triggerJob")).Disabled(dis).Tooltip(reason).OnClick(func() {
 						a.triggerCronJobAction(cur.Namespace, cur.Name)
 					})
 					suspendLbl := a.t("insp.suspend")
 					if ins.Suspended {
 						suspendLbl = a.t("insp.resume")
 					}
-					m.Item(suspendLbl).OnClick(func() {
+					dis2, reason2 := a.actionDisabledReason("patch", "batch", "cronjobs", cur.Namespace, cur.Name)
+					m.Item(suspendLbl).Disabled(dis2).Tooltip(reason2).OnClick(func() {
 						cur := a.inspector.Peek()
 						a.toggleCronJobSuspend(cur.Namespace, cur.Name, !cur.Suspended)
 					})
 					hasTop = true
 				case "Node":
+					cur := a.inspector.Peek()
+					dis, reason := a.actionDisabledReason("patch", "", "nodes", "", cur.Name)
 					cordonLbl := a.t("insp.cordon")
 					if ins.Unschedulable {
 						cordonLbl = a.t("insp.uncordon")
 					}
-					m.Item(cordonLbl).OnClick(func() {
+					m.Item(cordonLbl).Disabled(dis).Tooltip(reason).OnClick(func() {
 						cur := a.inspector.Peek()
 						if cur.Unschedulable {
 							a.confirmUncordonNode(cur.Name)
@@ -661,7 +671,13 @@ func (a *App) kubeInspectorBody() {
 					hasTop = true
 				}
 				if ins.Kind != "" && ins.Kind != "Event" && ins.Kind != "HelmRelease" && (ins.RawJSON != "" || a.client != nil) {
-					m.Item(a.t("common.editYAML")).OnClick(func() {
+					cur := a.inspector.Peek()
+					grp, res := rbacGroupResource(cur.APIVersion, cur.Kind)
+					if cur.CRInstance != nil {
+						grp, res = cur.CRInstance.Group, cur.CRInstance.Plural
+					}
+					dis, reason := a.actionDisabledReason("patch", grp, res, cur.Namespace, cur.Name)
+					m.Item(a.t("common.editYAML")).Disabled(dis).Tooltip(reason).OnClick(func() {
 						a.openEditYAMLForInspector()
 					})
 					hasTop = true
@@ -703,7 +719,13 @@ func (a *App) kubeInspectorBody() {
 					if hasTop {
 						m.Separator()
 					}
-					m.Item(a.t("common.delete")).Danger().OnClick(func() {
+					cur := a.inspector.Peek()
+					grp, res := rbacGroupResource(cur.APIVersion, cur.Kind)
+					if cur.CRInstance != nil {
+						grp, res = cur.CRInstance.Group, cur.CRInstance.Plural
+					}
+					dis, reason := a.actionDisabledReason("delete", grp, res, cur.Namespace, cur.Name)
+					m.Item(a.t("common.delete")).Danger().Disabled(dis).Tooltip(reason).OnClick(func() {
 						cur := a.inspector.Peek()
 						if cur.CRInstance != nil {
 							a.confirmDeleteCRDInstance(*cur.CRInstance)
@@ -1218,8 +1240,9 @@ func (a *App) helmInspectorBody() {
 				ui.Icon(iconMore).AccessHidden(true).Style(s.Size(14, 14))
 			}).
 			PopoverMenuButton(func(m *ui.Menu) {
-				m.Item(a.t("insp.helm.upgrade")).OnClick(func() {
-					ins := a.inspector.Peek()
+				ins := a.inspector.Peek()
+				dis, reason := a.actionDisabledReason("update", "", "secrets", ins.Namespace, "")
+				m.Item(a.t("insp.helm.upgrade")).Disabled(dis).Tooltip(reason).OnClick(func() {
 					vals := ""
 					if det := a.helmUI.detail.Peek(); det != nil {
 						vals = det.UserValuesYAML
@@ -1244,8 +1267,8 @@ func (a *App) helmInspectorBody() {
 						})
 				}
 				m.Separator()
-				m.Item(a.t("insp.helm.uninstall")).Danger().OnClick(func() {
-					ins := a.inspector.Peek()
+				dis2, reason2 := a.actionDisabledReason("delete", "", "secrets", ins.Namespace, "")
+				m.Item(a.t("insp.helm.uninstall")).Danger().Disabled(dis2).Tooltip(reason2).OnClick(func() {
 					a.confirmUninstallHelm(ins.Namespace, ins.Name)
 				})
 			}, ui.PopoverMenuButtonOptions{
@@ -1308,6 +1331,11 @@ func (a *App) helmInspectorBody() {
 									ui.Button(a.t("insp.helm.rollback")).
 										Label(a.tf("a11y.rollbackRev", rv.Revision)).
 										Style(s.TextColor(s.Palette.Text), s.NoShrink(true)).
+										Disabled(func() bool {
+											ins := a.inspector.Peek()
+											dis, _ := a.actionDisabledReason("update", "", "secrets", ins.Namespace, "")
+											return dis
+										}).
 										OnClick(func() {
 											ins := a.inspector.Peek()
 											a.confirmRollbackHelm(ins.Namespace, ins.Name, rv.Revision)

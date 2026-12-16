@@ -132,7 +132,8 @@ func (a *App) helmReleasesView() {
 				a.drillDownFilter("helm", r.Namespace, r.Name, sectionPods)
 			})
 			m.Separator()
-			m.Item(a.t("menu.upgradeHelm")).OnClick(func() {
+			dis, reason := a.actionDisabledReason("update", "", "secrets", r.Namespace, "")
+			m.Item(a.t("menu.upgradeHelm")).Disabled(dis).Tooltip(reason).OnClick(func() {
 				a.toast(a.t("loading.helmValues"))
 				gen := a.contextGen.Load()
 				hc := a.helm
@@ -160,13 +161,15 @@ func (a *App) helmReleasesView() {
 			})
 			if r.Revision > 1 {
 				prevRev := r.Revision - 1
-				m.Item(a.tf("menu.rollbackHelm", prevRev)).OnClick(func() {
+				dis, reason := a.actionDisabledReason("update", "", "secrets", r.Namespace, "")
+				m.Item(a.tf("menu.rollbackHelm", prevRev)).Disabled(dis).Tooltip(reason).OnClick(func() {
 					a.confirmRollbackHelm(r.Namespace, r.Name, prevRev)
 				})
 			}
 			m.Separator()
 			m.Item(a.t("menu.copyRelName")).OnClick(func() { a.copyText(r.Name, "Release") })
-			m.Item(a.t("menu.uninstallHelm")).Danger().OnClick(func() {
+			disDel, reasonDel := a.actionDisabledReason("delete", "", "secrets", r.Namespace, "")
+			m.Item(a.t("menu.uninstallHelm")).Danger().Disabled(disDel).Tooltip(reasonDel).OnClick(func() {
 				a.confirmUninstallHelm(r.Namespace, r.Name)
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1))

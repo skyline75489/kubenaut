@@ -374,7 +374,7 @@ func (c *Client) DeleteCRDInstance(ctx context.Context, inst CRInstanceItem) err
 	return err
 }
 
-func (c *Client) ApplyYAML(ctx context.Context, rawYAML string) error {
+func (c *Client) applyYAML(ctx context.Context, rawYAML string, dryRun bool) error {
 	var meta struct {
 		APIVersion string `yaml:"apiVersion"`
 		Kind       string `yaml:"kind"`
@@ -393,9 +393,83 @@ func (c *Client) ApplyYAML(ctx context.Context, rawYAML string) error {
 	if err != nil {
 		return err
 	}
-	query := "?fieldManager=" + url.QueryEscape(brand.FieldManager) + "&force=true"
+	q := url.Values{}
+	q.Set("fieldManager", brand.FieldManager)
+	q.Set("force", "true")
+	if dryRun {
+		q.Set("dryRun", "All")
+	}
+	query := "?" + q.Encode()
 	_, err = c.doRequest(ctx, http.MethodPatch, path+query, "application/apply-patch+yaml", strings.NewReader(rawYAML))
 	return err
+}
+
+// ApplyYAML creates or updates resources via server-side apply (non-dry-run).
+func (c *Client) ApplyYAML(ctx context.Context, rawYAML string) error {
+	return c.applyYAML(ctx, rawYAML, false)
+}
+
+// ApplyYAMLDryRun validates a manifest server-side with ?dryRun=All without
+// persisting any changes.
+func (c *Client) ApplyYAMLDryRun(ctx context.Context, rawYAML string) error {
+	return c.applyYAML(ctx, rawYAML, true)
+}
+
+// selfSubjectAccessReviewRequest is the authorization.k8s.io/v1
+// SelfSubjectAccessReview request body.
+type selfSubjectAccessReviewRequest struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Spec       struct {
+		ResourceAttributes struct {
+			Group     string `json:"group"`
+			Resource  string `json:"resource"`
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+			Verb      string `json:"verb"`
+			Version   string `json:"version"`
+		} `json:"resourceAttributes"`
+	} `json:"spec"`
+}
+
+// selfSubjectAccessReviewResponse is the authorization.k8s.io/v1
+// SelfSubjectAccessReview response body.
+type selfSubjectAccessReviewResponse struct {
+	Status struct {
+		Allowed bool   `json:"allowed"`
+		Reason  string `json:"reason"`
+	} `json:"status"`
+}
+
+// CanI queries the Kubernetes authorization API via a
+// SelfSubjectAccessReview to determine whether the active user can perform
+// verb on group/resource (namespace/name). It returns the allowed flag, the
+// server-provided reason (empty when allowed), and any request error.
+func (c *Client) CanI(ctx context.Context, verb, group, resource, namespace, name string) (allowed bool, reason string, err error) {
+	req := selfSubjectAccessReviewRequest{
+		APIVersion: "authorization.k8s.io/v1",
+		Kind:       "SelfSubjectAccessReview",
+	}
+	req.Spec.ResourceAttributes.Group = group
+	req.Spec.ResourceAttributes.Resource = resource
+	req.Spec.ResourceAttributes.Namespace = namespace
+	req.Spec.ResourceAttributes.Name = name
+	req.Spec.ResourceAttributes.Verb = verb
+	req.Spec.ResourceAttributes.Version = "v1"
+
+	body, err := json.Marshal(req)
+	if err != nil {
+		return false, "", err
+	}
+	resp, err := c.doRequest(ctx, http.MethodPost, "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return false, "", err
+	}
+	var review selfSubjectAccessReviewResponse
+	if err := json.Unmarshal(resp, &review); err != nil {
+		return false, "", err
+	}
+	return review.Status.Allowed, review.Status.Reason, nil
 }
 
 func resourceAPIPath(kind, namespace, name string) (string, error) {

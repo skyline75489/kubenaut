@@ -498,6 +498,27 @@ func (a *App) prefsClusterTab() {
 		ui.Checkbox(a.logs.timestamps, a.t("prefs.logTimestamps"))
 		ui.Checkbox(a.logs.follow, a.t("prefs.logFollow"))
 	})
+
+	// Safety & Mutations
+	ui.Column().Style(stPanelCard).Children(func() {
+		ui.Text(a.t("prefs.safetyHead")).Role(ui.RoleHeading).Level(3).Style(stHeadTxt)
+		ui.Text(a.t("prefs.safetySub")).Style(stSmallMute)
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Checkbox(a.readOnly, a.t("prefs.readOnly"))
+			ui.Text(a.t("prefs.readOnlySub")).Style(stSmallMute)
+		})
+
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(a.t("prefs.protectedContexts")).Style(s.FontSize(13), s.FontWeight(s.Medium))
+				ui.Text(a.t("prefs.protectedContextsSub")).Style(stSmallMute)
+			})
+			ui.TextInput(a.protectedContexts).
+				Placeholder(`prod, *-cluster`).
+				Style(s.Width(s.Fill))
+		})
+	})
 }
 
 func (a *App) prefsEditorTab() {

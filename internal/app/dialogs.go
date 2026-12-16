@@ -16,31 +16,40 @@ import (
 )
 
 type confirmState struct {
-	Title       string
-	Message     string
-	ActionLabel string
-	Destructive bool
-	OnConfirm   func()
+	Title         string
+	Message       string
+	ActionLabel   string
+	Destructive   bool
+	RequireText   string
+	ContextName   string
+	ContextServer string
+	Protected     bool
+	OnConfirm     func()
 }
 
 type confirmDialogState struct {
-	open *ui.Signal[bool]
-	data *confirmState
+	open  *ui.Signal[bool]
+	data  *confirmState
+	input *ui.Signal[string]
 }
 
 type scaleDialogState struct {
-	open     *ui.Signal[bool]
-	kind     *ui.Signal[string]
-	ns       *ui.Signal[string]
-	name     *ui.Signal[string]
-	replicas *ui.Signal[float64]
+	open      *ui.Signal[bool]
+	kind      *ui.Signal[string]
+	ns        *ui.Signal[string]
+	name      *ui.Signal[string]
+	replicas  *ui.Signal[float64]
+	ctxName   string
+	ctxServer string
 }
 
 type yamlEditDialogState struct {
-	open   *ui.Signal[bool]
-	wrap   *ui.Signal[bool]
-	err    *ui.Signal[string]
-	editor *editor.State
+	open      *ui.Signal[bool]
+	wrap      *ui.Signal[bool]
+	err       *ui.Signal[string]
+	editor    *editor.State
+	ctxName   string
+	ctxServer string
 }
 
 type kcPasteDialogState struct {
@@ -64,6 +73,8 @@ type helmModalDialogState struct {
 	wrap         *ui.Signal[bool]
 	err          *ui.Signal[string]
 	valuesEditor *editor.State
+	ctxName      string
+	ctxServer    string
 }
 
 type dialogStates struct {
@@ -77,8 +88,9 @@ type dialogStates struct {
 func newDialogStates() dialogStates {
 	return dialogStates{
 		confirm: confirmDialogState{
-			open: ui.NewSignal(false),
-			data: &confirmState{Title: "Confirm", ActionLabel: "Confirm"},
+			open:  ui.NewSignal(false),
+			data:  &confirmState{Title: "Confirm", ActionLabel: "Confirm"},
+			input: ui.NewSignal[string](""),
 		},
 		scale: scaleDialogState{
 			open:     ui.NewSignal(false),
@@ -135,6 +147,12 @@ func suggestLocalPort(remote int) int {
 }
 
 func (a *App) openInstallChartModal(prefillChart, prefillVersion, prefillRepoURL string) {
+	if a.client == nil {
+		return
+	}
+	if a.blockIfReadOnly(a.t("menu.installChartRef")) {
+		return
+	}
 	ns := a.namespace.Peek()
 	if isAllNamespaces(ns) {
 		ns = "default"
@@ -158,10 +176,18 @@ func (a *App) openInstallChartModal(prefillChart, prefillVersion, prefillRepoURL
 	a.dialogs.helmModal.valuesEditor.SoftWrap = a.dialogs.helmModal.wrap.Peek()
 	a.dialogs.helmModal.valuesEditor.Refresh()
 	a.dialogs.helmModal.err.Set("")
+	a.dialogs.helmModal.ctxName = a.kubeContext.Peek()
+	a.dialogs.helmModal.ctxServer = a.activeServer.Peek()
 	a.dialogs.helmModal.open.Set(true)
 }
 
 func (a *App) openUpgradeReleaseModal(ns, name, currentValuesYAML string) {
+	if a.client == nil {
+		return
+	}
+	if a.blockIfReadOnly(a.t("menu.upgradeHelm")) {
+		return
+	}
 	a.dialogs.helmModal.isUpgrade.Set(true)
 	a.dialogs.helmModal.name.Set(name)
 	a.dialogs.helmModal.ns.Set(ns)
@@ -178,10 +204,14 @@ func (a *App) openUpgradeReleaseModal(ns, name, currentValuesYAML string) {
 	a.dialogs.helmModal.valuesEditor.SoftWrap = a.dialogs.helmModal.wrap.Peek()
 	a.dialogs.helmModal.valuesEditor.Refresh()
 	a.dialogs.helmModal.err.Set("")
+	a.dialogs.helmModal.ctxName = a.kubeContext.Peek()
+	a.dialogs.helmModal.ctxServer = a.activeServer.Peek()
 	a.dialogs.helmModal.open.Set(true)
 }
 
 func (a *App) openBuiltinYAMLModal(yamlText string) {
+	a.dialogs.yamlEdit.ctxName = a.kubeContext.Peek()
+	a.dialogs.yamlEdit.ctxServer = a.activeServer.Peek()
 	a.dialogs.yamlEdit.editor.Buffer.Reset(yamlText)
 	a.dialogs.yamlEdit.editor.ScrollTo(0)
 	a.dialogs.yamlEdit.editor.SoftWrap = a.dialogs.yamlEdit.wrap.Peek()
@@ -194,8 +224,14 @@ func (a *App) applyEditedYAML(edited string) error {
 	if a.client == nil {
 		return fmt.Errorf("%s", a.t("dlg.pf.errNoCluster"))
 	}
+	if a.blockIfReadOnly(a.t("common.editApply")) {
+		return fmt.Errorf("%s", a.t("toast.readOnlyBlocked"))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	if err := a.client.ApplyYAMLDryRun(ctx, edited); err != nil {
+		return fmt.Errorf("%s: %w", a.t("apply.dryRunFailed"), err)
+	}
 	if err := a.client.ApplyYAML(ctx, edited); err != nil {
 		return err
 	}
@@ -205,6 +241,12 @@ func (a *App) applyEditedYAML(edited string) error {
 }
 
 func (a *App) openEditYAMLModal(rawJSON string) {
+	if a.client == nil {
+		return
+	}
+	if a.blockIfReadOnly(a.t("common.editApply")) {
+		return
+	}
 	cleanYAML := kube.JSONToYAML(rawJSON, true)
 	selID := a.externalEditor.Peek()
 	if selID != "" && selID != "builtin" && a.client != nil {
@@ -288,6 +330,11 @@ func (a *App) openEditYAMLForInspector() {
 }
 
 func (a *App) openNewYAMLModal(templateYAML string) {
+	if a.blockIfReadOnly(a.t("overview.applyYAML")) {
+		return
+	}
+	a.dialogs.yamlEdit.ctxName = a.kubeContext.Peek()
+	a.dialogs.yamlEdit.ctxServer = a.activeServer.Peek()
 	selID := a.externalEditor.Peek()
 	if selID != "" && selID != "builtin" && a.client != nil {
 		opt := a.findSelectedEditorOption(selID)
@@ -298,10 +345,15 @@ func (a *App) openNewYAMLModal(templateYAML string) {
 }
 
 func (a *App) openScaleModal(kind, ns, name string, currentReplicas int) {
+	if a.blockIfReadOnly(a.t("menu.scaleReplicas")) {
+		return
+	}
 	a.dialogs.scale.kind.Set(kind)
 	a.dialogs.scale.ns.Set(ns)
 	a.dialogs.scale.name.Set(name)
 	a.dialogs.scale.replicas.Set(float64(currentReplicas))
+	a.dialogs.scale.ctxName = a.kubeContext.Peek()
+	a.dialogs.scale.ctxServer = a.activeServer.Peek()
 	a.dialogs.scale.open.Set(true)
 }
 
@@ -366,7 +418,7 @@ func (a *App) confirmDeleteResourceWithVersion(apiVersion, kind, ns, name string
 	if ns != "" {
 		target = ns + "/" + name
 	}
-	a.askConfirm(
+	a.askConfirmFor(kind, target,
 		a.tf("dlg.delete.title", kind, target),
 		a.t("dlg.delete.msg"),
 		a.tf("dlg.delete.action", kind),
@@ -400,7 +452,7 @@ func (a *App) confirmDeleteCRDInstance(inst kube.CRInstanceItem) {
 	if inst.Namespace != "" {
 		target = inst.Namespace + "/" + inst.Name
 	}
-	a.askConfirm(
+	a.askConfirmFor(inst.Kind, target,
 		a.tf("dlg.delete.title", inst.Kind, target),
 		a.t("dlg.delete.crMsg"),
 		a.tf("dlg.delete.action", inst.Kind),
@@ -460,7 +512,7 @@ func (a *App) confirmCordonNode(nodeName string) {
 		a.tf("dlg.cordon.title", nodeName),
 		a.t("dlg.cordon.msg"),
 		a.t("dlg.cordon.action"),
-		true,
+		false,
 		func() {
 			a.setNodeUnschedulableAction(nodeName, true)
 		},
@@ -515,6 +567,9 @@ func (a *App) triggerCronJobAction(ns, name string) {
 	if a.client == nil {
 		return
 	}
+	if a.blockIfReadOnly(a.t("menu.triggerJob")) {
+		return
+	}
 	a.safeGo("trigger-cronjob", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -530,6 +585,9 @@ func (a *App) triggerCronJobAction(ns, name string) {
 
 func (a *App) toggleCronJobSuspend(ns, name string, suspend bool) {
 	if a.client == nil {
+		return
+	}
+	if a.blockIfReadOnly(a.t("menu.resumeCJ")) {
 		return
 	}
 	a.safeGo("toggle-cronjob-suspend", func() {
@@ -561,7 +619,7 @@ func (a *App) confirmRollbackHelm(ns, name string, rev int) {
 		a.tf("dlg.helmRollback.title", ns, name, rev),
 		a.t("dlg.helmRollback.msg"),
 		a.tf("dlg.helmRollback.action", rev),
-		true,
+		false,
 		func() {
 			if a.helm == nil {
 				return
@@ -585,7 +643,7 @@ func (a *App) confirmRollbackHelm(ns, name string, rev int) {
 }
 
 func (a *App) confirmUninstallHelm(ns, name string) {
-	a.askConfirm(
+	a.askConfirmFor("HelmRelease", name,
 		a.tf("dlg.helmUninstall.title", ns, name),
 		a.t("dlg.helmUninstall.msg"),
 		a.t("dlg.helmUninstall.action"),
@@ -610,6 +668,96 @@ func (a *App) confirmUninstallHelm(ns, name string) {
 			})
 		},
 	)
+}
+
+// askConfirmFor opens the type-to-confirm capable confirmation dialog. kind and
+// targetName drive the type-to-confirm gating (see computeConfirmRequireText).
+// It blocks when read-only mode is active.
+func (a *App) askConfirmFor(kind, targetName, title, message, actionLabel string, destructive bool, fn func()) {
+	if a.blockIfReadOnly(actionLabel) {
+		return
+	}
+	ctxName := a.kubeContext.Peek()
+	srv := a.activeServer.Peek()
+	_, protected := a.contextBannerInfo(ctxName, srv)
+	requireText := a.computeConfirmRequireText(kind, targetName, ctxName, destructive)
+
+	a.dialogs.confirm.data = &confirmState{
+		Title:         title,
+		Message:       message,
+		ActionLabel:   actionLabel,
+		Destructive:   destructive,
+		RequireText:   requireText,
+		ContextName:   ctxName,
+		ContextServer: srv,
+		Protected:     protected,
+		OnConfirm:     fn,
+	}
+	a.dialogs.confirm.input.Set("")
+	a.dialogs.confirm.open.Set(true)
+}
+
+// contextBannerView renders a compact single-line context + server banner for
+// mutation dialogs, adding an amber protected-context badge when matched.
+func (a *App) contextBannerView(ctxName, server string) {
+	banner, protected := a.contextBannerInfo(ctxName, server)
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(banner).Style(stSmallMute, stMono, s.SingleLine(true), s.Grow(1)).TooltipTruncated()
+		if protected {
+			statusPill(a.t("ctx.protected"), s.Palette.Warning)
+		}
+	})
+}
+
+// confirmDialogView renders the type-to-confirm capable confirmation dialog,
+// replacing ui.AlertDialog. The Confirm button is disabled until the user types
+// the required text (when RequireText is non-empty).
+func (a *App) confirmDialogView() {
+	ui.Show(a.dialogs.confirm.open, func() {
+		data := a.dialogs.confirm.data
+		ui.Dialog(a.dialogs.confirm.open, func(panel ui.Element) {
+			panel.Style(stModal, s.Width(440))
+			titleEl := ui.Text(data.Title).Role(ui.RoleHeading).Level(1).Style(stTitle)
+			panel.LabelledBy(titleEl)
+
+			a.contextBannerView(data.ContextName, data.ContextServer)
+
+			ui.Text(data.Message).Style(stMuted)
+
+			// Type-to-confirm prompt
+			if data.RequireText != "" {
+				ui.Text(a.tf("confirm.requireText", data.RequireText)).Style(stSmallMute)
+				ui.TextInput(a.dialogs.confirm.input).
+					Placeholder(a.t("confirm.placeholder")).
+					Style(s.Width(s.Fill))
+			}
+
+			confirmDisabled := func() bool {
+				if data.RequireText != "" {
+					return strings.TrimSpace(a.dialogs.confirm.input.Get()) != data.RequireText
+				}
+				return false
+			}
+
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+				ui.Button(a.t("common.cancel")).OnClick(func() { a.dialogs.confirm.open.Set(false) })
+				confirmBtn := ui.PrimaryButton(data.ActionLabel).
+					Disabled(confirmDisabled).
+					OnClick(func() {
+						if confirmDisabled() {
+							return
+						}
+						a.dialogs.confirm.open.Set(false)
+						if data.OnConfirm != nil {
+							data.OnConfirm()
+						}
+					})
+				if data.Destructive {
+					confirmBtn.Style(s.TextColor(s.Palette.Danger))
+				}
+			})
+		})
+	})
 }
 
 func (a *App) pfModalView() {
@@ -704,6 +852,7 @@ func (a *App) scaleDialogView() {
 			return a.tf("dlg.scale.title", a.dialogs.scale.kind.Get(), a.dialogs.scale.ns.Get(), a.dialogs.scale.name.Get())
 		}).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
+		a.contextBannerView(a.dialogs.scale.ctxName, a.dialogs.scale.ctxServer)
 		ui.Field(a.t("dlg.scale.replicas"), func() {
 			ui.Stepper(a.dialogs.scale.replicas, 0, 200, 1)
 		})
@@ -740,6 +889,7 @@ func (a *App) yamlEditDialogView() {
 		panel.Style(stModal, s.Width(800))
 		titleEl := ui.Text(a.t("dlg.yaml.title")).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
+		a.contextBannerView(a.dialogs.yamlEdit.ctxName, a.dialogs.yamlEdit.ctxServer)
 		ui.Text(a.t("dlg.yaml.sub")).Style(stMuted)
 
 		ui.Show(func() bool { return a.dialogs.yamlEdit.err.Get() != "" }, func() {
@@ -804,12 +954,22 @@ func (a *App) yamlEditDialogView() {
 				if a.client == nil {
 					return
 				}
+				if a.blockIfReadOnly(a.t("common.editApply")) {
+					return
+				}
 				raw := a.dialogs.yamlEdit.editor.Buffer.String()
 				a.opBusy.Set(true)
 				a.dialogs.yamlEdit.err.Set("")
 				a.safeGo("apply-yaml", func() {
 					ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 					defer cancel()
+					if err := a.client.ApplyYAMLDryRun(ctx, raw); err != nil {
+						a.postUI(func() {
+							a.opBusy.Set(false)
+							a.dialogs.yamlEdit.err.Set(a.tf("apply.dryRunFailed", err.Error()))
+						})
+						return
+					}
 					err := a.client.ApplyYAML(ctx, raw)
 					a.postUI(func() {
 						a.opBusy.Set(false)
@@ -843,6 +1003,7 @@ func (a *App) helmModalView() {
 			return a.t("dlg.helm.installTitle")
 		}).Role(ui.RoleHeading).Level(1).Style(stTitle)
 		panel.LabelledBy(titleEl)
+		a.contextBannerView(a.dialogs.helmModal.ctxName, a.dialogs.helmModal.ctxServer)
 
 		ui.Show(func() bool { return a.dialogs.helmModal.err.Get() != "" }, func() {
 			ui.Text(a.dialogs.helmModal.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
@@ -1086,6 +1247,13 @@ func (a *App) extEditDialogView() {
 
 func (a *App) submitHelmModal() {
 	if a.helm == nil {
+		return
+	}
+	actionLabel := a.t("menu.installChartRef")
+	if a.dialogs.helmModal.isUpgrade.Peek() {
+		actionLabel = a.t("menu.upgradeHelm")
+	}
+	if a.blockIfReadOnly(actionLabel) {
 		return
 	}
 	isUpg := a.dialogs.helmModal.isUpgrade.Peek()

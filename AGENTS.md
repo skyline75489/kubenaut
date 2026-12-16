@@ -48,6 +48,7 @@ kubenaut/
     └── app/                      # Native mygo/ui Desktop Application
         ├── app.go                # Core App struct (composed of domain sub-structs), New(), setters & postUI/toast/askConfirm
         ├── crash.go              # safeGo/runGuarded panic recovery, crash log wrappers & Copy Diagnostics text
+        ├── guardrails.go         # Read-only mode, protected-context matcher, type-to-confirm rules & RBAC preflight cache
         ├── tables.go             # tableState & tableStates (all 26 table sort/selection pairs + clearSelections)
         ├── watch.go              # watchState, WatchHub lifecycle & inspected-target sync
         ├── metrics.go            # Live CPU/Memory metrics poller & async refresh

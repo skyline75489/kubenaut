@@ -79,6 +79,7 @@ func (a *App) SwitchToContext(ctxName string) {
 	}
 
 	a.contextGen.Add(1)
+	a.invalidateRBAC()
 	a.stopWatchers()
 	a.cancelPendingRefresh()
 	a.stopLogStream()
@@ -796,6 +797,7 @@ func (a *App) Refresh() {
 	if a.client == nil {
 		return
 	}
+	a.invalidateRBAC()
 	a.cancelPendingRefresh()
 
 	gen := a.contextGen.Load()

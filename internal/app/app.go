@@ -27,6 +27,8 @@ type App struct {
 	hasClient           *ui.Signal[bool]
 	kubeContext         *ui.Signal[string]
 	activeServer        *ui.Signal[string]
+	readOnly            *ui.Signal[bool]
+	protectedContexts   *ui.Signal[string]
 	contextsList        *ui.Signal[*[]kube.ContextInfo]
 	kubeconfigPaths     *ui.Signal[*[]string]
 	kubeconfigErr       *ui.Signal[string]
@@ -83,6 +85,7 @@ type App struct {
 	loading         *ui.Signal[bool]
 	opBusy          *ui.Signal[bool]
 	contextGen      atomic.Uint64
+	rbac            rbacCache
 	refreshMu       sync.Mutex
 	refreshCancel   context.CancelFunc
 
@@ -134,6 +137,8 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		hasClient:           ui.NewSignal(client != nil),
 		kubeContext:         ui.NewSignal(""),
 		activeServer:        ui.NewSignal(""),
+		readOnly:            ui.NewSignal(false),
+		protectedContexts:   ui.NewSignal(""),
 		contextsList:        ui.NewSignal(&emptyCtxs),
 		kubeconfigPaths:     ui.NewSignal(&emptyKCPaths),
 		kubeconfigErr:       ui.NewSignal(""),
@@ -187,6 +192,7 @@ func New(client *kube.Client, helmClient *helm.Client) *App {
 		helmUI: newHelmUIState(),
 
 		dialogs: newDialogStates(),
+		rbac:    newRBACCache(),
 	}
 
 	a.pf.manager = kube.NewPortForwardManager(func(list []kube.PortForwardItem) {
@@ -235,6 +241,9 @@ func (a *App) postUI(fn func()) {
 }
 
 func (a *App) toast(msg string) {
+	if a.uiCtx == nil && !a.hasWindow {
+		return
+	}
 	a.postUI(func() {
 		if a.uiCtx != nil {
 			a.uiCtx.Toast(msg)
@@ -243,12 +252,5 @@ func (a *App) toast(msg string) {
 }
 
 func (a *App) askConfirm(title, message, actionLabel string, destructive bool, fn func()) {
-	a.dialogs.confirm.data = &confirmState{
-		Title:       title,
-		Message:     message,
-		ActionLabel: actionLabel,
-		Destructive: destructive,
-		OnConfirm:   fn,
-	}
-	a.dialogs.confirm.open.Set(true)
+	a.askConfirmFor("", "", title, message, actionLabel, destructive, fn)
 }

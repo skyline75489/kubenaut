@@ -135,10 +135,26 @@ func (a *App) overviewView() {
 	}, func(_, _ *overviewStats) bool { return false })
 
 	sectionHeader(sectionOverview, a.t("overview.title"), nil, nil, func() {
-		ui.Button(a.t("overview.applyYAML")).OnClick(func() {
+		applyDis := func() bool {
+			dis, _ := a.actionDisabledReason("patch", "", "configmaps", "", "")
+			return dis
+		}
+		applyTip := func() string {
+			_, reason := a.actionDisabledReason("patch", "", "configmaps", "", "")
+			return reason
+		}
+		ui.Button(a.t("overview.applyYAML")).Disabled(applyDis).Tooltip(applyTip).OnClick(func() {
 			a.openNewYAMLModal("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example-config\n  namespace: default\ndata:\n  key: value\n")
 		})
-		ui.PrimaryButton(a.t("overview.installHelm")).OnClick(func() {
+		installDis := func() bool {
+			dis, _ := a.actionDisabledReason("create", "", "secrets", "", "")
+			return dis
+		}
+		installTip := func() string {
+			_, reason := a.actionDisabledReason("create", "", "secrets", "", "")
+			return reason
+		}
+		ui.PrimaryButton(a.t("overview.installHelm")).Disabled(installDis).Tooltip(installTip).OnClick(func() {
 			a.openInstallChartModal("", "", "")
 		})
 	})
