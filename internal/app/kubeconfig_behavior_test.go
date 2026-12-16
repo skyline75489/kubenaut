@@ -337,3 +337,230 @@ func TestSwitchToContextFailureReArmsLiveUpdates(t *testing.T) {
 	mu.Unlock()
 	t.Fatalf("expected fallback Refresh to re-fetch after failed context switch (hits before=%d after=%d)", before, got)
 }
+
+func TestSwitchToContextReplacesClientWithIndependentClone(t *testing.T) {
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"1"},"items":[]}`))
+	}))
+	defer srvA.Close()
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"metadata":{"resourceVersion":"2"},"items":[]}`))
+	}))
+	defer srvB.Close()
+
+	dir := t.TempDir()
+	multi := "apiVersion: v1\nkind: Config\ncurrent-context: ctx-alpha\nclusters:\n- name: cl-a\n  cluster:\n    server: " + srvA.URL + "\n- name: cl-b\n  cluster:\n    server: " + srvB.URL + "\ncontexts:\n- name: ctx-alpha\n  context:\n    cluster: cl-a\n- name: ctx-beta\n  context:\n    cluster: cl-b\n    namespace: staging\nusers:\n- name: u\n  user:\n    token: t\n"
+
+	a := New(nil, nil)
+	a.autoRefresh.Set(false)
+	a.SetExplicitKubeconfig(dir)
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+
+	if err := a.ImportKubeconfigYAMLToDir(dir, "multi", multi); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	oldClient := a.client
+	if oldClient == nil {
+		t.Fatalf("expected client after import")
+	}
+	oldCtx, oldSrv := oldClient.ActiveContext()
+	if oldCtx != "ctx-alpha" || oldSrv != srvA.URL {
+		t.Fatalf("unexpected initial context: ctx=%q srv=%q", oldCtx, oldSrv)
+	}
+
+	a.SwitchToContext("ctx-beta")
+
+	if a.client == nil {
+		t.Fatalf("expected client after switch")
+	}
+	if a.client == oldClient {
+		t.Fatalf("expected SwitchToContext to replace client with an independent clone")
+	}
+	newCtx, newSrv := a.client.ActiveContext()
+	if newCtx != "ctx-beta" || newSrv != srvB.URL {
+		t.Fatalf("unexpected new client context: ctx=%q srv=%q", newCtx, newSrv)
+	}
+	oldCtx2, oldSrv2 := oldClient.ActiveContext()
+	if oldCtx2 != "ctx-alpha" || oldSrv2 != srvA.URL {
+		t.Fatalf("old client was mutated by switch: ctx=%q srv=%q", oldCtx2, oldSrv2)
+	}
+	if a.kubeContext.Peek() != "ctx-beta" || a.activeServer.Peek() != srvB.URL {
+		t.Fatalf("signals not updated: ctx=%q server=%q", a.kubeContext.Peek(), a.activeServer.Peek())
+	}
+}
+
+func TestSwitchToContextKeepsConnectingUntilInitialSyncCompletes(t *testing.T) {
+	const nodeA = `{"kind":"Node","apiVersion":"v1","metadata":{"name":"node-a","uid":"node-a","resourceVersion":"1","creationTimestamp":"2026-01-01T00:00:00Z"},"status":{"conditions":[{"type":"Ready","status":"True"}],"addresses":[{"type":"InternalIP","address":"10.0.0.1"}],"nodeInfo":{"kubeletVersion":"v1.30.0","osImage":"linux"}}}`
+	const nodeB = `{"kind":"Node","apiVersion":"v1","metadata":{"name":"node-b","uid":"node-b","resourceVersion":"1","creationTimestamp":"2026-01-01T00:00:00Z"},"status":{"conditions":[{"type":"Ready","status":"True"}],"addresses":[{"type":"InternalIP","address":"10.0.0.2"}],"nodeInfo":{"kubeletVersion":"v1.30.0","osImage":"linux"}}}`
+
+	makeServer := func(nodeJSON string, delayPods bool) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			q := r.URL.Query()
+			isWatch := q.Get("watch") == "true"
+			if isWatch {
+				http.NotFound(w, r)
+				return
+			}
+			switch {
+			case r.URL.Path == "/api/v1/nodes":
+				_, _ = w.Write([]byte(`{"kind":"NodeList","apiVersion":"v1","metadata":{"resourceVersion":"1"},"items":[` + nodeJSON + `]}`))
+			case r.URL.Path == "/api/v1/pods":
+				if delayPods {
+					time.Sleep(350 * time.Millisecond)
+				}
+				_, _ = w.Write([]byte(`{"kind":"PodList","apiVersion":"v1","metadata":{"resourceVersion":"1"},"items":[]}`))
+			case r.URL.Path == "/api/v1/namespaces":
+				_, _ = w.Write([]byte(`{"kind":"NamespaceList","apiVersion":"v1","metadata":{"resourceVersion":"1"},"items":[{"metadata":{"name":"default","resourceVersion":"1"}}]}`))
+			default:
+				// Generic empty list for other resources.
+				_, _ = w.Write([]byte(`{"kind":"List","apiVersion":"v1","metadata":{"resourceVersion":"1"},"items":[]}`))
+			}
+		}))
+	}
+
+	srvA := makeServer(nodeA, false)
+	defer srvA.Close()
+	srvB := makeServer(nodeB, true)
+	defer srvB.Close()
+
+	dir := t.TempDir()
+	multi := "apiVersion: v1\nkind: Config\ncurrent-context: ctx-alpha\nclusters:\n- name: cl-a\n  cluster:\n    server: " + srvA.URL + "\n- name: cl-b\n  cluster:\n    server: " + srvB.URL + "\ncontexts:\n- name: ctx-alpha\n  context:\n    cluster: cl-a\n- name: ctx-beta\n  context:\n    cluster: cl-b\nusers:\n- name: u\n  user:\n    token: t\n"
+
+	a := New(nil, nil)
+	a.autoRefresh.Set(true)
+	a.SetExplicitKubeconfig(dir)
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer func() {
+		a.stopWatchers()
+		a.cancelPendingRefresh()
+		tester.Close()
+	}()
+	tester.Frame()
+
+	if err := a.ImportKubeconfigYAMLToDir(dir, "multi", multi); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+
+	// Wait for initial alpha sync to settle.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		sn := a.snapshot.Peek()
+		if !sn.Syncing && len(sn.Nodes) == 1 && sn.Nodes[0].Name == "node-a" {
+			break
+		}
+		tester.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	sn0 := a.snapshot.Peek()
+	if sn0.Syncing || len(sn0.Nodes) != 1 || sn0.Nodes[0].Name != "node-a" {
+		t.Fatalf("expected alpha snapshot to settle before switch, got syncing=%v nodes=%v", sn0.Syncing, sn0.Nodes)
+	}
+
+	a.SwitchToContext("ctx-beta")
+
+	// Observe a partial snapshot from target context while still syncing.
+	sawPartial := false
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tester.Frame()
+		sn := a.snapshot.Peek()
+		hasNodeB := len(sn.Nodes) == 1 && sn.Nodes[0].Name == "node-b"
+		hasNodeA := len(sn.Nodes) == 1 && sn.Nodes[0].Name == "node-a"
+		if hasNodeA {
+			t.Fatalf("old-context node appeared after switch")
+		}
+		if sn.Syncing && sn.SyncDone > 0 && hasNodeB {
+			if !a.clusterSwitching.Peek() {
+				t.Fatalf("clusterSwitching cleared on partial syncing snapshot (syncDone=%d syncTotal=%d)", sn.SyncDone, sn.SyncTotal)
+			}
+			sawPartial = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !sawPartial {
+		t.Fatalf("did not observe partial syncing snapshot for target context")
+	}
+
+	// Then wait for sync completion and ensure connecting clears.
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tester.Frame()
+		sn := a.snapshot.Peek()
+		if !sn.Syncing {
+			if a.clusterSwitching.Peek() {
+				t.Fatalf("clusterSwitching still true after sync completed")
+			}
+			if len(sn.Nodes) != 1 || sn.Nodes[0].Name != "node-b" {
+				t.Fatalf("expected node-b after sync completed, got %+v", sn.Nodes)
+			}
+			a.stopWatchers()
+			a.cancelPendingRefresh()
+			tester.Frame()
+			if errs := tester.Untracked(); len(errs) > 0 {
+				t.Fatalf("untracked UI errors: %v", errs)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for target sync completion")
+}
+
+func TestStopStartWatchersChangesHubIdentityWithoutGenBump(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		q := r.URL.Query()
+		if q.Get("watch") == "true" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"kind":"List","apiVersion":"v1","metadata":{"resourceVersion":"1"},"items":[]}`))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	kc := "apiVersion: v1\nkind: Config\ncurrent-context: ctx\nclusters:\n- name: cl\n  cluster:\n    server: " + srv.URL + "\ncontexts:\n- name: ctx\n  context:\n    cluster: cl\nusers:\n- name: u\n  user:\n    token: t\n"
+	if err := os.WriteFile(filepath.Join(dir, "kubeconfig"), []byte(kc), 0o600); err != nil {
+		t.Fatalf("write kubeconfig: %v", err)
+	}
+	cli, err := kube.NewClient(filepath.Join(dir, "kubeconfig"))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	a := New(cli, nil)
+	a.autoRefresh.Set(false)
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer func() {
+		a.stopWatchers()
+		a.cancelPendingRefresh()
+		tester.Close()
+	}()
+
+	a.startWatchers()
+	hub1 := a.watch.currentHub()
+	gen1 := a.contextGen.Load()
+	if hub1 == nil {
+		t.Fatalf("expected hub1")
+	}
+
+	a.stopWatchers()
+	a.startWatchers()
+	hub2 := a.watch.currentHub()
+	gen2 := a.contextGen.Load()
+	if hub2 == nil {
+		t.Fatalf("expected hub2")
+	}
+	if hub1 == hub2 {
+		t.Fatalf("expected different hub identity after restart")
+	}
+	if gen1 != gen2 {
+		t.Fatalf("expected context gen unchanged across watcher restart, got %d -> %d", gen1, gen2)
+	}
+}

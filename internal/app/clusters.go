@@ -85,7 +85,8 @@ func (a *App) SwitchToContext(ctxName string) {
 	a.stopLogStream()
 	a.stopPodExecSession()
 
-	if err := a.client.SwitchContext(ctxName); err != nil {
+	newClient, err := a.client.CloneForContext(ctxName)
+	if err != nil {
 		a.toast(a.tf("toast.switchCtxFailed", err.Error()))
 		// The switch failed but the previous context is still active: the
 		// teardown above stopped watchers/refresh, so re-arm live updates to
@@ -97,12 +98,10 @@ func (a *App) SwitchToContext(ctxName string) {
 		}
 		return
 	}
-	if a.helm != nil {
-		a.helm.SetContext(a.client.KubeconfigEnvValue(), ctxName)
-	} else {
-		a.helm = helm.NewClient(a.client.KubeconfigEnvValue(), ctxName)
-	}
-	a.helm.SetRestConfigProvider(a.client.RestConfig)
+	a.client = newClient
+	helmClient := helm.NewClient(newClient.KubeconfigEnvValue(), ctxName)
+	helmClient.SetRestConfigProvider(newClient.RestConfig)
+	a.helm = helmClient
 	a.pf.stopAll()
 
 	// Clear old cluster resources immediately so data from the previous cluster never lingers.
@@ -117,7 +116,7 @@ func (a *App) SwitchToContext(ctxName string) {
 	a.clearActiveCRD()
 	a.drillReturn.Set(nil)
 	a.gwRouteKind.Set(a.t("gw.routes.all"))
-	if defNS := strings.TrimSpace(a.client.DefaultNamespace()); defNS != "" {
+	if defNS := strings.TrimSpace(newClient.DefaultNamespace()); defNS != "" {
 		a.namespace.Set(defNS)
 	} else {
 		a.namespace.Set(a.t("ns.all"))
@@ -174,12 +173,9 @@ func (a *App) reloadKubeconfigSources(extraPaths []string, preferredCtx string, 
 
 	a.client = newClient
 	activeCtx, _ := newClient.ActiveContext()
-	if a.helm != nil {
-		a.helm.SetContext(newClient.KubeconfigEnvValue(), activeCtx)
-	} else {
-		a.helm = helm.NewClient(newClient.KubeconfigEnvValue(), activeCtx)
-	}
-	a.helm.SetRestConfigProvider(newClient.RestConfig)
+	helmClient := helm.NewClient(newClient.KubeconfigEnvValue(), activeCtx)
+	helmClient.SetRestConfigProvider(newClient.RestConfig)
+	a.helm = helmClient
 
 	emptySnap := &kube.ClusterSnapshot{Namespaces: []string{allNamespacesCanonical}}
 	emptyRels := []helm.ReleaseItem{}
@@ -882,7 +878,6 @@ func (a *App) Refresh() {
 					return
 				}
 				a.snapshot.Set(&pCopy)
-				a.clusterSwitching.Set(false)
 			})
 		})
 

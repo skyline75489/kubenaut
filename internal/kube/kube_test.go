@@ -1473,3 +1473,137 @@ func TestGPUAndDRAClaimDecoding(t *testing.T) {
 		t.Fatalf("unexpected MIG pod decode: %+v", migPod)
 	}
 }
+func TestCloneForContext(t *testing.T) {
+	dir := t.TempDir()
+	kcPath := filepath.Join(dir, "kubeconfig")
+	kc := "apiVersion: v1\n" +
+		"current-context: ctx-a\n" +
+		"clusters:\n" +
+		"- name: cl-a\n  cluster:\n    server: https://a.example.invalid:6443\n" +
+		"- name: cl-b\n  cluster:\n    server: https://b.example.invalid:8443\n" +
+		"contexts:\n" +
+		"- name: ctx-a\n  context:\n    cluster: cl-a\n    user: u-a\n    namespace: ns-a\n" +
+		"- name: ctx-b\n  context:\n    cluster: cl-b\n    user: u-b\n    namespace: ns-b\n" +
+		"users:\n" +
+		"- name: u-a\n  user:\n    token: tok-a\n" +
+		"- name: u-b\n  user:\n    token: tok-b\n"
+	if err := os.WriteFile(kcPath, []byte(kc), 0o600); err != nil {
+		t.Fatalf("write kubeconfig: %v", err)
+	}
+
+	orig, err := NewClientWithPaths([]string{kcPath})
+	if err != nil {
+		t.Fatalf("NewClientWithPaths: %v", err)
+	}
+	origCtx, origSrv := orig.ActiveContext()
+	if origCtx != "ctx-a" || origSrv != "https://a.example.invalid:6443" {
+		t.Fatalf("unexpected original context: ctx=%q srv=%q", origCtx, origSrv)
+	}
+	if orig.DefaultNamespace() != "ns-a" {
+		t.Fatalf("unexpected original default ns: %q", orig.DefaultNamespace())
+	}
+
+	clone, err := orig.CloneForContext("ctx-b")
+	if err != nil {
+		t.Fatalf("CloneForContext(ctx-b): %v", err)
+	}
+	if clone == orig {
+		t.Fatalf("expected independent client pointer")
+	}
+	if clone.transport == nil || orig.transport == nil || clone.transport == orig.transport {
+		t.Fatalf("expected independent transports")
+	}
+	if clone.httpClient == nil || orig.httpClient == nil || clone.httpClient == orig.httpClient {
+		t.Fatalf("expected independent http clients")
+	}
+
+	cloneCtx, cloneSrv := clone.ActiveContext()
+	if cloneCtx != "ctx-b" || cloneSrv != "https://b.example.invalid:8443" {
+		t.Fatalf("unexpected clone context: ctx=%q srv=%q", cloneCtx, cloneSrv)
+	}
+	if clone.DefaultNamespace() != "ns-b" {
+		t.Fatalf("unexpected clone default ns: %q", clone.DefaultNamespace())
+	}
+
+	// Receiver must remain unchanged.
+	origCtx2, origSrv2 := orig.ActiveContext()
+	if origCtx2 != "ctx-a" || origSrv2 != "https://a.example.invalid:6443" {
+		t.Fatalf("original context mutated: ctx=%q srv=%q", origCtx2, origSrv2)
+	}
+	if orig.DefaultNamespace() != "ns-a" {
+		t.Fatalf("original default ns mutated: %q", orig.DefaultNamespace())
+	}
+
+	// Clone back/forth works and remains independent.
+	cloneA, err := orig.CloneForContext("ctx-a")
+	if err != nil {
+		t.Fatalf("CloneForContext(ctx-a): %v", err)
+	}
+	ctxA, srvA := cloneA.ActiveContext()
+	if ctxA != "ctx-a" || srvA != "https://a.example.invalid:6443" {
+		t.Fatalf("unexpected cloneA context: ctx=%q srv=%q", ctxA, srvA)
+	}
+	if cloneA.transport == orig.transport {
+		t.Fatalf("expected cloneA to have independent transport")
+	}
+
+	cloneB2, err := clone.CloneForContext("ctx-a")
+	if err != nil {
+		t.Fatalf("CloneForContext from clone: %v", err)
+	}
+	ctxB2, srvB2 := cloneB2.ActiveContext()
+	if ctxB2 != "ctx-a" || srvB2 != "https://a.example.invalid:6443" {
+		t.Fatalf("unexpected cloneB2 context: ctx=%q srv=%q", ctxB2, srvB2)
+	}
+	if cloneB2.transport == clone.transport {
+		t.Fatalf("expected cloned-from-clone to have independent transport")
+	}
+	// Original clone remains on ctx-b.
+	cloneCtx2, cloneSrv2 := clone.ActiveContext()
+	if cloneCtx2 != "ctx-b" || cloneSrv2 != "https://b.example.invalid:8443" {
+		t.Fatalf("clone mutated after cloning from it: ctx=%q srv=%q", cloneCtx2, cloneSrv2)
+	}
+}
+
+func TestCloneForContextValidationErrorLeavesOriginalUntouched(t *testing.T) {
+	dir := t.TempDir()
+	kcPath := filepath.Join(dir, "kubeconfig")
+	kc := "apiVersion: v1\n" +
+		"current-context: ctx-good\n" +
+		"clusters:\n" +
+		"- name: cl\n  cluster:\n    server: https://good.example.invalid:6443\n" +
+		"contexts:\n" +
+		"- name: ctx-good\n  context:\n    cluster: cl\n    user: u-good\n" +
+		"- name: ctx-bad\n  context:\n    cluster: cl\n    user: u-bad\n" +
+		"users:\n" +
+		"- name: u-good\n  user:\n    token: good-token\n" +
+		"- name: u-bad\n  user:\n    tokenFile: missing-token-file\n"
+	if err := os.WriteFile(kcPath, []byte(kc), 0o600); err != nil {
+		t.Fatalf("write kubeconfig: %v", err)
+	}
+
+	orig, err := NewClientWithPaths([]string{kcPath})
+	if err != nil {
+		t.Fatalf("NewClientWithPaths: %v", err)
+	}
+	beforeCtx, beforeSrv := orig.ActiveContext()
+	beforeNS := orig.DefaultNamespace()
+	beforeTransport := orig.transport
+	beforeHTTP := orig.httpClient
+
+	clone, err := orig.CloneForContext("ctx-bad")
+	if err == nil {
+		t.Fatalf("expected CloneForContext to fail for missing tokenFile")
+	}
+	if clone != nil {
+		t.Fatalf("expected nil clone on error")
+	}
+
+	afterCtx, afterSrv := orig.ActiveContext()
+	if afterCtx != beforeCtx || afterSrv != beforeSrv || orig.DefaultNamespace() != beforeNS {
+		t.Fatalf("original client mutated on clone error: ctx=%q srv=%q ns=%q", afterCtx, afterSrv, orig.DefaultNamespace())
+	}
+	if orig.transport != beforeTransport || orig.httpClient != beforeHTTP {
+		t.Fatalf("original transport/http client mutated on clone error")
+	}
+}

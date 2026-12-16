@@ -85,16 +85,17 @@ type App struct {
 	sysTray trayState
 
 	// Cluster & Helm data
-	snapshot        *ui.Signal[*kube.ClusterSnapshot]
-	metrics         *ui.Signal[*kube.MetricsSnapshot]
-	metricsMu       sync.Mutex
-	metricsFetching bool
-	loading         *ui.Signal[bool]
-	opBusy          *ui.Signal[bool]
-	contextGen      atomic.Uint64
-	rbac            rbacCache
-	refreshMu       sync.Mutex
-	refreshCancel   context.CancelFunc
+	snapshot           *ui.Signal[*kube.ClusterSnapshot]
+	metrics            *ui.Signal[*kube.MetricsSnapshot]
+	metricsMu          sync.Mutex
+	metricsFetching    bool
+	metricsFetchingGen uint64
+	loading            *ui.Signal[bool]
+	opBusy             *ui.Signal[bool]
+	contextGen         atomic.Uint64
+	rbac               rbacCache
+	refreshMu          sync.Mutex
+	refreshCancel      context.CancelFunc
 
 	// Table sort & selection signals
 	tables      tableStates

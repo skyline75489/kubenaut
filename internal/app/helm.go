@@ -16,6 +16,7 @@ type helmUIState struct {
 	err         *ui.Signal[string]
 	refreshMu   sync.Mutex
 	fetching    bool
+	fetchingGen uint64
 
 	// Release inspector & diff
 	detailSeq   atomic.Uint64
@@ -83,11 +84,12 @@ func (a *App) refreshHelmAsync() {
 	gen := a.contextGen.Load()
 	hc := a.helm
 	a.helmUI.refreshMu.Lock()
-	if a.helmUI.fetching {
+	if a.helmUI.fetching && a.helmUI.fetchingGen == gen {
 		a.helmUI.refreshMu.Unlock()
 		return
 	}
 	a.helmUI.fetching = true
+	a.helmUI.fetchingGen = gen
 	a.helmUI.refreshMu.Unlock()
 
 	a.postUI(func() {
@@ -99,7 +101,9 @@ func (a *App) refreshHelmAsync() {
 	a.safeGo("helm-releases", func() {
 		defer func() {
 			a.helmUI.refreshMu.Lock()
-			a.helmUI.fetching = false
+			if a.helmUI.fetchingGen == gen {
+				a.helmUI.fetching = false
+			}
 			a.helmUI.refreshMu.Unlock()
 		}()
 		rels, err := hc.ListReleases("")

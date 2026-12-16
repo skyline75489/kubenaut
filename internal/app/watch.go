@@ -37,15 +37,16 @@ func (a *App) startWatchers() {
 	gen := a.contextGen.Load()
 	client := a.client
 	ctx, cancel := context.WithCancel(context.Background())
-	hub := kube.NewWatchHub(
+	var hub *kube.WatchHub
+	hub = kube.NewWatchHub(
 		client,
 		func(snap *kube.ClusterSnapshot) {
 			a.postUI(func() {
-				if a.contextGen.Load() != gen {
+				if a.contextGen.Load() != gen || a.watch.currentHub() != hub {
 					return
 				}
 				a.snapshot.Set(snap)
-				if !snap.Syncing || snap.SyncDone > 0 || snap.Err != "" {
+				if !snap.Syncing || snap.Err != "" {
 					a.clusterSwitching.Set(false)
 				}
 				if !snap.Syncing || snap.Err != "" {
@@ -55,7 +56,7 @@ func (a *App) startWatchers() {
 		},
 		func(kind, ns, name, rawJSON string) {
 			a.postUI(func() {
-				if a.contextGen.Load() != gen {
+				if a.contextGen.Load() != gen || a.watch.currentHub() != hub {
 					return
 				}
 				ins := a.inspector.Peek()
@@ -72,7 +73,12 @@ func (a *App) startWatchers() {
 				}
 			})
 		},
-		a.refreshHelmAsync,
+		func() {
+			if a.contextGen.Load() != gen || a.watch.currentHub() != hub {
+				return
+			}
+			a.refreshHelmAsync()
+		},
 	)
 
 	ins := a.inspector.Peek()
@@ -88,7 +94,7 @@ func (a *App) startWatchers() {
 	a.watch.mu.Unlock()
 
 	a.postUI(func() {
-		if a.contextGen.Load() == gen {
+		if a.contextGen.Load() == gen && a.watch.currentHub() == hub {
 			a.watch.connecting.Set(true)
 		}
 	})
@@ -119,7 +125,11 @@ func (a *App) stopWatchers() {
 
 	if cancel != nil {
 		cancel()
-		a.postUI(func() { a.watch.connecting.Set(false) })
+		a.postUI(func() {
+			if a.watch.currentHub() == nil {
+				a.watch.connecting.Set(false)
+			}
+		})
 	}
 }
 

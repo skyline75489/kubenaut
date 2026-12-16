@@ -12,17 +12,20 @@ func (a *App) refreshMetricsAsync() {
 	gen := a.contextGen.Load()
 	client := a.client
 	a.metricsMu.Lock()
-	if a.metricsFetching {
+	if a.metricsFetching && a.metricsFetchingGen == gen {
 		a.metricsMu.Unlock()
 		return
 	}
 	a.metricsFetching = true
+	a.metricsFetchingGen = gen
 	a.metricsMu.Unlock()
 
 	a.safeGo("metrics-refresh", func() {
 		defer func() {
 			a.metricsMu.Lock()
-			a.metricsFetching = false
+			if a.metricsFetchingGen == gen {
+				a.metricsFetching = false
+			}
 			a.metricsMu.Unlock()
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

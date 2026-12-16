@@ -513,6 +513,35 @@ func (c *Client) KubeconfigEnvValue() string {
 	return strings.Join(c.ConfigPaths, string(filepath.ListSeparator))
 }
 
+func cloneKubeConfigYAML(src kubeConfigYAML) kubeConfigYAML {
+	dst := src
+	dst.Contexts = append(src.Contexts[:0:0], src.Contexts...)
+	dst.Clusters = append(src.Clusters[:0:0], src.Clusters...)
+	dst.Users = append(src.Users[:0:0], src.Users...)
+	return dst
+}
+
+// CloneForContext returns a new Client for targetCtx that shares the already-loaded
+// kubeconfig definition but has independent transport, auth state, server/context
+// fields and caches. The receiver is left completely unchanged.
+func (c *Client) CloneForContext(targetCtx string) (*Client, error) {
+	c.mu.RLock()
+	paths := append([]string(nil), c.ConfigPaths...)
+	contexts := append([]string(nil), c.Contexts...)
+	mergedCopy := cloneKubeConfigYAML(c.merged)
+	c.mu.RUnlock()
+
+	clone := &Client{
+		ConfigPaths: paths,
+		Contexts:    contexts,
+		merged:      mergedCopy,
+	}
+	if err := clone.SwitchContext(targetCtx); err != nil {
+		return nil, err
+	}
+	return clone, nil
+}
+
 func (c *Client) ActiveContext() (contextName, server string) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
