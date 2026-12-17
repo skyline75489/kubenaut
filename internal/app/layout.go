@@ -1185,6 +1185,7 @@ func (a *App) mainSectionHost() {
 						ui.Show(func() bool { return a.section.Get() == sectionDeployments }, a.deploymentsView)
 						ui.Show(func() bool { return a.section.Get() == sectionReplicaSets }, a.replicaSetsView)
 						ui.Show(func() bool { return a.section.Get() == sectionStatefulSets }, a.statefulSetsView)
+						ui.Show(func() bool { return a.section.Get() == sectionDaemonSets }, a.daemonSetsView)
 						ui.Show(func() bool { return a.section.Get() == sectionJobs }, a.jobsView)
 						ui.Show(func() bool { return a.section.Get() == sectionCronJobs }, a.cronJobsView)
 						ui.Show(func() bool { return a.section.Get() == sectionHPAs }, a.hpasView)
