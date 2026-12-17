@@ -885,101 +885,102 @@ func (a *App) yamlEditDialogView() {
 			clearEditorBuffer(a.dialogs.yamlEdit.editor, langYAML)
 		}
 	})
-	ui.Dialog(a.dialogs.yamlEdit.open, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(800), a.modalInsets())
-		titleEl := ui.Text(a.t("dlg.yaml.title")).Role(ui.RoleHeading).Level(1).Style(stTitle)
-		panel.LabelledBy(titleEl)
-		a.contextBannerView(a.dialogs.yamlEdit.ctxName, a.dialogs.yamlEdit.ctxServer)
-		ui.Text(a.t("dlg.yaml.sub")).Style(stMuted)
+	a.responsiveDialog(a.dialogs.yamlEdit.open, 720, s.Of(a.responsiveDialogPadding(18, 20), s.Gap(12), s.Overflow(s.Clip)), func(panel ui.Element) {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Grow(1), s.MinHeight(0)).Children(func() {
+			titleEl := ui.Text(a.t("dlg.yaml.title")).Role(ui.RoleHeading).Level(1).Style(stTitle)
+			panel.LabelledBy(titleEl)
+			a.contextBannerView(a.dialogs.yamlEdit.ctxName, a.dialogs.yamlEdit.ctxServer)
+			ui.Text(a.t("dlg.yaml.sub")).Style(stMuted)
 
-		ui.Show(func() bool { return a.dialogs.yamlEdit.err.Get() != "" }, func() {
-			ui.Text(a.dialogs.yamlEdit.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
-		})
+			ui.Show(func() bool { return a.dialogs.yamlEdit.err.Get() != "" }, func() {
+				ui.Text(a.dialogs.yamlEdit.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
+			})
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(a.t("dlg.yaml.manifest")).Style(stHeadTxt)
-			ui.Spacer()
-			ui.Show(func() bool {
-				_ = a.detectedEditors.Get()
-				_ = a.externalEditor.Get()
-				_ = a.customEditorCmd.Get()
-				_, ok := a.firstDetectedExternalEditor()
-				return ok
-			}, func() {
-				ui.Button(func() string {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(a.t("dlg.yaml.manifest")).Style(stHeadTxt)
+				ui.Spacer()
+				ui.Show(func() bool {
 					_ = a.detectedEditors.Get()
 					_ = a.externalEditor.Get()
 					_ = a.customEditorCmd.Get()
-					if opt, ok := a.firstDetectedExternalEditor(); ok {
-						return a.tf("dlg.yaml.openIn", opt.Name)
-					}
-					return a.t("dlg.yaml.openExt")
-				}).Disabled(a.opBusy).OnClick(func() {
-					opt, ok := a.firstDetectedExternalEditor()
-					if !ok {
-						return
-					}
-					cur := a.dialogs.yamlEdit.editor.Buffer.String()
-					a.dialogs.yamlEdit.open.Set(false)
-					a.launchExternalEditor(opt, "YAML", "manifest", cur, a.applyEditedYAML, a.openBuiltinYAMLModal)
-				}).Tooltip(a.t("dlg.yaml.openExtTip"))
-			})
-			ui.Checkbox(a.dialogs.yamlEdit.wrap, a.t("common.wrap")).OnChange(func() {
-				a.dialogs.yamlEdit.editor.SoftWrap = a.dialogs.yamlEdit.wrap.Peek()
-				a.dialogs.yamlEdit.editor.Refresh()
-			})
-			ui.Button(a.t("dlg.yaml.findReplace")).OnClick(func() {
-				a.dialogs.yamlEdit.editor.Run(editor.FindReplace)
-			})
-			ui.Button(a.t("dlg.yaml.foldAll")).OnClick(func() {
-				a.dialogs.yamlEdit.editor.Run(editor.FoldAll)
-			})
-			ui.Button(a.t("dlg.yaml.unfoldAll")).OnClick(func() {
-				a.dialogs.yamlEdit.editor.Run(editor.UnfoldAll)
-			})
-		})
-
-		editor.View(a.dialogs.yamlEdit.editor).Style(stEditorBox, s.Basis(330), s.MinHeight(120), s.Grow(1), s.Shrink(1)).AutoFocus()
-
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(func() string { return formatEditorStatus(a.dialogs.yamlEdit.editor, "YAML") }).Style(stSmallMute, stMono)
-			ui.Spacer()
-			ui.Button(a.t("common.cancel")).Disabled(a.opBusy).OnClick(func() { a.dialogs.yamlEdit.open.Set(false) })
-			ui.PrimaryButton(func() string {
-				if a.opBusy.Get() {
-					return a.t("common.applying")
-				}
-				return a.t("dlg.yaml.apply")
-			}).Disabled(a.opBusy).OnClick(func() {
-				if a.client == nil {
-					return
-				}
-				if a.blockIfReadOnly(a.t("common.editApply")) {
-					return
-				}
-				raw := a.dialogs.yamlEdit.editor.Buffer.String()
-				a.opBusy.Set(true)
-				a.dialogs.yamlEdit.err.Set("")
-				a.safeGo("apply-yaml", func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-					defer cancel()
-					if err := a.client.ApplyYAMLDryRun(ctx, raw); err != nil {
-						a.postUI(func() {
-							a.opBusy.Set(false)
-							a.dialogs.yamlEdit.err.Set(a.tf("apply.dryRunFailed", err.Error()))
-						})
-						return
-					}
-					err := a.client.ApplyYAML(ctx, raw)
-					a.postUI(func() {
-						a.opBusy.Set(false)
-						if err != nil {
-							a.dialogs.yamlEdit.err.Set(err.Error())
+					_, ok := a.firstDetectedExternalEditor()
+					return ok
+				}, func() {
+					ui.Button(func() string {
+						_ = a.detectedEditors.Get()
+						_ = a.externalEditor.Get()
+						_ = a.customEditorCmd.Get()
+						if opt, ok := a.firstDetectedExternalEditor(); ok {
+							return a.tf("dlg.yaml.openIn", opt.Name)
+						}
+						return a.t("dlg.yaml.openExt")
+					}).Disabled(a.opBusy).OnClick(func() {
+						opt, ok := a.firstDetectedExternalEditor()
+						if !ok {
 							return
 						}
+						cur := a.dialogs.yamlEdit.editor.Buffer.String()
 						a.dialogs.yamlEdit.open.Set(false)
-						a.toast(a.t("toast.appliedYAML"))
-						a.Refresh()
+						a.launchExternalEditor(opt, "YAML", "manifest", cur, a.applyEditedYAML, a.openBuiltinYAMLModal)
+					}).Tooltip(a.t("dlg.yaml.openExtTip"))
+				})
+				ui.Checkbox(a.dialogs.yamlEdit.wrap, a.t("common.wrap")).OnChange(func() {
+					a.dialogs.yamlEdit.editor.SoftWrap = a.dialogs.yamlEdit.wrap.Peek()
+					a.dialogs.yamlEdit.editor.Refresh()
+				})
+				ui.Button(a.t("dlg.yaml.findReplace")).OnClick(func() {
+					a.dialogs.yamlEdit.editor.Run(editor.FindReplace)
+				})
+				ui.Button(a.t("dlg.yaml.foldAll")).OnClick(func() {
+					a.dialogs.yamlEdit.editor.Run(editor.FoldAll)
+				})
+				ui.Button(a.t("dlg.yaml.unfoldAll")).OnClick(func() {
+					a.dialogs.yamlEdit.editor.Run(editor.UnfoldAll)
+				})
+			})
+
+			editor.View(a.dialogs.yamlEdit.editor).Style(stEditorBox, s.Basis(330), s.MinHeight(120), s.Grow(1), s.Shrink(1)).AutoFocus()
+
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(func() string { return formatEditorStatus(a.dialogs.yamlEdit.editor, "YAML") }).Style(stSmallMute, stMono)
+				ui.Spacer()
+				ui.Button(a.t("common.cancel")).Disabled(a.opBusy).OnClick(func() { a.dialogs.yamlEdit.open.Set(false) })
+				ui.PrimaryButton(func() string {
+					if a.opBusy.Get() {
+						return a.t("common.applying")
+					}
+					return a.t("dlg.yaml.apply")
+				}).Disabled(a.opBusy).OnClick(func() {
+					if a.client == nil {
+						return
+					}
+					if a.blockIfReadOnly(a.t("common.editApply")) {
+						return
+					}
+					raw := a.dialogs.yamlEdit.editor.Buffer.String()
+					a.opBusy.Set(true)
+					a.dialogs.yamlEdit.err.Set("")
+					a.safeGo("apply-yaml", func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+						defer cancel()
+						if err := a.client.ApplyYAMLDryRun(ctx, raw); err != nil {
+							a.postUI(func() {
+								a.opBusy.Set(false)
+								a.dialogs.yamlEdit.err.Set(a.tf("apply.dryRunFailed", err.Error()))
+							})
+							return
+						}
+						err := a.client.ApplyYAML(ctx, raw)
+						a.postUI(func() {
+							a.opBusy.Set(false)
+							if err != nil {
+								a.dialogs.yamlEdit.err.Set(err.Error())
+								return
+							}
+							a.dialogs.yamlEdit.open.Set(false)
+							a.toast(a.t("toast.appliedYAML"))
+							a.Refresh()
+						})
 					})
 				})
 			})
@@ -993,159 +994,159 @@ func (a *App) helmModalView() {
 			clearEditorBuffer(a.dialogs.helmModal.valuesEditor, langYAML)
 		}
 	})
-	ui.Dialog(a.dialogs.helmModal.open, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(760), a.modalInsets())
+	a.responsiveDialog(a.dialogs.helmModal.open, 700, s.Of(a.responsiveDialogPadding(18, 20), s.Gap(12), s.Overflow(s.Clip)), func(panel ui.Element) {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Grow(1), s.MinHeight(0)).Children(func() {
+			titleEl := ui.Text(func() string {
+				if a.dialogs.helmModal.isUpgrade.Get() {
+					return a.t("dlg.helm.upgradeTitle")
+				}
+				return a.t("dlg.helm.installTitle")
+			}).Role(ui.RoleHeading).Level(1).Style(stTitle)
+			panel.LabelledBy(titleEl)
+			a.contextBannerView(a.dialogs.helmModal.ctxName, a.dialogs.helmModal.ctxServer)
 
-		titleEl := ui.Text(func() string {
-			if a.dialogs.helmModal.isUpgrade.Get() {
-				return a.t("dlg.helm.upgradeTitle")
-			}
-			return a.t("dlg.helm.installTitle")
-		}).Role(ui.RoleHeading).Level(1).Style(stTitle)
-		panel.LabelledBy(titleEl)
-		a.contextBannerView(a.dialogs.helmModal.ctxName, a.dialogs.helmModal.ctxServer)
-
-		ui.Show(func() bool { return a.dialogs.helmModal.err.Get() != "" }, func() {
-			ui.Text(a.dialogs.helmModal.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
-		})
-
-		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-			ui.Field(a.t("dlg.helm.releaseName"), func() {
-				ui.TextInput(a.dialogs.helmModal.name).
-					Placeholder("my-release").
-					ReadOnly(a.dialogs.helmModal.isUpgrade).
-					Style(s.Width(s.Fill))
-			}).Style(s.Grow(1))
-
-			ui.Field(a.t("dlg.helm.namespace"), func() {
-				ui.TextInput(a.dialogs.helmModal.ns).
-					Placeholder("default").
-					ReadOnly(a.dialogs.helmModal.isUpgrade).
-					Style(s.Width(s.Fill))
-			}).Style(s.Grow(1))
-		})
-
-		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-			ui.Field(a.t("dlg.helm.chartLabel"), func() {
-				ui.TextInput(a.dialogs.helmModal.chart).
-					Placeholder(func() string {
-						if a.dialogs.helmModal.isUpgrade.Get() {
-							return a.t("dlg.helm.chartUpgPh")
-						}
-						return a.t("dlg.helm.chartInstPh")
-					}).
-					Style(s.Width(s.Fill))
-			}).Style(s.Grow(2))
-
-			ui.Field(a.t("dlg.helm.versionLabel"), func() {
-				ui.TextInput(a.dialogs.helmModal.version).Placeholder(a.t("dlg.helm.versionPh")).Style(s.Width(s.Fill))
-			}).Style(s.Grow(1))
-		})
-
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.TextInput(a.dialogs.helmModal.repoURL).Placeholder(a.t("dlg.helm.repoURLPh")).Label(a.t("dlg.helm.repoURLPh")).Style(s.Grow(1))
-
-			ui.Show(func() bool { return !a.dialogs.helmModal.isUpgrade.Get() }, func() {
-				ui.Checkbox(a.dialogs.helmModal.createNS, a.t("dlg.helm.createNS"))
-			}, func() {
-				ui.Checkbox(a.dialogs.helmModal.reuseVals, a.t("dlg.helm.reuseVals"))
-				ui.Checkbox(a.dialogs.helmModal.resetVals, a.t("dlg.helm.resetVals"))
+			ui.Show(func() bool { return a.dialogs.helmModal.err.Get() != "" }, func() {
+				ui.Text(a.dialogs.helmModal.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))
 			})
 
-			ui.Button(a.t("dlg.helm.loadDefaults")).Disabled(a.opBusy).OnClick(func() {
-				if a.helm == nil {
-					return
-				}
-				chartRef := strings.TrimSpace(a.dialogs.helmModal.chart.Peek())
-				if chartRef == "" {
-					a.dialogs.helmModal.err.Set(a.t("dlg.helm.errNoChart"))
-					return
-				}
-				repoURL := a.dialogs.helmModal.repoURL.Peek()
-				ver := a.dialogs.helmModal.version.Peek()
-				a.opBusy.Set(true)
-				a.dialogs.helmModal.err.Set("")
-				a.safeGo("helm-load-default-values", func() {
-					vals, err := a.helm.LoadChartDefaultValues(chartRef, repoURL, ver)
-					a.postUI(func() {
-						a.opBusy.Set(false)
-						if err != nil {
-							a.dialogs.helmModal.err.Set("Load values error: " + err.Error())
-							return
-						}
-						a.dialogs.helmModal.valuesEditor.Buffer.Reset(vals)
-						a.dialogs.helmModal.valuesEditor.ScrollTo(0)
-						a.dialogs.helmModal.valuesEditor.Refresh()
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				ui.Field(a.t("dlg.helm.releaseName"), func() {
+					ui.TextInput(a.dialogs.helmModal.name).
+						Placeholder("my-release").
+						ReadOnly(a.dialogs.helmModal.isUpgrade).
+						Style(s.Width(s.Fill))
+				}).Style(s.Grow(1))
+
+				ui.Field(a.t("dlg.helm.namespace"), func() {
+					ui.TextInput(a.dialogs.helmModal.ns).
+						Placeholder("default").
+						ReadOnly(a.dialogs.helmModal.isUpgrade).
+						Style(s.Width(s.Fill))
+				}).Style(s.Grow(1))
+			})
+
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+				ui.Field(a.t("dlg.helm.chartLabel"), func() {
+					ui.TextInput(a.dialogs.helmModal.chart).
+						Placeholder(func() string {
+							if a.dialogs.helmModal.isUpgrade.Get() {
+								return a.t("dlg.helm.chartUpgPh")
+							}
+							return a.t("dlg.helm.chartInstPh")
+						}).
+						Style(s.Width(s.Fill))
+				}).Style(s.Grow(2))
+
+				ui.Field(a.t("dlg.helm.versionLabel"), func() {
+					ui.TextInput(a.dialogs.helmModal.version).Placeholder(a.t("dlg.helm.versionPh")).Style(s.Width(s.Fill))
+				}).Style(s.Grow(1))
+			})
+
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
+				ui.TextInput(a.dialogs.helmModal.repoURL).Placeholder(a.t("dlg.helm.repoURLPh")).Label(a.t("dlg.helm.repoURLPh")).Style(s.Grow(1))
+
+				ui.Show(func() bool { return !a.dialogs.helmModal.isUpgrade.Get() }, func() {
+					ui.Checkbox(a.dialogs.helmModal.createNS, a.t("dlg.helm.createNS"))
+				}, func() {
+					ui.Checkbox(a.dialogs.helmModal.reuseVals, a.t("dlg.helm.reuseVals"))
+					ui.Checkbox(a.dialogs.helmModal.resetVals, a.t("dlg.helm.resetVals"))
+				})
+
+				ui.Button(a.t("dlg.helm.loadDefaults")).Disabled(a.opBusy).OnClick(func() {
+					if a.helm == nil {
+						return
+					}
+					chartRef := strings.TrimSpace(a.dialogs.helmModal.chart.Peek())
+					if chartRef == "" {
+						a.dialogs.helmModal.err.Set(a.t("dlg.helm.errNoChart"))
+						return
+					}
+					repoURL := a.dialogs.helmModal.repoURL.Peek()
+					ver := a.dialogs.helmModal.version.Peek()
+					a.opBusy.Set(true)
+					a.dialogs.helmModal.err.Set("")
+					a.safeGo("helm-load-default-values", func() {
+						vals, err := a.helm.LoadChartDefaultValues(chartRef, repoURL, ver)
+						a.postUI(func() {
+							a.opBusy.Set(false)
+							if err != nil {
+								a.dialogs.helmModal.err.Set("Load values error: " + err.Error())
+								return
+							}
+							a.dialogs.helmModal.valuesEditor.Buffer.Reset(vals)
+							a.dialogs.helmModal.valuesEditor.ScrollTo(0)
+							a.dialogs.helmModal.valuesEditor.Refresh()
+						})
 					})
 				})
 			})
-		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(a.t("dlg.helm.valuesLabel")).Style(stHeadTxt)
-			ui.Spacer()
-			ui.Show(func() bool {
-				_ = a.detectedEditors.Get()
-				_ = a.externalEditor.Get()
-				_ = a.customEditorCmd.Get()
-				_, ok := a.firstDetectedExternalEditor()
-				return ok
-			}, func() {
-				ui.Button(func() string {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(a.t("dlg.helm.valuesLabel")).Style(stHeadTxt)
+				ui.Spacer()
+				ui.Show(func() bool {
 					_ = a.detectedEditors.Get()
 					_ = a.externalEditor.Get()
 					_ = a.customEditorCmd.Get()
-					if opt, ok := a.firstDetectedExternalEditor(); ok {
-						return a.tf("dlg.helm.editIn", opt.Name)
-					}
-					return a.t("dlg.helm.editExt")
-				}).Disabled(a.opBusy).OnClick(func() {
-					opt, ok := a.firstDetectedExternalEditor()
-					if !ok {
-						return
-					}
-					cur := a.dialogs.helmModal.valuesEditor.Buffer.String()
-					relName := strings.TrimSpace(a.dialogs.helmModal.name.Peek())
-					if relName == "" {
-						relName = "helm-values"
-					}
-					a.launchExternalEditor(opt, "Helm Values ("+relName+")", "helm-values-"+relName, cur, func(edited string) error {
-						a.postUI(func() {
-							a.dialogs.helmModal.valuesEditor.Buffer.Reset(edited)
-							a.dialogs.helmModal.valuesEditor.ScrollTo(0)
-							a.dialogs.helmModal.valuesEditor.Refresh()
-							a.toast(a.tf("toast.loadedHelmVals", opt.Name))
-						})
-						return nil
-					}, nil)
-				}).Tooltip(a.t("dlg.helm.editExtTip"))
+					_, ok := a.firstDetectedExternalEditor()
+					return ok
+				}, func() {
+					ui.Button(func() string {
+						_ = a.detectedEditors.Get()
+						_ = a.externalEditor.Get()
+						_ = a.customEditorCmd.Get()
+						if opt, ok := a.firstDetectedExternalEditor(); ok {
+							return a.tf("dlg.helm.editIn", opt.Name)
+						}
+						return a.t("dlg.helm.editExt")
+					}).Disabled(a.opBusy).OnClick(func() {
+						opt, ok := a.firstDetectedExternalEditor()
+						if !ok {
+							return
+						}
+						cur := a.dialogs.helmModal.valuesEditor.Buffer.String()
+						relName := strings.TrimSpace(a.dialogs.helmModal.name.Peek())
+						if relName == "" {
+							relName = "helm-values"
+						}
+						a.launchExternalEditor(opt, "Helm Values ("+relName+")", "helm-values-"+relName, cur, func(edited string) error {
+							a.postUI(func() {
+								a.dialogs.helmModal.valuesEditor.Buffer.Reset(edited)
+								a.dialogs.helmModal.valuesEditor.ScrollTo(0)
+								a.dialogs.helmModal.valuesEditor.Refresh()
+								a.toast(a.tf("toast.loadedHelmVals", opt.Name))
+							})
+							return nil
+						}, nil)
+					}).Tooltip(a.t("dlg.helm.editExtTip"))
+				})
+				ui.Checkbox(a.dialogs.helmModal.wrap, a.t("common.wrap")).OnChange(func() {
+					a.dialogs.helmModal.valuesEditor.SoftWrap = a.dialogs.helmModal.wrap.Peek()
+					a.dialogs.helmModal.valuesEditor.Refresh()
+				})
+				ui.Button(a.t("common.find")).OnClick(func() {
+					a.dialogs.helmModal.valuesEditor.Run(editor.Find)
+				}).Tooltip(a.t("insp.findTip"))
 			})
-			ui.Checkbox(a.dialogs.helmModal.wrap, a.t("common.wrap")).OnChange(func() {
-				a.dialogs.helmModal.valuesEditor.SoftWrap = a.dialogs.helmModal.wrap.Peek()
-				a.dialogs.helmModal.valuesEditor.Refresh()
-			})
-			ui.Button(a.t("common.find")).OnClick(func() {
-				a.dialogs.helmModal.valuesEditor.Run(editor.Find)
-			}).Tooltip(a.t("insp.findTip"))
-		})
 
-		editor.View(a.dialogs.helmModal.valuesEditor).Style(stEditorBox, s.Basis(240), s.MinHeight(100), s.Grow(1), s.Shrink(1))
+			editor.View(a.dialogs.helmModal.valuesEditor).Style(stEditorBox, s.Basis(240), s.MinHeight(120), s.Grow(1), s.Shrink(1))
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(func() string { return formatEditorStatus(a.dialogs.helmModal.valuesEditor, "YAML") }).Style(stSmallMute, stMono)
-			ui.Spacer()
-			ui.Button(a.t("common.cancel")).Disabled(a.opBusy).OnClick(func() {
-				a.dialogs.helmModal.open.Set(false)
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Text(func() string { return formatEditorStatus(a.dialogs.helmModal.valuesEditor, "YAML") }).Style(stSmallMute, stMono)
+				ui.Spacer()
+				ui.Button(a.t("common.cancel")).Disabled(a.opBusy).OnClick(func() {
+					a.dialogs.helmModal.open.Set(false)
+				})
+				ui.PrimaryButton(func() string {
+					if a.opBusy.Get() {
+						return a.t("common.working")
+					}
+					if a.dialogs.helmModal.isUpgrade.Get() {
+						return a.t("dlg.helm.upgradeAction")
+					}
+					return a.t("dlg.helm.installAction")
+				}).Disabled(a.opBusy).OnClick(a.submitHelmModal)
 			})
-			ui.PrimaryButton(func() string {
-				if a.opBusy.Get() {
-					return a.t("common.working")
-				}
-				if a.dialogs.helmModal.isUpgrade.Get() {
-					return a.t("dlg.helm.upgradeAction")
-				}
-				return a.t("dlg.helm.installAction")
-			}).Disabled(a.opBusy).OnClick(a.submitHelmModal)
 		})
 	})
 }

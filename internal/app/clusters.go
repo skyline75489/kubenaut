@@ -885,8 +885,7 @@ func (a *App) pasteKubeconfigDialogView() {
 			clearEditorBuffer(a.dialogs.kcPaste.editor, langYAML)
 		}
 	})
-	ui.Dialog(a.dialogs.kcPaste.open, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(680), a.modalInsets())
+	a.responsiveDialog(a.dialogs.kcPaste.open, 680, s.Of(a.responsiveDialogPadding(18, 20), s.Gap(12), s.Overflow(s.Clip)), func(panel ui.Element) {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Grow(1), s.MinHeight(0)).Children(func() {
 			titleEl := ui.Text(a.t("dlg.kc.title")).Role(ui.RoleHeading).Level(1).Style(s.FontSize(16), s.FontWeight(s.Bold))
 			panel.LabelledBy(titleEl)
@@ -897,7 +896,7 @@ func (a *App) pasteKubeconfigDialogView() {
 				ui.TextInput(a.dialogs.kcPaste.name).Placeholder(a.t("dlg.kc.fileNamePh")).LabelledBy(nameLbl).Style(s.Grow(1))
 			})
 
-			editor.View(a.dialogs.kcPaste.editor).Style(stEditorBox, s.Basis(300), s.MinHeight(110), s.Grow(1), s.Shrink(1))
+			editor.View(a.dialogs.kcPaste.editor).Style(stEditorBox, s.Basis(300), s.MinHeight(120), s.Grow(1), s.Shrink(1))
 
 			ui.Show(func() bool { return a.dialogs.kcPaste.err.Get() != "" }, func() {
 				ui.Text(a.dialogs.kcPaste.err).Role(ui.RoleAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(12))

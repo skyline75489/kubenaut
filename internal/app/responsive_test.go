@@ -222,35 +222,74 @@ func TestToastCenteredAndAboveBottomSafeArea(t *testing.T) {
 }
 
 func TestModalStaysAboveKeyboardInsets(t *testing.T) {
-	a := New(nil, nil)
-	a.autoRefresh.Set(false)
-	a.language.Set("en")
-	tester := ui.NewTester(a.View, 412, 915)
-	tester.Frame()
+	t.Run("floating-modal-stays-within-safe-area", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 412, 915)
+		tester.Frame()
 
-	a.prefsOpen.Set(true)
-	tester.Frame()
-	tester.SetInsets(24, 0, 300, 0)
+		a.dialogs.scale.open.Set(true)
+		tester.Frame()
+		tester.SetInsets(24, 0, 300, 0)
 
-	found := false
-	for _, info := range tester.AccessAll() {
-		if info.Role != ui.RoleDialog {
-			continue
+		found := false
+		for _, info := range tester.AccessAll() {
+			if info.Role != ui.RoleDialog {
+				continue
+			}
+			found = true
+			if info.Bounds.Y < 23 {
+				t.Fatalf("floating dialog starts under top safe area inset: %+v", info.Bounds)
+			}
+			if info.Bounds.Y+info.Bounds.H > 916-300 {
+				t.Fatalf("floating dialog extends behind on-screen keyboard: %+v", info.Bounds)
+			}
 		}
-		found = true
-		if info.Bounds.Y < 23 {
-			t.Fatalf("dialog starts under top safe area inset: %+v", info.Bounds)
+		if !found {
+			t.Fatalf("expected an open Scale dialog")
 		}
-		if info.Bounds.Y+info.Bounds.H > 916-300 {
-			t.Fatalf("dialog extends behind on-screen keyboard: %+v", info.Bounds)
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
 		}
-	}
-	if !found {
-		t.Fatalf("expected an open Preferences dialog")
-	}
-	if u := tester.Untracked(); len(u) > 0 {
-		t.Fatalf("unexpected untracked reads: %v", u)
-	}
+	})
+
+	t.Run("fullscreen-compact-prefs-keeps-header-and-footer-clear-of-insets", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 412, 915)
+		tester.Frame()
+
+		a.prefsOpen.Set(true)
+		tester.Frame()
+		tester.SetInsets(24, 0, 300, 0)
+
+		var doneFound, titleFound bool
+		for _, info := range tester.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == a.t("common.done") {
+				doneFound = true
+				if info.Bounds.Y+info.Bounds.H > 916-300 {
+					t.Fatalf("fullscreen Preferences footer extends behind on-screen keyboard: %+v", info.Bounds)
+				}
+			}
+			if info.Role == ui.RoleHeading && info.Name == a.t("prefs.title") {
+				titleFound = true
+				if info.Bounds.Y < 23 {
+					t.Fatalf("fullscreen Preferences title starts under top safe area: %+v", info.Bounds)
+				}
+			}
+		}
+		if !doneFound {
+			t.Fatalf("expected Done button in fullscreen Preferences")
+		}
+		if !titleFound {
+			t.Fatalf("expected Preferences title heading")
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
 }
 
 func TestNoClusterViewShortViewportScrollable(t *testing.T) {
@@ -449,6 +488,260 @@ func TestResponsiveInspectorCompactAndExpanded(t *testing.T) {
 		tester.Frame()
 		if a.inspector.Peek().Open {
 			t.Fatalf("expected Escape/Back to close compact inspector")
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+}
+
+func TestResponsiveFullscreenDialogsCompactAndExpanded(t *testing.T) {
+	type dialogCase struct {
+		name  string
+		open  func(*App)
+		close func(*App)
+		title func(*App) string
+	}
+	cases := []dialogCase{
+		{
+			name:  "preferences",
+			open:  func(a *App) { a.prefsOpen.Set(true) },
+			close: func(a *App) { a.prefsOpen.Set(false) },
+			title: func(a *App) string { return a.t("prefs.title") },
+		},
+		{
+			name:  "paste-kubeconfig",
+			open:  func(a *App) { a.dialogs.kcPaste.open.Set(true) },
+			close: func(a *App) { a.dialogs.kcPaste.open.Set(false) },
+			title: func(a *App) string { return a.t("dlg.kc.title") },
+		},
+		{
+			name:  "apply-edit-yaml",
+			open:  func(a *App) { a.dialogs.yamlEdit.open.Set(true) },
+			close: func(a *App) { a.dialogs.yamlEdit.open.Set(false) },
+			title: func(a *App) string { return a.t("dlg.yaml.title") },
+		},
+		{
+			name:  "helm-install-upgrade",
+			open:  func(a *App) { a.dialogs.helmModal.open.Set(true) },
+			close: func(a *App) { a.dialogs.helmModal.open.Set(false) },
+			title: func(a *App) string { return a.t("dlg.helm.installTitle") },
+		},
+	}
+
+	t.Run("compact-fullscreen", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 393, 785)
+		tester.Frame()
+
+		for _, dc := range cases {
+			dc.open(a)
+			tester.Frame()
+
+			if !tester.HasText(dc.title(a)) {
+				t.Fatalf("%s: expected dialog title %q at 393x785", dc.name, dc.title(a))
+			}
+			found := false
+			for _, info := range tester.AccessAll() {
+				if info.Role != ui.RoleDialog {
+					continue
+				}
+				found = true
+				if info.Bounds.X != 0 || info.Bounds.Y != 0 || info.Bounds.W != 393 || info.Bounds.H != 785 {
+					t.Fatalf("%s: expected fullscreen dialog bounds 0,0,393,785 at 393x785, got %+v", dc.name, info.Bounds)
+				}
+			}
+			if !found {
+				t.Fatalf("%s: expected dialog role element at 393x785", dc.name)
+			}
+
+			dc.close(a)
+			tester.Frame()
+		}
+
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+
+	t.Run("expanded-centered", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 1280, 820)
+		tester.Frame()
+
+		for _, dc := range cases {
+			dc.open(a)
+			tester.Frame()
+
+			if !tester.HasText(dc.title(a)) {
+				t.Fatalf("%s: expected dialog title %q at 1280x820", dc.name, dc.title(a))
+			}
+			found := false
+			for _, info := range tester.AccessAll() {
+				if info.Role != ui.RoleDialog {
+					continue
+				}
+				found = true
+				if info.Bounds.W >= 1280 || info.Bounds.H >= 820 {
+					t.Fatalf("%s: expected centered non-fullscreen dialog at 1280x820, got %+v", dc.name, info.Bounds)
+				}
+				if info.Bounds.X <= 0 || info.Bounds.Y < 0 {
+					t.Fatalf("%s: expected centered dialog with positive origin at 1280x820, got %+v", dc.name, info.Bounds)
+				}
+				if info.Bounds.X+info.Bounds.W >= 1280 || info.Bounds.Y+info.Bounds.H > 820 {
+					t.Fatalf("%s: dialog should fit within viewport at 1280x820, got %+v", dc.name, info.Bounds)
+				}
+			}
+			if !found {
+				t.Fatalf("%s: expected dialog role element at 1280x820", dc.name)
+			}
+
+			dc.close(a)
+			tester.Frame()
+		}
+
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+}
+
+func TestResponsivePreferencesAppearanceSingleColumnCompact(t *testing.T) {
+	findCardRect := func(t *testing.T, tester *ui.Tester, name string) (x, y, w, h float32) {
+		t.Helper()
+		rect, ok := tester.Find(name)
+		if !ok {
+			t.Fatalf("expected theme card %q", name)
+		}
+		x, y, w, h = rect.X, rect.Y, rect.W, rect.H
+		cx := rect.X + rect.W/2
+		cy := rect.Y + rect.H/2
+		for _, info := range tester.AccessAll() {
+			if info.Role != ui.RoleRadio {
+				continue
+			}
+			b := info.Bounds
+			if cx >= b.X && cx <= b.X+b.W && cy >= b.Y && cy <= b.Y+b.H {
+				return b.X, b.Y, b.W, b.H
+			}
+		}
+		return x, y, w, h
+	}
+
+	t.Run("compact-single-column", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 393, 785)
+		tester.Frame()
+
+		a.prefsOpen.Set(true)
+		a.prefsTab.Set(prefsTabAppearance)
+		tester.Frame()
+
+		leftX, leftY, leftW, leftH := findCardRect(t, tester, "System Default")
+		rightX, rightY, _, rightH := findCardRect(t, tester, "Catppuccin")
+		if leftH < 40 || rightH < 40 {
+			t.Fatalf("expected compact theme cards not to collapse vertically, got leftH=%.1f rightH=%.1f", leftH, rightH)
+		}
+		if diff := leftX - rightX; diff < -2 || diff > 2 {
+			t.Fatalf("expected compact theme cards to share same column X, got leftX=%.1f rightX=%.1f", leftX, rightX)
+		}
+		if rightY < leftY+leftH {
+			t.Fatalf("expected compact theme cards to stack without overlap, got leftY=%.1f leftH=%.1f rightY=%.1f", leftY, leftH, rightY)
+		}
+		if leftW < 300 {
+			t.Fatalf("expected compact theme card to be near full width, got %.1f", leftW)
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+
+	t.Run("expanded-two-columns", func(t *testing.T) {
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 1280, 820)
+		tester.Frame()
+
+		a.prefsOpen.Set(true)
+		a.prefsTab.Set(prefsTabAppearance)
+		tester.Frame()
+
+		leftX, leftY, _, _ := findCardRect(t, tester, "System Default")
+		rightX, rightY, _, _ := findCardRect(t, tester, "Catppuccin")
+		if diff := leftY - rightY; diff < -4 || diff > 4 {
+			t.Fatalf("expected expanded theme cards on same row, got leftY=%.1f rightY=%.1f", leftY, rightY)
+		}
+		if rightX <= leftX+100 {
+			t.Fatalf("expected expanded theme cards in two columns, got leftX=%.1f rightX=%.1f", leftX, rightX)
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+}
+
+func TestMobileTopBarTouchTargets(t *testing.T) {
+	labels := func(a *App) []string {
+		return []string{
+			a.t("topbar.menu"),
+			a.t("topbar.toggleSearch"),
+			a.t("common.refresh"),
+			a.t("topbar.settings"),
+		}
+	}
+
+	t.Run("mobile-40dp", func(t *testing.T) {
+		orig := isMobileOS
+		isMobileOS = func() bool { return true }
+		t.Cleanup(func() { isMobileOS = orig })
+
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		tester := ui.NewTester(a.View, 393, 785)
+		tester.Frame()
+
+		for _, label := range labels(a) {
+			btn, ok := tester.AccessByRole(ui.RoleButton, label)
+			if !ok {
+				t.Fatalf("expected top bar button %q on mobile", label)
+			}
+			if btn.Bounds.W < 40 || btn.Bounds.H < 40 {
+				t.Fatalf("expected mobile top bar button %q to be >= 40x40, got %+v", label, btn.Bounds)
+			}
+		}
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("unexpected untracked reads: %v", u)
+		}
+	})
+
+	t.Run("desktop-28dp", func(t *testing.T) {
+		orig := isMobileOS
+		isMobileOS = func() bool { return false }
+		t.Cleanup(func() { isMobileOS = orig })
+
+		a := New(nil, nil)
+		a.autoRefresh.Set(false)
+		a.language.Set("en")
+		// Expanded desktop viewport still shows refresh/settings; menu is hidden and search is inline.
+		tester := ui.NewTester(a.View, 1280, 820)
+		tester.Frame()
+
+		for _, label := range []string{a.t("common.refresh"), a.t("topbar.settings")} {
+			btn, ok := tester.AccessByRole(ui.RoleButton, label)
+			if !ok {
+				t.Fatalf("expected top bar button %q on desktop", label)
+			}
+			if btn.Bounds.W != 28 || btn.Bounds.H != 28 {
+				t.Fatalf("expected desktop top bar button %q to be 28x28, got %+v", label, btn.Bounds)
+			}
 		}
 		if u := tester.Untracked(); len(u) > 0 {
 			t.Fatalf("unexpected untracked reads: %v", u)

@@ -59,10 +59,9 @@ func (a *App) prefsDialogView() {
 		w := a.viewportSize().Width
 		return w > 0 && w < 760
 	}
+	isCompact := func() bool { return a.layoutSizeClass() == layoutCompact }
 
-	ui.Dialog(a.prefsOpen, func(panel ui.Element) {
-		panel.Style(stModal, a.responsiveModalWidth(760), a.modalInsets(), s.Padding(0), s.Gap(0), s.Overflow(s.Clip))
-
+	a.responsiveDialog(a.prefsOpen, 760, s.Of(s.Padding(0), s.Gap(0), s.Overflow(s.Clip)), func(panel ui.Element) {
 		sections := a.prefsSections()
 		renderSectionBody := func() {
 			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
@@ -78,21 +77,55 @@ func (a *App) prefsDialogView() {
 
 		// Main body: stacked header + tab strip when < 760 DIPs; exact 2-column split when >= 760 DIPs.
 		ui.Show(isNarrowPrefs, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Basis(440), s.MinHeight(160), s.Grow(1), s.Shrink(1)).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Dynamic(func() s.Attr {
+					if isCompact() {
+						return s.Of(s.Width(s.Fill), s.MinHeight(0), s.Grow(1), s.Shrink(1))
+					}
+					return s.Of(s.Width(s.Fill), s.Basis(440), s.MinHeight(160), s.Grow(1), s.Shrink(1))
+				}),
+			).Children(func() {
 				ui.Column().Style(
 					s.Width(s.Fill),
 					s.NoShrink(true),
-					s.Padding(12, 14, 10, 14),
+					s.Dynamic(func() s.Attr {
+						if isCompact() {
+							in := a.safeAreaInsets()
+							return s.Of(s.Padding(in.Top+10, in.Right+14, 10, in.Left+14))
+						}
+						return s.Of(s.Padding(12, 14, 10, 14))
+					}),
 					s.Gap(8),
 					s.Background(s.Palette.Background),
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(s.Palette.Border),
 				).Children(func() {
-					titleEl := ui.Text(a.t("prefs.title")).
-						Role(ui.RoleHeading).
-						Level(1).
-						Style(stTitle, s.SingleLine(true))
-					panel.LabelledBy(titleEl)
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+						titleEl := ui.Text(a.t("prefs.title")).
+							Role(ui.RoleHeading).
+							Level(1).
+							Style(stTitle, s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						panel.LabelledBy(titleEl)
+						ui.Show(isCompact, func() {
+							ui.Button("").
+								Label(a.t("common.close")).
+								Tooltip(a.t("common.close")).
+								Style(s.Dynamic(func() s.Attr {
+									if isMobileOS() {
+										return s.Of(s.Size(40, 40), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+									}
+									return s.Of(s.Size(32, 32), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+								})).
+								OnClick(func() {
+									a.FlushPreferences()
+									a.prefsOpen.Set(false)
+								}).
+								Children(func() {
+									ui.Icon(iconClose).AccessHidden(true).Style(s.Size(16, 16))
+								})
+						})
+					})
 
 					ui.Row().
 						Role(ui.RoleListBox).
@@ -109,10 +142,23 @@ func (a *App) prefsDialogView() {
 									Focusable().
 									Selected(isActive).
 									Style(s.Dynamic(func() s.Attr {
-										if isActive() {
-											return s.Of(stNavAct, s.Width(s.Auto), s.Padding(6, 10))
+										padH := float32(10)
+										padV := float32(6)
+										minH := float32(0)
+										if isCompact() && isMobileOS() {
+											padH = 12
+											padV = 9
+											minH = 40
 										}
-										return s.Of(stNavItem, s.Width(s.Auto), s.Padding(6, 10))
+										base := stNavItem
+										if isActive() {
+											base = stNavAct
+										}
+										attrs := []s.Attr{base, s.Width(s.Auto), s.Padding(padV, padH)}
+										if minH > 0 {
+											attrs = append(attrs, s.MinHeight(minH))
+										}
+										return s.Of(attrs...)
 									})).
 									OnClick(choose).
 									OnKey(onActivateKey(choose)).
@@ -217,7 +263,13 @@ func (a *App) prefsDialogView() {
 			s.Width(s.Fill),
 			s.Align(s.Center),
 			s.Gap(10),
-			s.Padding(12, 18),
+			s.Dynamic(func() s.Attr {
+				if isCompact() {
+					in := a.safeAreaInsets()
+					return s.Of(s.Padding(12, in.Right+16, in.Bottom+12, in.Left+16))
+				}
+				return s.Of(s.Padding(12, 18))
+			}),
 			s.BorderWidth(1, 0, 0, 0),
 			s.BorderColor(s.Palette.Border),
 			s.NoShrink(true),
@@ -372,22 +424,29 @@ func (a *App) prefsAppearanceTab() {
 			FocusGroup(ui.Horizontal|ui.Vertical).
 			Style(s.Width(s.Fill), s.Gap(8)).
 			Children(func() {
-				for i := 0; i < len(themePresets); i += 2 {
-					left := themePresets[i]
-					hasRight := i+1 < len(themePresets)
-					var right ThemePreset
-					if hasRight {
-						right = themePresets[i+1]
+				ui.Show(func() bool { return a.layoutSizeClass() == layoutCompact }, func() {
+					for _, preset := range themePresets {
+						p := preset
+						a.themePresetCard(p)
 					}
-					ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
-						a.themePresetCard(left)
+				}, func() {
+					for i := 0; i < len(themePresets); i += 2 {
+						left := themePresets[i]
+						hasRight := i+1 < len(themePresets)
+						var right ThemePreset
 						if hasRight {
-							a.themePresetCard(right)
-						} else {
-							ui.Spacer()
+							right = themePresets[i+1]
 						}
-					})
-				}
+						ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+							a.themePresetCard(left)
+							if hasRight {
+								a.themePresetCard(right)
+							} else {
+								ui.Spacer()
+							}
+						})
+					}
+				})
 			})
 	})
 
@@ -479,10 +538,12 @@ func (a *App) themePresetCard(preset ThemePreset) {
 				borderW = 2
 				bg = s.Palette.SurfaceHover
 			}
+			layoutAttr := s.Of(s.Basis(0), s.Grow(1), s.MinWidth(0))
+			if a.layoutSizeClass() == layoutCompact {
+				layoutAttr = s.Of(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true))
+			}
 			return s.Of(
-				s.Basis(0),
-				s.Grow(1),
-				s.MinWidth(0),
+				layoutAttr,
 				s.Padding(9, 10),
 				s.Gap(9),
 				s.Align(s.Center),

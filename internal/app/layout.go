@@ -235,8 +235,12 @@ func (a *App) topBarView() {
 		DragWindow().
 		Style(stTopBar, s.Dynamic(func() s.Attr {
 			b := bar.Get()
+			minH := float32(EmbeddedTitleBarHeight)
+			if isMobileOS() {
+				minH = 52
+			}
 			return s.Of(
-				s.Height(max(b.Height, EmbeddedTitleBarHeight)),
+				s.Height(max(b.Height, minH)),
 				s.NoShrink(true),
 				s.Padding(0, b.Right+12, 0, b.Left+14),
 			)
@@ -247,7 +251,7 @@ func (a *App) topBarView() {
 				ui.Button("").
 					Label(a.t("topbar.menu")).
 					Tooltip(a.t("topbar.menu")).
-					Style(stIconBtn).
+					Style(a.topBarIconBtnStyle()).
 					OnClick(func() { a.navDrawerOpen.Set(!a.navDrawerOpen.Peek()) }).
 					Children(func() {
 						ui.Icon(iconMenu).AccessHidden(true).Style(s.Size(16, 16))
@@ -324,7 +328,7 @@ func (a *App) topBarView() {
 				ui.Button("").
 					Label(a.t("topbar.toggleSearch")).
 					Tooltip(a.t("topbar.toggleSearch")).
-					Style(stIconBtn).
+					Style(a.topBarIconBtnStyle()).
 					OnClick(func() { a.compactSearchOpen.Set(!a.compactSearchOpen.Peek()) }).
 					Children(func() {
 						ui.Icon(iconSearch).AccessHidden(true).Style(s.Size(16, 16))
@@ -337,7 +341,7 @@ func (a *App) topBarView() {
 				KeyShortcuts(ui.Cmd, ui.KeyR).
 				KeyShortcuts(0, ui.KeyF5).
 				Busy(a.loading).
-				Style(stIconBtn).
+				Style(a.topBarIconBtnStyle()).
 				OnClick(a.Refresh).
 				Children(func() {
 					ui.Show(a.loading.Get, func() {
@@ -351,7 +355,7 @@ func (a *App) topBarView() {
 				Label(a.t("topbar.settings")).
 				Tooltip(a.tf("topbar.settingsTip", ui.ShortcutText(ui.Cmd, ui.KeyComma))).
 				KeyShortcuts(ui.Cmd, ui.KeyComma).
-				Style(stIconBtn).
+				Style(a.topBarIconBtnStyle()).
 				OnClick(func() {
 					a.prefsOpen.Set(true)
 				}).
