@@ -3,7 +3,7 @@ module github.com/skyline75489/kubenaut
 go 1.27.4
 
 require (
-	github.com/egoist/mygo v1.0.0-beta.13
+	github.com/egoist/mygo v1.0.0-beta.14
 	gopkg.in/yaml.v3 v3.0.1
 	helm.sh/helm/v3 v3.22.2
 	k8s.io/cli-runtime v0.37.4
