@@ -407,7 +407,15 @@ func (a *App) navDrawerView() {
 							s.Left(0), s.Top(0), s.Bottom(0),
 							s.Width(272),
 							s.Background(s.Palette.Surface),
-							s.Shadow(s.BoxShadow{Blur: 16, Color: s.RGBA(0, 0, 0, 0.25)}),
+							// Keep the subtle elevation shadow on desktop; skip the
+							// large blurred shadow on mobile GPUs where it makes
+							// drawers and modals scroll at single-digit FPS.
+							s.Dynamic(func() s.Attr {
+								if isMobileOS() {
+									return s.Shadow(s.BoxShadow{})
+								}
+								return s.Shadow(s.BoxShadow{Blur: 16, Color: s.RGBA(0, 0, 0, 0.25)})
+							}),
 							// Keep drawer content clear of the Android status bar,
 							// cutout, and gesture/home indicator while the surface
 							// itself still paints edge-to-edge.

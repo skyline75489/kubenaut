@@ -64,22 +64,30 @@ func (a *App) responsiveModalWidth(desired float32) s.Attr {
 // behavior unchanged (92% max height, no margins).
 func (a *App) modalInsets() s.Attr {
 	return s.Dynamic(func() s.Attr {
+		clearShadow := func(attrs ...s.Attr) s.Attr {
+			if isMobileOS() {
+				// Large blurred panel shadows are prohibitively slow on older
+				// mobile GPUs; use a flat surface while keeping desktop elevation.
+				attrs = append(attrs, s.Shadow(s.BoxShadow{}))
+			}
+			return s.Of(attrs...)
+		}
 		if a.uiCtx == nil {
-			return s.MaxHeight(s.Percent(92))
+			return clearShadow(s.MaxHeight(s.Percent(92)))
 		}
 		in := a.uiCtx.SafeArea().Get()
 		if in.Top == 0 && in.Bottom == 0 {
-			return s.MaxHeight(s.Percent(92))
+			return clearShadow(s.MaxHeight(s.Percent(92)))
 		}
 		h := a.viewportSize().Height
 		if h <= 0 {
-			return s.MaxHeight(s.Percent(92))
+			return clearShadow(s.MaxHeight(s.Percent(92)))
 		}
 		avail := h - in.Top - in.Bottom - 48
 		if avail < 160 {
 			avail = 160
 		}
-		return s.Of(
+		return clearShadow(
 			s.MaxHeight(avail),
 			s.MarginTop(in.Top),
 			s.MarginBottom(in.Bottom),
