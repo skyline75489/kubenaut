@@ -6,8 +6,8 @@ import "runtime"
 var isMobileOS = func() bool { return runtime.GOOS == "android" || runtime.GOOS == "ios" }
 
 // interactiveTerminalSupported returns true when the platform supports an
-// interactive terminal (VT terminal). It returns false on mobile OSes and on
-// platforms/architectures that cannot host a proper terminal.
+// interactive terminal (VT terminal). It excludes mobile OSes until matching
+// libghostty-vt artifacts are published for them.
 var interactiveTerminalSupported = func() bool {
 	// Darwin (macOS) supports terminals, except iOS.
 	if runtime.GOOS == "darwin" {
@@ -21,7 +21,7 @@ var interactiveTerminalSupported = func() bool {
 	if runtime.GOOS == "windows" {
 		return runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64"
 	}
-	// All other OSes (including Android, iOS) do not support interactive terminals.
+	// All other OSes (including Android and iOS) do not support interactive terminals.
 	return false
 }
 

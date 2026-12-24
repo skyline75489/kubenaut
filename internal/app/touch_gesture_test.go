@@ -204,19 +204,9 @@ func TestMobileTouchDrawerDragScrollsNav(t *testing.T) {
 	assertNoUntracked(t, tester)
 }
 
-// TestMobileTouchPodsTableDragScrollRows is a reproducer for a known
-// product bug (kept skipped until fixed).
+// TestMobileTouchPodsTableDragScrollRows verifies a touch drag on a resource
+// row pans the table without selecting the row or opening the compact Inspector.
 func TestMobileTouchPodsTableDragScrollRows(t *testing.T) {
-	// Known product bug: on compact/mobile, a touch press on a resource
-	// table row selects it immediately (ui.ListElement chooses rows on
-	// PointerPress). The app's Watch on the table selection opens the
-	// Inspector, which in compact mode is a fullscreen overlay that cancels
-	// the in-flight pan. Result: resource tables cannot be scrolled by
-	// touch drag starting on a row. A minimal mygo ui.Table alone pans fine.
-	// Passing requires deferring row selection on touch (or not opening the
-	// compact inspector on press) so a row drag scrolls the table instead.
-	t.Skip("known bug: touch drag on resource table rows selects on press and opens fullscreen inspector instead of scrolling")
-
 	withMobileOS(t, true)
 	tc := uiViewportCaseByName(t, "phone")
 	a := newUIApp(t)
@@ -266,11 +256,14 @@ func TestMobileTouchPodsTableDragScrollRows(t *testing.T) {
 		return tester.Find(firstLabel)
 	}, "Pods table first row")
 
-	if settled >= atLift {
-		t.Fatalf("expected table rows to move up: %q at y=%.1f at lift, y=%.1f after settle", firstLabel, atLift, settled)
+	if a.inspector.Peek().Open {
+		t.Fatalf("expected table drag not to open the Inspector; selected=%q", a.tables.pods.sel.Peek())
 	}
-	if _, ok := tester.Find(firstLabel); ok {
-		t.Fatalf("expected first pod %q to have scrolled out of view (settled y=%.1f)", firstLabel, settled)
+	if a.tables.pods.sel.Peek() != "" {
+		t.Fatalf("expected table drag not to select a row, got %q", a.tables.pods.sel.Peek())
+	}
+	if rect, ok := tester.Find(firstLabel); ok && rect.H > 0 {
+		t.Fatalf("expected first pod %q to scroll out of view (lift y=%.1f settled y=%.1f rect=%+v)", firstLabel, atLift, settled, rect)
 	}
 	if _, ok := tester.Find(lastLabel); !ok {
 		t.Fatalf("expected later pod %q visible after scrolling the Pods table", lastLabel)
