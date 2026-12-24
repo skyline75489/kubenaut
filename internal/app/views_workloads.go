@@ -17,8 +17,8 @@ func (a *App) nodesView() {
 		{Title: a.t("col.name"), ID: "name", Width: 170, MinWidth: 100, Sortable: true},
 		{Title: a.t("col.status"), ID: "status", Width: 130, MinWidth: 95, Sortable: true},
 		{Title: a.t("col.roles"), ID: "roles", Width: 145, MinWidth: 90, Sortable: true},
-		{Title: a.t("col.cpu"), ID: "cpu", Width: 105, MinWidth: 65, Align: s.End, Sortable: true},
-		{Title: a.t("col.memory"), ID: "mem", Width: 130, MinWidth: 85, Align: s.End, Sortable: true},
+		{Title: a.t("col.cpu"), ID: "cpu", Width: 155, MinWidth: 105, Align: s.End, Sortable: true},
+		{Title: a.t("col.memory"), ID: "mem", Width: 185, MinWidth: 125, Align: s.End, Sortable: true},
 		{Title: a.t("col.version"), ID: "version", Width: 135, MinWidth: 90, Sortable: true},
 		{Title: a.t("col.internalIP"), ID: "ip", Width: 125, MinWidth: 90, Sortable: true},
 		{Title: a.t("col.osImage"), ID: "os", Width: 0, MinWidth: 120, Sortable: true},
@@ -132,28 +132,37 @@ func (a *App) nodesView() {
 					statusCell(n.Status)
 				case "roles":
 					cellText(n.Roles, stMuted)
-				case "cpu":
-					nodeName := n.Name
-					nodeCap := n.CPU
-					cellTextDyn(func() string {
+				case "cpu", "mem":
+					nodeName, colID := n.Name, cols[col].ID
+					capacity := n.CPU
+					parse := kube.ParseCPUQuantity
+					format := kube.FormatCPUMilli
+					if colID == "mem" {
+						capacity = n.Memory
+						parse = kube.ParseMemoryQuantity
+						format = kube.FormatMemoryBytes
+					}
+					readMetric := func() (int64, string, bool) {
 						if m := a.metrics.Get(); m != nil && m.Available {
 							if nm, ok := m.Nodes[nodeName]; ok {
-								return nm.CPUDisplay + " / " + nodeCap
+								if colID == "cpu" {
+									return nm.CPUMilli, nm.CPUDisplay, true
+								}
+								return nm.MemBytes, nm.MemDisplay, true
 							}
 						}
-						return nodeCap
-					}, stMono)
-				case "mem":
-					nodeName := n.Name
-					nodeMem := n.Memory
-					cellTextDyn(func() string {
-						if m := a.metrics.Get(); m != nil && m.Available {
-							if nm, ok := m.Nodes[nodeName]; ok {
-								return nm.MemDisplay + " / " + nodeMem
-							}
+						return 0, "", false
+					}
+					value := func() string {
+						usage, display, available := readMetric()
+						return formatNodeResource(usage, parse(capacity), display, capacity, available, format)
+					}
+					ui.Text(value).Style(s.SingleLine(true), stMono).Tooltip(func() string {
+						if _, _, available := readMetric(); !available {
+							return a.t("node.metricsUnavailable")
 						}
-						return nodeMem
-					}, stMono)
+						return value()
+					})
 				case "gpu":
 					if n.GPUCount > 0 {
 						el := ui.Text(fmt.Sprintf("%d", n.GPUCount)).Style(s.SingleLine(true), stMono)
@@ -201,6 +210,25 @@ func (a *App) nodesView() {
 	}, func() {
 		a.emptyStateView(iconNodes, a.t("sec.nodes"), a.t("empty.nodes"), true, a.t("common.refresh"), a.Refresh)
 	})
+}
+
+// formatNodeResource shows utilization as a percentage of node capacity while
+// retaining the raw usage/capacity. Capacity alone is shown when metrics are unavailable.
+func formatNodeResource(usage, capacity int64, usageDisplay, capacityDisplay string, available bool, format func(int64) string) string {
+	if !available {
+		return capacityDisplay
+	}
+	if usageDisplay == "" {
+		usageDisplay = format(usage)
+	}
+	if capacityDisplay == "" {
+		return usageDisplay
+	}
+	if capacity <= 0 {
+		return usageDisplay + " / " + capacityDisplay
+	}
+	pct := int64(float64(usage) / float64(capacity) * 100)
+	return fmt.Sprintf("%d%% (%s / %s)", pct, usageDisplay, capacityDisplay)
 }
 
 func formatPodResourceCRL(cur, req, lim int64, hasCur bool, fmtVal func(int64) string) string {

@@ -2943,6 +2943,29 @@ func TestResourceMutationsConfirmDialogsAndCopyHelpers(t *testing.T) {
 	}
 }
 
+func TestFormatNodeResource(t *testing.T) {
+	for _, tc := range []struct {
+		name, display, capacityDisplay, want string
+		usage, capacity                      int64
+		available                            bool
+		format                               func(int64) string
+	}{
+		{"cpu", "1.00", "4", "25% (1.00 / 4)", 1000, 4000, true, kube.FormatCPUMilli},
+		{"memory", "4.0 Gi", "16.0 Gi", "25% (4.0 Gi / 16.0 Gi)", 4 << 30, 16 << 30, true, kube.FormatMemoryBytes},
+		{"zero usage", "", "4", "0% (0m / 4)", 0, 4000, true, kube.FormatCPUMilli},
+		{"missing capacity", "250m", "", "250m", 250, 0, true, kube.FormatCPUMilli},
+		{"zero capacity", "250m", "0", "250m / 0", 250, 0, true, kube.FormatCPUMilli},
+		{"no metrics", "", "16.0 Gi", "16.0 Gi", 0, 16 << 30, false, kube.FormatMemoryBytes},
+		{"above capacity", "5", "4", "125% (5 / 4)", 5000, 4000, true, kube.FormatCPUMilli},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatNodeResource(tc.usage, tc.capacity, tc.display, tc.capacityDisplay, tc.available, tc.format); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMetricsViewsExtraResourcesAndSaveLogs(t *testing.T) {
 	a := New(nil, nil)
 	a.autoRefresh.Set(false)
@@ -2998,12 +3021,19 @@ func TestMetricsViewsExtraResourcesAndSaveLogs(t *testing.T) {
 		t.Fatalf("expected Overview to render live CPU & Memory Usage cards")
 	}
 
-	// 2. Nodes view shows live usage / capacity
+	// 2. Nodes view shows utilization and live usage / capacity.
+	allMetrics := a.metrics.Peek()
 	a.selectSection(sectionNodes)
 	tester.Frame()
-	if !hasText("1.00 / 4") || !hasText("4.0 Gi / 16.0 Gi") {
-		t.Fatalf("expected Nodes table to display live usage / capacity")
+	if !hasText("25% (1.00 / 4)") || !hasText("25% (4.0 Gi / 16.0 Gi)") {
+		t.Fatalf("expected Nodes table to display live utilization and usage / capacity")
 	}
+	a.metrics.Set(&kube.MetricsSnapshot{Available: true, Nodes: map[string]kube.NodeMetric{}})
+	tester.Frame()
+	if !hasText("4") || !hasText("16.0 Gi") || hasText("25% (1.00 / 4)") {
+		t.Fatalf("expected Nodes table to fall back to capacity when a node has no metrics")
+	}
+	a.metrics.Set(allMetrics)
 
 	// 3. Pods view shows live CPU & Memory columns and sorts by CPU cleanly
 	a.selectSection(sectionPods)

@@ -312,6 +312,8 @@ var enMessages = map[string]string{
 	"overview.recentWarnings":    "Recent Warning Events",
 	"overview.noWarnings":        "No warning events reported.",
 
+	"node.metricsUnavailable": "Live usage unavailable; showing node capacity only.",
+
 	// Table Columns
 	"col.name":          "Name",
 	"col.namespace":     "Namespace",
@@ -1148,6 +1150,8 @@ var zhCNMessages = map[string]string{
 	"overview.podsAllHealthy":    "当前范围内的所有 Pod 均处于运行中或已完成状态。",
 	"overview.recentWarnings":    "近期告警事件",
 	"overview.noWarnings":        "暂无告警事件。",
+
+	"node.metricsUnavailable": "实时用量不可用；仅显示节点容量。",
 
 	// Table Columns
 	"col.name":          "名称",
