@@ -199,10 +199,6 @@ func cellText(val string, attrs ...s.Attr) ui.Element {
 	return ui.Text(val).Style(s.SingleLine(true), s.Of(attrs...)).TooltipTruncated()
 }
 
-func cellTextDyn(fn func() string, attrs ...s.Attr) ui.Element {
-	return ui.Text(fn).Style(s.SingleLine(true), s.Of(attrs...)).TooltipTruncated()
-}
-
 // statusPill renders a compact single-line status badge with a colored dot and
 // soft theme-resolved tinted background (plus a crisp border in OS High Contrast mode).
 func statusPill(label string, col s.Color) {
