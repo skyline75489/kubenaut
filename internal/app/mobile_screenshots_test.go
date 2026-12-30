@@ -146,8 +146,7 @@ func TestGenerateMobileScreenshots(t *testing.T) {
 
 	// Simulate a phone OS for larger touch targets and mobile-specific chrome.
 	withMobileOS(t, true)
-	// No published Android Ghostty artifact is available in mygo beta.15 yet.
-	withTerminalSupport(t, false)
+	withTerminalSupport(t, true)
 
 	// 01. Navigation drawer open over the Pods table.
 	{

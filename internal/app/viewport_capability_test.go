@@ -317,6 +317,33 @@ func TestCapabilityGatingIndependentOfViewport(t *testing.T) {
 	})
 }
 
+func TestTerminalSupportedPlatforms(t *testing.T) {
+	for _, tc := range []struct {
+		goos, goarch string
+		want         bool
+	}{
+		{"android", "arm64", true},
+		{"android", "amd64", true},
+		{"android", "arm", false},
+		{"android", "386", false},
+		{"ios", "arm64", true},
+		{"ios", "amd64", false},
+		{"linux", "arm64", true},
+		{"linux", "amd64", true},
+		{"linux", "arm", false},
+		{"windows", "arm64", true},
+		{"windows", "amd64", true},
+		{"windows", "386", false},
+		{"darwin", "arm64", true},
+		{"darwin", "amd64", true},
+		{"js", "wasm", false},
+	} {
+		if got := terminalSupportedFor(tc.goos, tc.goarch); got != tc.want {
+			t.Errorf("terminalSupportedFor(%q, %q) = %t, want %t", tc.goos, tc.goarch, got, tc.want)
+		}
+	}
+}
+
 // TestTerminalCapabilityIndependentOfMobileAndViewport verifies the terminal
 // capability toggle is orthogonal to mobile OS and viewport size.
 func TestTerminalCapabilityIndependentOfMobileAndViewport(t *testing.T) {
