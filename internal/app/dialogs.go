@@ -741,7 +741,16 @@ func (a *App) confirmDialogView() {
 
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
 				ui.Button(a.t("common.cancel")).OnClick(func() { a.dialogs.confirm.open.Set(false) })
-				confirmBtn := ui.PrimaryButton(data.ActionLabel).
+				var confirmBtn ui.Element
+				if data.Destructive {
+					// Match ui.AlertDialog: keep destructive actions off the
+					// accent-filled PrimaryButton so Danger text stays legible
+					// on a neutral surface across every theme.
+					confirmBtn = ui.Button(data.ActionLabel).Style(s.TextColor(s.Palette.Danger), s.FontWeight(s.Semibold))
+				} else {
+					confirmBtn = ui.PrimaryButton(data.ActionLabel)
+				}
+				confirmBtn.
 					Disabled(confirmDisabled).
 					OnClick(func() {
 						if confirmDisabled() {
@@ -752,9 +761,6 @@ func (a *App) confirmDialogView() {
 							data.OnConfirm()
 						}
 					})
-				if data.Destructive {
-					confirmBtn.Style(s.TextColor(s.Palette.Danger))
-				}
 			})
 		})
 	})

@@ -206,3 +206,57 @@ func TestRBACPreflightAsyncFailOpenAndInvalidation(t *testing.T) {
 	a.invalidateRBAC() // represents context-switch clearing
 	pollDisabledReason(t, a, "delete", "apps", "deployments", "default", "web", false, "")
 }
+
+func TestConfirmDialogDestructiveButtonStyle(t *testing.T) {
+	a := New(nil, nil)
+	a.autoRefresh.Set(false)
+	a.kubeContext.Set("dev-local")
+	a.protectedContexts.Set("")
+
+	tester := ui.NewTester(a.View, 1280, 820)
+	defer tester.Close()
+	tester.Frame()
+
+	// Destructive confirm button uses a neutral Button surface (matching Cancel)
+	// rather than the accent-filled PrimaryButton so Danger text stays legible.
+	a.askConfirm("Delete Pod", "Delete pod web-0?", "Delete", true, func() {})
+	tester.Frame()
+
+	cancelRect, ok := tester.Find(a.t("common.cancel"))
+	if !ok {
+		t.Fatalf("Cancel button not found")
+	}
+	deleteRect, ok := tester.Find("Delete")
+	if !ok {
+		t.Fatalf("Delete button not found")
+	}
+
+	img := tester.Image()
+	// Sample inside the top-left padding of each button (avoiding border & text).
+	cancelBG := img.RGBAAt(int(cancelRect.X)+4, int(cancelRect.Y)+4)
+	deleteBG := img.RGBAAt(int(deleteRect.X)+4, int(deleteRect.Y)+4)
+	if deleteBG != cancelBG {
+		t.Fatalf("destructive Delete button background %v != neutral Cancel background %v", deleteBG, cancelBG)
+	}
+
+	// Non-destructive confirm button stays an accent-filled PrimaryButton.
+	a.dialogs.confirm.open.Set(false)
+	tester.Frame()
+	a.askConfirm("Uncordon Node", "Uncordon node-1?", "Uncordon", false, func() {})
+	tester.Frame()
+
+	cancelRect, ok = tester.Find(a.t("common.cancel"))
+	if !ok {
+		t.Fatalf("Cancel button not found for non-destructive dialog")
+	}
+	uncordonRect, ok := tester.Find("Uncordon")
+	if !ok {
+		t.Fatalf("Uncordon button not found")
+	}
+	img = tester.Image()
+	cancelBG = img.RGBAAt(int(cancelRect.X)+4, int(cancelRect.Y)+4)
+	uncordonBG := img.RGBAAt(int(uncordonRect.X)+4, int(uncordonRect.Y)+4)
+	if uncordonBG == cancelBG {
+		t.Fatalf("non-destructive Uncordon button background %v unexpectedly matches neutral Cancel %v", uncordonBG, cancelBG)
+	}
+}
